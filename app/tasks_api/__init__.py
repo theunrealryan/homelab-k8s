@@ -1,0 +1,105 @@
+import logging
+
+import psycopg
+from flask import Flask, jsonify, request
+from prometheus_client import CollectorRegistry
+from prometheus_flask_exporter import PrometheusMetrics
+from psycopg_pool import PoolTimeout
+
+MAX_TITLE_LENGTH = 200
+
+log = logging.getLogger(__name__)
+
+
+def error(message, status):
+    return jsonify({"error": message}), status
+
+
+def parse_title(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    title = value.strip()
+    return title if len(title) <= MAX_TITLE_LENGTH else None
+
+
+def create_app(store=None):
+    app = Flask(__name__)
+    if store is None:
+        from .store import PostgresStore
+
+        store = PostgresStore()
+    app.extensions["store"] = store
+
+    PrometheusMetrics(
+        app,
+        group_by="url_rule",
+        registry=CollectorRegistry(),
+        excluded_paths=["/health", "/ready"],
+    )
+
+    @app.get("/health")
+    def health():
+        return jsonify({"status": "healthy"})
+
+    @app.get("/ready")
+    def ready():
+        try:
+            store.check()
+        except (psycopg.Error, PoolTimeout):
+            log.warning("database not ready", exc_info=True)
+            return jsonify({"status": "unavailable"}), 503
+        return jsonify({"status": "ready"})
+
+    @app.get("/tasks")
+    def list_tasks():
+        return jsonify(store.list())
+
+    @app.post("/tasks")
+    def create_task():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or "title" not in data:
+            return error("O título é obrigatório", 400)
+        title = parse_title(data["title"])
+        if title is None:
+            return error(f"O título deve ser texto entre 1 e {MAX_TITLE_LENGTH} caracteres", 400)
+        return jsonify(store.create(title)), 201
+
+    @app.put("/tasks/<int:task_id>")
+    def update_task(task_id):
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not data.keys() & {"title", "done"}:
+            return error("Dados inválidos", 400)
+        title = None
+        if "title" in data:
+            title = parse_title(data["title"])
+            if title is None:
+                return error(f"O título deve ser texto entre 1 e {MAX_TITLE_LENGTH} caracteres", 400)
+        done = data.get("done")
+        if "done" in data and not isinstance(done, bool):
+            return error("O campo done deve ser booleano", 400)
+        task = store.update(task_id, title=title, done=done)
+        if task is None:
+            return error("Tarefa não encontrada", 404)
+        return jsonify(task)
+
+    @app.delete("/tasks/<int:task_id>")
+    def delete_task(task_id):
+        if not store.delete(task_id):
+            return error("Tarefa não encontrada", 404)
+        return jsonify({"result": True})
+
+    @app.errorhandler(404)
+    def not_found(_):
+        return error("Rota não encontrada", 404)
+
+    @app.errorhandler(405)
+    def method_not_allowed(_):
+        return error("Método não permitido", 405)
+
+    @app.errorhandler(psycopg.Error)
+    @app.errorhandler(PoolTimeout)
+    def database_unavailable(_):
+        log.exception("database error")
+        return error("Banco de dados indisponível", 503)
+
+    return app
