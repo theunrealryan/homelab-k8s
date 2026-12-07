@@ -114,7 +114,7 @@ jobs:
       - name: Deploy dev overlay
         run: |
           kubectl apply --server-side -f "https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/${PROMETHEUS_OPERATOR_VERSION}/example/prometheus-operator-crd/monitoring.coreos.com_servicemonitors.yaml"
-          printf 'password=%s\n' "$(openssl rand -hex 16)" > k8s/overlays/dev/postgres.env
+          printf 'password=%s\nsuperuser-password=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 16)" > k8s/overlays/dev/postgres.env
           kubectl apply -k k8s/overlays/dev
           kubectl -n tasks-dev rollout status statefulset/postgres --timeout=180s
           kubectl -n tasks-dev rollout status deployment/tasks-api --timeout=180s
