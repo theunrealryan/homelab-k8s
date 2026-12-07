@@ -68,3 +68,79 @@ resource "kubernetes_config_map_v1" "tasks_api_dashboard" {
     "tasks-api.json" = file("${path.module}/dashboards/tasks-api.json")
   }
 }
+
+locals {
+  monitoring_policies = {
+    loki       = ["alloy", "grafana", "prometheus", "loki"]
+    prometheus = ["grafana", "prometheus"]
+  }
+}
+
+resource "kubernetes_network_policy_v1" "monitoring" {
+  for_each = local.monitoring_policies
+
+  metadata {
+    name      = each.key
+    namespace = kubernetes_namespace_v1.monitoring.metadata[0].name
+  }
+
+  spec {
+    pod_selector {
+      match_labels = {
+        "app.kubernetes.io/name" = each.key
+      }
+    }
+    policy_types = ["Ingress"]
+
+    ingress {
+      dynamic "from" {
+        for_each = each.value
+        content {
+          pod_selector {
+            match_labels = {
+              "app.kubernetes.io/name" = from.value
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+resource "kubernetes_network_policy_v1" "grafana" {
+  metadata {
+    name      = "grafana"
+    namespace = kubernetes_namespace_v1.monitoring.metadata[0].name
+  }
+
+  spec {
+    pod_selector {
+      match_labels = {
+        "app.kubernetes.io/name" = "grafana"
+      }
+    }
+    policy_types = ["Ingress"]
+
+    ingress {
+      from {
+        namespace_selector {
+          match_labels = {
+            "kubernetes.io/metadata.name" = "kube-system"
+          }
+        }
+        pod_selector {
+          match_labels = {
+            "app.kubernetes.io/name" = "traefik"
+          }
+        }
+      }
+      from {
+        pod_selector {
+          match_labels = {
+            "app.kubernetes.io/name" = "prometheus"
+          }
+        }
+      }
+    }
+  }
+}
