@@ -5,7 +5,6 @@ metadata:
   labels:
     app.kubernetes.io/name: tasks-api
 spec:
-  replicas: 1
   revisionHistoryLimit: 5
   strategy:
     type: RollingUpdate
@@ -21,6 +20,14 @@ spec:
         app.kubernetes.io/name: tasks-api
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 40
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: tasks-api
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -33,15 +40,23 @@ spec:
           ports:
             - name: http
               containerPort: 5000
+            - name: metrics
+              containerPort: 9100
           envFrom:
             - configMapRef:
                 name: tasks-api
           env:
+            - name: GUNICORN_CMD_ARGS
+              value: "--graceful-timeout 20 --keep-alive 95"
             - name: PGPASSWORD
               valueFrom:
                 secretKeyRef:
                   name: postgres
                   key: password
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
           readinessProbe:
             httpGet:
               path: /ready
