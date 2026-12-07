@@ -18,3 +18,6 @@ configMapGenerator:
       - PGUSER=tasks
       - PGDATABASE=tasks
       - PGCONNECT_TIMEOUT=3
+  - name: postgres-initdb
+    files:
+      - postgres-initdb.sh
