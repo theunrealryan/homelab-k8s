@@ -7,6 +7,7 @@ from prometheus_flask_exporter import PrometheusMetrics
 from psycopg_pool import PoolTimeout
 
 MAX_TITLE_LENGTH = 200
+MAX_BODY_BYTES = 16 * 1024
 
 log = logging.getLogger(__name__)
 
@@ -22,18 +23,22 @@ def parse_title(value):
     return title if len(title) <= MAX_TITLE_LENGTH else None
 
 
-def create_app(store=None):
+def create_app(store=None, registry=None):
     app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = MAX_BODY_BYTES
     if store is None:
         from .store import PostgresStore
 
         store = PostgresStore()
     app.extensions["store"] = store
 
+    registry = registry or CollectorRegistry()
+    app.extensions["metrics_registry"] = registry
     PrometheusMetrics(
         app,
+        path=None,
         group_by="url_rule",
-        registry=CollectorRegistry(),
+        registry=registry,
         excluded_paths=["/health", "/ready"],
     )
 
@@ -95,6 +100,10 @@ def create_app(store=None):
     @app.errorhandler(405)
     def method_not_allowed(_):
         return error("Método não permitido", 405)
+
+    @app.errorhandler(413)
+    def payload_too_large(_):
+        return error("Corpo da requisição grande demais", 413)
 
     @app.errorhandler(psycopg.Error)
     @app.errorhandler(PoolTimeout)

@@ -20,6 +20,8 @@ class PostgresStore:
             min_size=1,
             max_size=max_size,
             kwargs={"row_factory": dict_row},
+            check=ConnectionPool.check_connection,
+            timeout=5,
             open=True,
         )
         self.schema_ready = False
