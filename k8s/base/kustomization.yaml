@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: homelab
+resources:
+  - api-deployment.yaml
+  - api-service.yaml
+  - api-ingress.yaml
+  - postgres-statefulset.yaml
+  - postgres-service.yaml
+  - networkpolicy.yaml
+configMapGenerator:
+  - name: tasks-api
+    literals:
+      - PGHOST=postgres
+      - PGPORT=5432
+      - PGUSER=tasks
+      - PGDATABASE=tasks
+      - PGCONNECT_TIMEOUT=3

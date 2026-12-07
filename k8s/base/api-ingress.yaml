@@ -1,0 +1,19 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tasks-api
+  labels:
+    app.kubernetes.io/name: tasks-api
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: tasks.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: tasks-api
+                port:
+                  name: http
