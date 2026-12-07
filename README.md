@@ -16,6 +16,7 @@ O projeto anterior foi um sandbox que montei durante o estágio de DevOps na Def
 - [CI](#ci)
 - [O que mudou em relação ao Swarm](#o-que-mudou-em-relação-ao-swarm)
 - [Consumo medido](#consumo-medido)
+- [Teste de carga do HPA](#teste-de-carga-do-hpa)
 - [Problemas encontrados](#problemas-encontrados)
 - [Próximos passos](#próximos-passos)
 
@@ -220,6 +221,17 @@ Cluster deste repositório com a stack de observabilidade e o ambiente dev rodan
 
 Por pod, os maiores são Grafana (440 MiB), Prometheus (370 MiB) e Loki (140 MiB); API e Postgres ficam abaixo de 60 MiB cada.
 
+## Teste de carga do HPA
+
+k6 a 300 req/s por 150 s em `GET /tasks` no prod (`tasks.localhost`), começando com 2 réplicas. O k6 roda na mesma máquina do cluster e disputa CPU com ele, então os números valem para comparar configurações, não como capacidade absoluta.
+
+| Liveness da API | Req/s entregues | p95 | Erros | Restarts no pico |
+| --- | --- | --- | --- | --- |
+| timeout 2 s, 3 falhas | 200 | 3,51 s | 6,08% | 2, mais um pod em `CreateContainerError` |
+| timeout 5 s, 6 falhas | 275 | 1,70 s | 0% | 0 |
+
+Nos dois casos o HPA levou a API de 2 para 4 réplicas, o máximo configurado. Com 4 réplicas de um processo gunicorn cada, a API é o gargalo antes do Postgres.
+
 ## Problemas encontrados
 
 Coisas que quebraram durante a montagem e como ficaram resolvidas:
@@ -230,6 +242,7 @@ Coisas que quebraram durante a montagem e como ficaram resolvidas:
 | `helm install` do Loki falhava com "more than zero replicas configured for both the monolithic and simple scalable targets" | O chart 21.x mantém réplicas padrão em `backend`, `read` e `write` | Zerar as três em `values/loki.yaml` |
 | Painel de req/s por rota vazio | `flask_http_request_total` só tem `method` e `status`; o label de rota está no histograma | Usar `flask_http_request_duration_seconds_count` |
 | Volume do Postgres 18 montado no caminho antigo | A partir do 18 o `PGDATA` é `/var/lib/postgresql/18/docker` | Montar o PVC em `/var/lib/postgresql` |
+| Sob carga, pods da API reiniciavam no pico e um deles travou em `CreateContainerError` | O `/health` divide as 4 threads do gunicorn com o tráfego; com timeout de 2 s e 3 falhas, o kubelet matava pods que só estavam saturados, e a recriação disputava CPU no nó | Liveness com `timeoutSeconds: 5` e `failureThreshold: 6`; a readiness continua tirando o pod do balanceamento rápido |
 | Chart do Loki desatualizado no repositório `grafana` | Desde mar/2026 o chart é mantido em `grafana-community` | Usar `https://grafana-community.github.io/helm-charts` |
 
 ## Próximos passos
