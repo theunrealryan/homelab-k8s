@@ -1,5 +1,7 @@
 import pytest
 
+from tasks_api import create_app
+
 
 def test_health_has_no_dependencies(client, store):
     store.healthy = False
@@ -79,13 +81,27 @@ def test_unknown_route_returns_json(client):
     assert response.get_json() == {"error": "Rota não encontrada"}
 
 
-def test_metrics_group_by_route_and_skip_probes(client):
+def test_metrics_group_by_route_and_skip_probes(store):
+    from prometheus_client import CollectorRegistry, generate_latest
+
+    registry = CollectorRegistry()
+    client = create_app(store, registry=registry).test_client()
     client.post("/tasks", json={"title": "a"})
     client.put("/tasks/1", json={"done": True})
     client.get("/health")
-    body = client.get("/metrics").get_data(as_text=True)
+    body = generate_latest(registry).decode()
     assert 'url_rule="/tasks/<int:task_id>"' in body
     assert 'url_rule="/health"' not in body
+
+
+def test_metrics_are_not_served_on_the_public_port(client):
+    assert client.get("/metrics").status_code == 404
+
+
+def test_oversized_body_is_rejected(client):
+    response = client.post("/tasks", data="x" * (17 * 1024), content_type="application/json")
+    assert response.status_code == 413
+    assert response.get_json() == {"error": "Corpo da requisição grande demais"}
 
 
 def test_database_error_returns_503(client, store):

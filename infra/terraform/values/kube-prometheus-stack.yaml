@@ -11,6 +11,16 @@ kubeEtcd:
   enabled: false
 
 prometheus:
+  additionalPodMonitors:
+    - name: traefik
+      namespaceSelector:
+        matchNames: ["kube-system"]
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: traefik
+      podMetricsEndpoints:
+        - port: metrics
+          interval: 15s
   prometheusSpec:
     retention: 3d
     serviceMonitorSelectorNilUsesHelmValues: false
@@ -40,10 +50,45 @@ grafana:
     dashboards:
       enabled: true
       label: grafana_dashboard
-      searchNamespace: ALL
   additionalDataSources:
     - name: Loki
       type: loki
       uid: loki
       url: ${loki_url}
       access: proxy
+
+additionalPrometheusRulesMap:
+  tasks-api:
+    groups:
+      - name: tasks-api
+        rules:
+          - alert: TasksApiHighErrorRate
+            expr: |
+              sum by (namespace) (rate(flask_http_request_total{status=~"5.."}[5m]))
+                / sum by (namespace) (rate(flask_http_request_total[5m])) > 0.01
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Mais de 1% de respostas 5xx da API em {{ $labels.namespace }}"
+          - alert: TasksApiIngress5xx
+            expr: sum by (service) (rate(traefik_service_requests_total{code=~"5..", service=~"tasks-.*"}[5m])) > 0
+            for: 2m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Traefik respondendo 5xx para {{ $labels.service }}"
+          - alert: TasksApiTargetDown
+            expr: up{job="tasks-api"} == 0
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Prometheus sem coletar {{ $labels.pod }} em {{ $labels.namespace }}"
+          - alert: TasksApiNoReplicasAvailable
+            expr: kube_deployment_status_replicas_available{deployment="tasks-api"} < 1
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Nenhuma réplica disponível da API em {{ $labels.namespace }}"

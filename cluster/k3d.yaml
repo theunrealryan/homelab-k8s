@@ -10,12 +10,17 @@ kubeAPI:
   hostIP: 127.0.0.1
   hostPort: "6550"
 ports:
-  - port: 8080:80
+  - port: 127.0.0.1:8080:80
     nodeFilters:
       - loadbalancer
 options:
   k3d:
     wait: true
+  k3s:
+    extraArgs:
+      - arg: --secrets-encryption
+        nodeFilters:
+          - server:*
   kubeconfig:
     updateDefaultKubeconfig: true
     switchCurrentContext: false

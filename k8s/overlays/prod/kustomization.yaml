@@ -16,9 +16,6 @@ images:
   - name: tasks-api
     newName: ghcr.io/theunrealryan/homelab-k8s/tasks-api
     newTag: sha-9484d6d
-replicas:
-  - name: tasks-api
-    count: 2
 patches:
   - target:
       kind: Deployment
