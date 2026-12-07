@@ -1,30 +1,35 @@
 # homelab-k8s
 
-Homelab de Kubernetes: a API de tarefas do [devops-api-flask](https://github.com/theunrealryan/devops-api-flask), que rodava em Docker Swarm, migrada para K3s com Kustomize, Terraform, Prometheus, Loki e Grafana.
+[![ci](https://github.com/theunrealryan/homelab-k8s/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/theunrealryan/homelab-k8s/actions/workflows/ci.yml)
 
-O projeto anterior foi um sandbox que montei durante o estágio de DevOps na Defensoria Pública do Estado do Pará (2025) para praticar Docker Swarm, Traefik e CI/CD auto-hospedado. Este repositório é a fase seguinte, feita junto com os cursos de Kubernetes e Terraform da LINUXtips.
+Homelab pessoal de Kubernetes: a API de tarefas do [devops-api-flask](https://github.com/theunrealryan/devops-api-flask), que rodava em Docker Swarm, migrada para K3s com Kustomize, Terraform, Prometheus, Loki e Grafana.
+
+O devops-api-flask foi o sandbox que montei durante o estágio de DevOps na Defensoria Pública do Estado do Pará (jun a nov/2025). Este repositório é a continuação pessoal dele, feita junto com os cursos de Kubernetes e Terraform da LINUXtips.
 
 ## Sumário
 
 - [Arquitetura](#arquitetura)
 - [Escolhas](#escolhas)
 - [Estrutura](#estrutura)
+- [A API](#a-api)
 - [Pré-requisitos](#pré-requisitos)
 - [Subir do zero](#subir-do-zero)
 - [Promover de dev para prod](#promover-de-dev-para-prod)
 - [Observabilidade](#observabilidade)
+- [Segurança](#segurança)
 - [CI](#ci)
 - [O que mudou em relação ao Swarm](#o-que-mudou-em-relação-ao-swarm)
 - [Consumo medido](#consumo-medido)
-- [Teste de carga do HPA](#teste-de-carga-do-hpa)
+- [Rollout sob carga](#rollout-sob-carga)
 - [Problemas encontrados](#problemas-encontrados)
+- [Decisões registradas](#decisões-registradas)
 - [Próximos passos](#próximos-passos)
 
 ## Arquitetura
 
 ```mermaid
 flowchart LR
-  U[curl / navegador] -->|:8080| LB[k3d load balancer]
+  U[curl / navegador] -->|127.0.0.1:8080| LB[k3d load balancer]
   LB --> T[Traefik]
 
   subgraph cluster[K3s: 1 server + 2 agents]
@@ -33,23 +38,24 @@ flowchart LR
     T -->|grafana.localhost| G[Grafana]
 
     subgraph dev[tasks-dev]
-      ADEV --> PDEV[(Postgres)]
+      ADEV -->|papel sem superuser| PDEV[(Postgres)]
     end
 
     subgraph prod[tasks-prod]
-      APROD --> PPROD[(Postgres)]
+      APROD -->|papel sem superuser| PPROD[(Postgres)]
     end
 
     subgraph monitoring[monitoring]
-      P[Prometheus] -->|ServiceMonitor| ADEV
-      P -->|ServiceMonitor| APROD
+      P[Prometheus] -->|:9100| ADEV
+      P -->|:9100| APROD
+      P -->|métricas| T
       AL[Alloy] -->|logs dos pods| L[Loki]
       G --> P
       G --> L
     end
   end
 
-  GH[GitHub Actions] -->|imagem por SHA| GHCR[(GHCR)]
+  GH[GitHub Actions] -->|scan, SBOM, atestado| GHCR[(GHCR)]
   GHCR -.->|pull| APROD
 ```
 
@@ -57,31 +63,33 @@ flowchart LR
 
 | Componente | Escolha | Por quê |
 | --- | --- | --- |
-| Cluster | K3s via [k3d](https://k3d.io) (K3s em containers Docker) | Sobe em cerca de um minuto, recria sem custo e roda igual no CI. Já traz Traefik, metrics-server, local-path e controlador de NetworkPolicy |
+| Cluster | K3s via [k3d](https://k3d.io) (K3s em containers Docker) | Sobe em cerca de um minuto e roda igual no CI. Já traz Traefik, metrics-server, local-path e controlador de NetworkPolicy |
 | Ingress | Traefik embutido no K3s | Mesmo proxy da fase Swarm; as *labels* viraram objetos `Ingress` |
 | Manifests | Kustomize com `base`, `overlays/dev`, `overlays/prod` e um *component* de monitoramento | Sem template engine; o `kubectl` já aplica com `-k` |
-| Add-ons | Terraform com os providers `helm` e `kubernetes` | Versões de chart fixadas, estado do que foi instalado e `plan` antes de mudar |
+| Add-ons | Terraform com os providers `helm` e `kubernetes` | Versões de chart fixadas e `plan` antes de mudar ([ADR 0001](docs/adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)) |
 | Métricas | kube-prometheus-stack | Prometheus Operator descobre a API por `ServiceMonitor` |
 | Logs | Loki monolítico + Grafana Alloy | O Promtail chegou ao fim de vida em mar/2026; o Alloy lê os logs pela API do Kubernetes |
-| Banco | Postgres 18 em `StatefulSet` com PVC | Resolve o estado em memória da versão Swarm |
-| Imagem | GHCR, tag pelo SHA do commit | Rollback aponta para uma versão exata |
-| Segredos | `secretGenerator` lendo `postgres.env`, que fica fora do Git | Nenhuma senha versionada; a senha do Grafana é gerada pelo Terraform |
+| Banco | Postgres 18 em `StatefulSet` com PVC | Resolve o estado em memória da versão Swarm ([ADR 0002](docs/adr/0002-postgres-em-statefulset-sem-operador.md)) |
+| Imagem | GHCR, tag pelo SHA do commit, com SBOM e proveniência assinada | Rollback aponta para uma versão exata e verificável |
+| Segredos | `secretGenerator` lendo `postgres.env`, que fica fora do Git; Secrets cifrados no datastore do K3s | Nenhuma senha versionada; a senha do Grafana é gerada pelo Terraform |
 
 ## Estrutura
 
 ```
 .
-├─ app/                     # API Flask + testes (pytest) + Dockerfile multi-stage, usuário não root
+├─ app/                     # API Flask, testes (pytest) e Dockerfile multi-stage, usuário não root
 ├─ cluster/k3d.yaml         # Definição do cluster local
-├─ infra/terraform/         # kube-prometheus-stack, Loki, Alloy e dashboard da API
+├─ docs/adr/                # Decisões de arquitetura
+├─ infra/terraform/         # kube-prometheus-stack, Loki, Alloy, alertas, NetworkPolicies do monitoring e dashboard
 │  ├─ values/               # Values dos charts
 │  └─ dashboards/           # Dashboard do Grafana (JSON)
 ├─ k8s/
-│  ├─ base/                 # Deployment, Service, Ingress, StatefulSet, NetworkPolicies
+│  ├─ base/                 # Deployment, Service, Ingress, StatefulSet, initdb do Postgres, NetworkPolicies
 │  ├─ components/monitoring # ServiceMonitor (precisa das CRDs do Prometheus Operator)
-│  └─ overlays/{dev,prod}   # Namespace, segredo, imagem, réplicas, HPA e PDB (prod)
+│  └─ overlays/{dev,prod}   # Namespace, segredo, imagem, HPA e PDB (prod)
+├─ loadtest/                # Scripts do k6
 ├─ scripts/smoke.sh         # CRUD pelo Traefik, usado localmente e no CI
-└─ .github/workflows/ci.yml
+└─ .github/                 # CI e Dependabot
 ```
 
 ## A API
@@ -94,9 +102,10 @@ flowchart LR
 | `DELETE` | `/tasks/<id>` | Remove |
 | `GET` | `/health` | *Liveness*: só confirma que o processo responde, sem tocar no banco |
 | `GET` | `/ready` | *Readiness*: testa o Postgres e cria a tabela na primeira chamada |
-| `GET` | `/metrics` | Métricas Prometheus |
 
-O contrato das rotas `/tasks` é o mesmo da versão Swarm. A criação da tabela usa `pg_advisory_xact_lock`, então réplicas subindo juntas não disputam o `CREATE TABLE`.
+As métricas Prometheus ficam em `:9100/metrics`, uma porta fora do Service exposto pelo Ingress. Corpos acima de 16 KiB recebem 413.
+
+As rotas e o formato das respostas são os da versão Swarm; a validação de entrada ficou mais estrita (tamanho do título e `done` booleano). A criação da tabela usa `pg_advisory_xact_lock`, então réplicas subindo juntas não disputam o `CREATE TABLE`.
 
 ## Pré-requisitos
 
@@ -106,10 +115,10 @@ O contrato das rotas `/tasks` é o mesmo da versão Swarm. A criação da tabela
 | k3d | 5.9.0 |
 | kubectl | 1.34 (com Kustomize embutido) |
 | Terraform | 1.17 |
-| Helm | 4.3 (opcional, só para inspecionar charts) |
-| curl e jq | para o `smoke.sh` |
+| curl, jq e openssl | para o `smoke.sh` e para gerar senhas |
+| k6 | 2.4, só para os testes de carga |
 
-No Windows os comandos abaixo rodam no Git Bash. Para memória, veja [Consumo medido](#consumo-medido).
+O cluster usa as portas 8080 e 6550 do `127.0.0.1` e cerca de 3,5 GiB de memória (ver [Consumo medido](#consumo-medido)). O Terraform baixa os charts da internet. No Windows os comandos abaixo rodam no Git Bash.
 
 ## Subir do zero
 
@@ -125,7 +134,8 @@ cd ../..
 docker build -t tasks-api:dev app
 k3d image import tasks-api:dev -c homelab
 
-printf 'password=%s\n' "$(openssl rand -hex 16)" > k8s/overlays/dev/postgres.env
+env_file=k8s/overlays/dev/postgres.env
+[ -f "$env_file" ] || printf 'password=%s\nsuperuser-password=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 16)" > "$env_file"
 kubectl apply -k k8s/overlays/dev --context k3d-homelab
 kubectl -n tasks-dev rollout status deployment/tasks-api --context k3d-homelab
 
@@ -133,6 +143,8 @@ bash scripts/smoke.sh http://127.0.0.1:8080 tasks.dev.localhost
 ```
 
 O Terraform vem antes da aplicação porque o overlay inclui um `ServiceMonitor`, que depende das CRDs do Prometheus Operator.
+
+O `postgres.env` só é criado se ainda não existir. O Postgres grava a senha na primeira inicialização do volume; gerar outra depois deixa o Secret diferente do banco e a API sem acesso.
 
 Os hosts `*.localhost` resolvem para `127.0.0.1` em navegadores e no curl. Se algum cliente não resolver, mande o host no cabeçalho: `curl -H 'Host: tasks.dev.localhost' http://127.0.0.1:8080/tasks`.
 
@@ -145,22 +157,23 @@ rm -f infra/terraform/terraform.tfstate*
 
 ## Promover de dev para prod
 
-Os dois ambientes vivem no mesmo cluster, em namespaces separados, e a mudança sempre passa pelo `dev` primeiro:
+Os dois ambientes vivem no mesmo cluster, em namespaces separados ([ADR 0003](docs/adr/0003-dev-e-prod-no-mesmo-cluster.md)). A mudança passa pelo `dev` primeiro, e a `main` só aceita PR com os checks `app`, `manifests`, `terraform` e `e2e` passando:
 
 1. Aplicar e validar no `tasks-dev` (`smoke.sh` e o dashboard).
 2. Abrir PR. O CI roda testes com Postgres real, valida os manifests, sobe um K3s descartável e faz o smoke test.
-3. Depois do merge, o CI publica a imagem `ghcr.io/<OWNER>/homelab-k8s/tasks-api:sha-<SHA>`.
+3. Depois do merge, o CI escaneia e publica a imagem `ghcr.io/<OWNER>/homelab-k8s/tasks-api:sha-<SHA>`.
 4. Atualizar `newTag` em `k8s/overlays/prod/kustomization.yaml` para esse SHA, em outro PR.
 5. Aplicar o prod:
 
 ```bash
-printf 'password=%s\n' "$(openssl rand -hex 16)" > k8s/overlays/prod/postgres.env
+env_file=k8s/overlays/prod/postgres.env
+[ -f "$env_file" ] || printf 'password=%s\nsuperuser-password=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 16)" > "$env_file"
 kubectl apply -k k8s/overlays/prod --context k3d-homelab
 kubectl -n tasks-prod rollout status deployment/tasks-api --context k3d-homelab
 bash scripts/smoke.sh http://127.0.0.1:8080 tasks.localhost
 ```
 
-O prod roda com 2 réplicas, HPA de 2 a 4 por CPU, `PodDisruptionBudget` e mais memória. Para voltar uma versão: `kubectl -n tasks-prod rollout undo deployment/tasks-api`.
+O prod tem HPA de 2 a 4 réplicas por CPU ([ADR 0004](docs/adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)), `PodDisruptionBudget` e mais memória. Para voltar uma versão, reverter o PR do `newTag` e aplicar de novo; um `kubectl rollout undo` seria desfeito no próximo `apply`.
 
 ## Observabilidade
 
@@ -168,7 +181,9 @@ O prod roda com 2 réplicas, HPA de 2 a 4 por CPU, `PodDisruptionBudget` e mais 
 | --- | --- |
 | Grafana | http://grafana.localhost:8080, usuário `admin`, senha em `terraform -chdir=infra/terraform output -raw grafana_admin_password` |
 | Dashboard da API | Grafana, "Tasks API": req/s por rota, % de 5xx, latência p95, pods prontos e logs, com seletor de ambiente |
-| Métricas da API | `prometheus-flask-exporter`, agrupadas por rota (`url_rule`) para não criar uma série por id |
+| Métricas da API | `prometheus-flask-exporter` na porta 9100, agrupadas por rota (`url_rule`) para não criar uma série por id |
+| Métricas do Ingress | Traefik, por `PodMonitor` |
+| Alertas | `TasksApiHighErrorRate` (5xx acima de 1%), `TasksApiIngress5xx`, `TasksApiTargetDown` e `TasksApiNoReplicasAvailable`, visíveis em Alerting no Grafana e no Prometheus. Não há Alertmanager, então ninguém é notificado |
 | Logs | Alloy lê os logs de todos os pods pela API do Kubernetes e envia ao Loki com os labels `namespace`, `pod`, `container` e `app` |
 
 Consultas úteis no Explore:
@@ -181,17 +196,40 @@ sum by (url_rule, method) (rate(flask_http_request_duration_seconds_count{namesp
 {namespace="tasks-dev", app="tasks-api"} |= "POST /tasks"
 ```
 
+## Segurança
+
+| Camada | Controle |
+| --- | --- |
+| Rede do host | O load balancer do k3d e a API do Kubernetes escutam só em `127.0.0.1` |
+| Pods | Pod Security Standard `restricted` nos dois namespaces; containers sem root, sem capabilities, com `seccomp` `RuntimeDefault` e sistema de arquivos raiz somente leitura (API e Postgres); sem token de ServiceAccount montado |
+| Rede do cluster | Entrada e saída bloqueadas por padrão nos namespaces da aplicação. A API recebe do Traefik e do Prometheus e só sai para o Postgres e o DNS; o Postgres só recebe da API. No `monitoring`, Loki, Prometheus e Grafana só aceitam os pods que precisam deles |
+| Banco | A API conecta com o papel `tasks`, sem superuser e dono apenas do banco `tasks` |
+| Aplicação | SQL parametrizado, validação de entrada, limite de 16 KiB por requisição, erros de banco viram 503 sem detalhe interno, métricas fora do Ingress |
+| Segredos | Nenhuma senha no Git (`postgres.env` e state do Terraform no `.gitignore`); Secrets cifrados no datastore do K3s (`--secrets-encryption`) |
+| Imagem | Base fixada por digest, sem pip no runtime, Trivy bloqueia o push com vulnerabilidade HIGH ou CRITICAL que tenha correção, SBOM e proveniência SLSA assinada via Sigstore |
+| Repositório | Actions fixadas por SHA, `GITHUB_TOKEN` só leitura fora do job de imagem, Dependabot, CodeQL, secret scanning com push protection e `main` protegida |
+
+Para verificar a origem de uma imagem publicada:
+
+```bash
+gh attestation verify oci://ghcr.io/theunrealryan/homelab-k8s/tasks-api:sha-<SHA> -R theunrealryan/homelab-k8s
+```
+
+Limites conhecidos: o Ingress não tem TLS (os hosts são `*.localhost`), a API não tem autenticação e o state do Terraform guarda a senha do Grafana em texto claro no disco local. Como reportar uma vulnerabilidade está em [SECURITY.md](SECURITY.md).
+
 ## CI
 
 `.github/workflows/ci.yml`, em todo PR e push na `main`:
 
 | Job | O que faz |
 | --- | --- |
-| `app` | pytest com Postgres 18 como *service container*; falha abaixo de 90% de cobertura |
+| `app` | pytest com Postgres 18 como *service container*; falha abaixo de 90% de cobertura de linhas |
 | `manifests` | Renderiza os dois overlays e valida com kubeconform (inclui o schema do `ServiceMonitor`) |
 | `terraform` | `fmt -check`, `init -backend=false` e `validate` |
 | `e2e` | Cria o cluster com o mesmo `cluster/k3d.yaml`, importa a imagem, aplica o overlay dev e roda o `smoke.sh` pelo Traefik |
-| `image` | Só na `main`: publica a imagem no GHCR com a tag `sha-<SHA>` |
+| `image` | Só na `main`: build, scan com Trivy, push no GHCR com a tag `sha-<SHA>`, SBOM e atestado de proveniência |
+
+Os binários baixados no CI (k3d e kubeconform) são conferidos por sha256.
 
 ## O que mudou em relação ao Swarm
 
@@ -199,7 +237,7 @@ sum by (url_rule, method) (rate(flask_http_request_duration_seconds_count{namesp
 | --- | --- |
 | `service` com `replicas` | `Deployment` + `Service`; HPA no prod |
 | `deploy.labels` do Traefik | `Ingress` com `ingressClassName: traefik` |
-| *Overlay network* compartilhada | DNS de `Service` e NetworkPolicies com *default deny* |
+| *Overlay network* compartilhada | DNS de `Service` e NetworkPolicies com bloqueio de entrada e saída por padrão |
 | `healthcheck` | `livenessProbe` em `/health` e `readinessProbe` em `/ready` |
 | Docker secrets | `Secret` gerado pelo Kustomize a partir de arquivo fora do Git |
 | `docker stack deploy` por SSH | `kubectl apply -k` por ambiente |
@@ -210,27 +248,27 @@ sum by (url_rule, method) (rate(flask_http_request_duration_seconds_count{namesp
 
 ## Consumo medido
 
-Cluster deste repositório com a stack de observabilidade e o ambiente dev rodando, ocioso, no Docker Desktop (WSL2, 8 vCPUs e 16 GB para o Docker):
+`docker stats` com a stack de observabilidade e o ambiente dev rodando, cluster ocioso, no Docker Desktop (WSL2, 8 vCPUs e 16 GB para o Docker). Não inclui a memória da própria VM do WSL2.
 
 | Container k3d | Memória |
 | --- | --- |
-| server-0 (control plane) | 1,4 GiB |
-| agent-0 | 950 MiB |
-| agent-1 | 650 MiB |
-| load balancer | 10 MiB |
+| server-0 (control plane) | 1,7 GiB |
+| agent-0 | 664 MiB |
+| agent-1 | 1.021 MiB |
+| load balancer | 11 MiB |
 
-Por pod, os maiores são Grafana (440 MiB), Prometheus (370 MiB) e Loki (140 MiB); API e Postgres ficam abaixo de 60 MiB cada.
+Por pod, os maiores são Grafana (438 MiB), Prometheus (401 MiB) e Loki (158 MiB); API e Postgres ficam abaixo de 60 MiB cada.
 
-## Teste de carga do HPA
+## Rollout sob carga
 
-k6 a 300 req/s por 150 s em `GET /tasks` no prod (`tasks.localhost`), começando com 2 réplicas. O k6 roda na mesma máquina do cluster e disputa CPU com ele, então os números valem para comparar configurações, não como capacidade absoluta.
+`loadtest/rollout.js`: k6 rodando nativo no host (fora do Docker), 50 req/s constantes em `GET /tasks` por 75 s, com um `kubectl rollout restart` no meio de cada rodada, 1 réplica no dev.
 
-| Liveness da API | Req/s entregues | p95 | Erros | Restarts no pico |
-| --- | --- | --- | --- | --- |
-| timeout 2 s, 3 falhas | 200 | 3,51 s | 6,08% | 2, mais um pod em `CreateContainerError` |
-| timeout 5 s, 6 falhas | 275 | 1,70 s | 0% | 0 |
+| Configuração da API | Rodadas | Requisições | Respostas fora de 2xx |
+| --- | --- | --- | --- |
+| Sem `preStop` | 3 | 11.252 | 989 (53, 458 e 478) |
+| `preStop` de 10 s, `terminationGracePeriodSeconds: 40` e `--keep-alive 95` no gunicorn | 3 | 11.252 | 0 |
 
-Nos dois casos o HPA levou a API de 2 para 4 réplicas, o máximo configurado. Com 4 réplicas de um processo gunicorn cada, a API é o gargalo antes do Postgres.
+O k6 não descartou nenhuma iteração em nenhuma rodada.
 
 ## Problemas encontrados
 
@@ -242,15 +280,26 @@ Coisas que quebraram durante a montagem e como ficaram resolvidas:
 | `helm install` do Loki falhava com "more than zero replicas configured for both the monolithic and simple scalable targets" | O chart 21.x mantém réplicas padrão em `backend`, `read` e `write` | Zerar as três em `values/loki.yaml` |
 | Painel de req/s por rota vazio | `flask_http_request_total` só tem `method` e `status`; o label de rota está no histograma | Usar `flask_http_request_duration_seconds_count` |
 | Volume do Postgres 18 montado no caminho antigo | A partir do 18 o `PGDATA` é `/var/lib/postgresql/18/docker` | Montar o PVC em `/var/lib/postgresql` |
-| Sob carga, pods da API reiniciavam no pico e um deles travou em `CreateContainerError` | O `/health` divide as 4 threads do gunicorn com o tráfego; com timeout de 2 s e 3 falhas, o kubelet matava pods que só estavam saturados, e a recriação disputava CPU no nó | Liveness com `timeoutSeconds: 5` e `failureThreshold: 6`; a readiness continua tirando o pod do balanceamento rápido |
+| Sob carga, pods da API reiniciavam no pico e um deles travou em `CreateContainerError` | O `/health` divide as 4 threads do gunicorn com o tráfego; com timeout de 2 s e 3 falhas, o kubelet matava pods que só estavam saturados | Liveness com `timeoutSeconds: 5` e `failureThreshold: 6`; a readiness continua tirando o pod do balanceamento |
+| Traefik devolvia 502 logo depois de um rollout | O pod antigo recebia SIGTERM e fechava as conexões enquanto o Traefik ainda o tinha como destino | `preStop` com `sleep`, mais tempo de encerramento e keep-alive do gunicorn acima do pool do Traefik ([Rollout sob carga](#rollout-sob-carga)) |
+| Cada `kubectl apply` do prod derrubava as réplicas de 4 para 2 | O overlay fixava `replicas: 2` e brigava com o HPA | Sem `replicas` nos manifests; o HPA decide |
 | Chart do Loki desatualizado no repositório `grafana` | Desde mar/2026 o chart é mantido em `grafana-community` | Usar `https://grafana-community.github.io/helm-charts` |
+
+## Decisões registradas
+
+| ADR | Decisão |
+| --- | --- |
+| [0001](docs/adr/0001-terraform-para-add-ons-kustomize-para-a-app.md) | Terraform para os add-ons, Kustomize para a aplicação |
+| [0002](docs/adr/0002-postgres-em-statefulset-sem-operador.md) | Postgres em StatefulSet, sem operador |
+| [0003](docs/adr/0003-dev-e-prod-no-mesmo-cluster.md) | Dev e prod no mesmo cluster |
+| [0004](docs/adr/0004-hpa-por-cpu-sem-limite-de-cpu.md) | HPA por CPU, sem limite de CPU |
 
 ## Próximos passos
 
 - GitOps com Argo CD no lugar do `kubectl apply` manual.
+- Backup do Postgres com restore testado.
 - Segredos cifrados no Git (SOPS ou Sealed Secrets).
 - TLS com cert-manager.
-- Varredura de imagem e de IaC no CI (Trivy, Checkov).
 - Um cluster instalado com kubeadm, para praticar o *bootstrap* do control plane.
 
 ## Licença
