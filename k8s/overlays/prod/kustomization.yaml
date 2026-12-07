@@ -15,7 +15,7 @@ secretGenerator:
 images:
   - name: tasks-api
     newName: ghcr.io/theunrealryan/homelab-k8s/tasks-api
-    newTag: <IMAGE_TAG>
+    newTag: sha-9484d6d
 replicas:
   - name: tasks-api
     count: 2
