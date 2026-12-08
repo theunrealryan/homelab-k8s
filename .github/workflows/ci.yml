@@ -15,7 +15,11 @@ concurrency:
 env:
   K3D_VERSION: v5.9.0
   KUBECONFORM_VERSION: v0.8.0
+  K8S_SCHEMAS_REF: e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1
+  CRDS_CATALOG_REF: b47880ea17febcd167ee477066b2dee882a5c37a
   PROMETHEUS_OPERATOR_VERSION: v0.95.2
+  SERVICEMONITOR_CRD_SHA256: 373fabaf6f5b68c5a155fa94486d4e8a2863c4aa6478b066a62d0767cd86ab1f
+  TERRAFORM_VERSION: 1.17.3
 
 jobs:
   app:
@@ -72,8 +76,8 @@ jobs:
             cp "k8s/overlays/$env/postgres.env.example" "k8s/overlays/$env/postgres.env"
             kubectl kustomize "k8s/overlays/$env" | kubeconform -strict -summary \
               -kubernetes-version 1.35.0 \
-              -schema-location default \
-              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+              -schema-location "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/${K8S_SCHEMAS_REF}/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json" \
+              -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/${CRDS_CATALOG_REF}/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
           done
 
   terraform:
@@ -86,6 +90,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
       - run: terraform fmt -check -recursive
       - run: terraform init -backend=false -input=false
       - run: terraform validate
@@ -113,7 +119,10 @@ jobs:
           k3d image import tasks-api:dev -c homelab
       - name: Deploy dev overlay
         run: |
-          kubectl apply --server-side -f "https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/${PROMETHEUS_OPERATOR_VERSION}/example/prometheus-operator-crd/monitoring.coreos.com_servicemonitors.yaml"
+          crd="$(mktemp)"
+          curl -fsSL --retry 3 -o "$crd" "https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/${PROMETHEUS_OPERATOR_VERSION}/example/prometheus-operator-crd/monitoring.coreos.com_servicemonitors.yaml"
+          echo "${SERVICEMONITOR_CRD_SHA256}  $crd" | sha256sum -c -
+          kubectl apply --server-side -f "$crd"
           printf 'password=%s\nsuperuser-password=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 16)" > k8s/overlays/dev/postgres.env
           kubectl apply -k k8s/overlays/dev
           kubectl -n tasks-dev rollout status statefulset/postgres --timeout=180s

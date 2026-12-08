@@ -18,6 +18,18 @@ updates:
         patterns:
           - "*"
 
+  - package-ecosystem: docker
+    directory: /k8s/base
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+    groups:
+      kubernetes-images:
+        patterns:
+          - "*"
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

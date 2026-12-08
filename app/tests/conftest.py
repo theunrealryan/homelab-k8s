@@ -52,6 +52,8 @@ def client(store):
 @pytest.fixture
 def pg_store():
     if not os.environ.get("PGHOST"):
+        if os.environ.get("CI"):
+            pytest.fail("PGHOST not set in CI", pytrace=False)
         pytest.skip("PGHOST not set")
     from tasks_api.store import PostgresStore
 
