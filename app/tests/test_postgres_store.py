@@ -3,8 +3,8 @@ from concurrent.futures import ThreadPoolExecutor
 import psycopg
 import pytest
 
-from tasks_api import create_app
-from tasks_api.migrate import available, latest_version, migrate
+from tasks_api import create_app, migrate as migrate_module
+from tasks_api.migrate import LOCK_ID, available, latest_version, migrate
 
 LEGACY_DDL = """
 CREATE TABLE tasks (
@@ -49,11 +49,26 @@ def test_migrate_adopts_legacy_table(empty_db):
     assert applied_versions(empty_db) == [1]
 
 
-def test_concurrent_migrations_apply_once(empty_db):
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        results = list(pool.map(lambda _: migrate(empty_db), range(3)))
-    assert sorted(len(applied) for applied in results) == [0, 0, 1]
-    assert applied_versions(empty_db) == [1]
+def test_migrate_waits_for_the_advisory_lock(empty_db):
+    with psycopg.connect(empty_db, autocommit=True) as holder:
+        holder.execute("SELECT pg_advisory_lock(%s)", (LOCK_ID,))
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(migrate, empty_db)
+            with pytest.raises(TimeoutError):
+                pending.result(timeout=1)
+            holder.execute("SELECT pg_advisory_unlock(%s)", (LOCK_ID,))
+            assert pending.result(timeout=5) == ["0001_create_tasks.sql"]
+    assert migrate(empty_db) == []
+
+
+def test_migrate_gives_up_when_the_lock_is_held(empty_db, monkeypatch):
+    monkeypatch.setattr(migrate_module, "LOCK_TIMEOUT", "500ms")
+    with psycopg.connect(empty_db, autocommit=True) as holder:
+        holder.execute("SELECT pg_advisory_lock(%s)", (LOCK_ID,))
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            migrate(empty_db)
+    with psycopg.connect(empty_db) as conn:
+        assert conn.execute("SELECT to_regclass('schema_migrations') IS NULL").fetchone()[0]
 
 
 def test_ready_follows_schema_version(empty_db):
@@ -72,11 +87,33 @@ def test_ready_follows_schema_version(empty_db):
 
 
 def test_available_sorts_by_version(tmp_path):
-    (tmp_path / "0002_second.sql").write_text("SELECT 2;", encoding="utf-8")
-    (tmp_path / "0001_first.sql").write_text("SELECT 1;", encoding="utf-8")
+    (tmp_path / "10_tenth.sql").write_text("SELECT 10;", encoding="utf-8")
+    (tmp_path / "0009_ninth.sql").write_text("SELECT 9;", encoding="utf-8")
     (tmp_path / "notes.txt").write_text("ignorado", encoding="utf-8")
-    assert [name for _, name, _ in available(tmp_path)] == ["0001_first.sql", "0002_second.sql"]
-    assert latest_version(tmp_path) == 2
+    assert [name for _, name, _ in available(tmp_path)] == ["0009_ninth.sql", "10_tenth.sql"]
+    assert latest_version(tmp_path) == 10
+
+
+def test_available_rejects_duplicate_versions(tmp_path):
+    (tmp_path / "0001_a.sql").write_text("SELECT 1;", encoding="utf-8")
+    (tmp_path / "1_b.sql").write_text("SELECT 1;", encoding="utf-8")
+    with pytest.raises(ValueError, match="share version 1"):
+        available(tmp_path)
+
+
+def test_available_rejects_files_without_version(tmp_path):
+    (tmp_path / "create_tasks.sql").write_text("SELECT 1;", encoding="utf-8")
+    with pytest.raises(ValueError, match="numeric version"):
+        available(tmp_path)
+
+
+def test_migration_with_several_statements(empty_db, tmp_path):
+    (tmp_path / "0001_two.sql").write_text(
+        "CREATE TABLE tasks (id INT); INSERT INTO tasks VALUES (1), (2);", encoding="utf-8"
+    )
+    assert migrate(empty_db, tmp_path) == ["0001_two.sql"]
+    with psycopg.connect(empty_db) as conn:
+        assert conn.execute("SELECT count(*) FROM tasks").fetchone()[0] == 2
 
 
 def test_migration_failure_rolls_back(empty_db, tmp_path):

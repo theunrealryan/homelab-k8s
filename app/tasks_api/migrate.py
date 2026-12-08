@@ -11,11 +11,16 @@ log = logging.getLogger(__name__)
 
 
 def available(directory=MIGRATIONS_DIR):
-    migrations = []
-    for path in sorted(directory.glob("*.sql")):
-        version = int(path.name.split("_", 1)[0])
-        migrations.append((version, path.name, path.read_text(encoding="utf-8")))
-    return migrations
+    migrations = {}
+    for path in directory.glob("*.sql"):
+        prefix = path.name.split("_", 1)[0]
+        if not prefix.isdigit():
+            raise ValueError(f"migration {path.name} must start with a numeric version")
+        version = int(prefix)
+        if version in migrations:
+            raise ValueError(f"migrations {migrations[version][1]} and {path.name} share version {version}")
+        migrations[version] = (version, path.name, path.read_text(encoding="utf-8"))
+    return [migrations[version] for version in sorted(migrations)]
 
 
 def latest_version(directory=MIGRATIONS_DIR):

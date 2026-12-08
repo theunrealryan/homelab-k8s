@@ -57,6 +57,8 @@ def empty_db():
         if os.environ.get("CI"):
             pytest.fail("PGHOST not set in CI", pytrace=False)
         pytest.skip("PGHOST not set")
+    if os.environ["PGHOST"] not in ("localhost", "127.0.0.1"):
+        pytest.skip("destructive Postgres tests only run against localhost")
     with psycopg.connect(autocommit=True) as conn:
         conn.execute("DROP TABLE IF EXISTS tasks, schema_migrations")
     return ""
