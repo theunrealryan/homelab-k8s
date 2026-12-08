@@ -1,0 +1,16 @@
+# 0006. Rate limit global por host no Traefik
+
+## Contexto
+
+O load balancer do k3d repassa a conexão em L4 (nginx stream) e o Traefik não vê o IP do cliente. Um limite por IP trataria todo o tráfego como um cliente só, de forma implícita. O teste de HPA do prod foi medido a 300 req/s.
+
+## Decisão
+
+`Middleware` RateLimit do Traefik em cada ambiente, com média de 400 req/s, burst de 200 e `sourceCriterion.requestHost`: um balde por host, ou seja, um por ambiente. O valor fica acima dos 300 req/s do teste de HPA, que continua válido.
+
+## Consequências
+
+- Em 3 rodadas de 10 s a 800 req/s no dev, passaram 4.197, 4.201 e 4.193 requisições (400 × 10 + 200) e o resto voltou 429. A 300 req/s, nenhum 429 em 3 rodadas.
+- O limite protege a API de um pico, não de um cliente específico: um cliente barulhento consome o balde de todos, e variar o `Host` (maiúsculas ou porta) abre outro balde.
+- O estado fica em memória numa réplica do Traefik. Com mais réplicas, cada uma teria o próprio balde; o compartilhamento exigiria o Redis que o middleware suporta.
+- Um limite por cliente exige um load balancer que preserve o IP do cliente até o Traefik.
