@@ -6,7 +6,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "30s",
   "time": {
     "from": "now-1h",
@@ -106,7 +106,7 @@
     {
       "id": 3,
       "type": "timeseries",
-      "title": "Latência p95",
+      "title": "Latência p95 e p99",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -131,14 +131,23 @@
             "uid": "prometheus"
           },
           "expr": "histogram_quantile(0.95, sum by (le, url_rule) (rate(flask_http_request_duration_seconds_bucket{namespace=\"$namespace\", service=\"tasks-api\"}[$__rate_interval])))",
-          "legendFormat": "{{url_rule}}"
+          "legendFormat": "p95 {{url_rule}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.99, sum by (le, url_rule) (rate(flask_http_request_duration_seconds_bucket{namespace=\"$namespace\", service=\"tasks-api\"}[$__rate_interval])))",
+          "legendFormat": "p99 {{url_rule}}"
         }
       ]
     },
     {
       "id": 4,
       "type": "timeseries",
-      "title": "Pods da API prontos",
+      "title": "Réplicas da API",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -164,6 +173,88 @@
           },
           "expr": "sum(kube_pod_status_ready{namespace=\"$namespace\", pod=~\"tasks-api-.*\", condition=\"true\"})",
           "legendFormat": "prontos"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(kube_horizontalpodautoscaler_status_current_replicas{namespace=\"$namespace\", horizontalpodautoscaler=\"tasks-api\"})",
+          "legendFormat": "HPA atual"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(kube_horizontalpodautoscaler_status_desired_replicas{namespace=\"$namespace\", horizontalpodautoscaler=\"tasks-api\"})",
+          "legendFormat": "HPA desejado"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "CPU usada / request",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=\"$namespace\", pod=~\"tasks-api-.*\", container=\"api\"}[$__rate_interval])) / sum by (pod) (kube_pod_container_resource_requests{namespace=\"$namespace\", pod=~\"tasks-api-.*\", container=\"api\", resource=\"cpu\"})",
+          "legendFormat": "{{pod}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Traefik: respostas 5xx",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (code) (rate(traefik_service_requests_total{service=~\"$namespace-tasks-api-.*\", code=~\"5..\"}[$__rate_interval]))",
+          "legendFormat": "{{code}}"
         }
       ]
     },
@@ -177,7 +268,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 24,
         "w": 24,
         "h": 10
       },
