@@ -18,6 +18,13 @@ images:
     newTag: sha-4c461d1
     digest: sha256:fe073695b18f7e1b0ed3fcc08be94999b5ffee21decc596a9637b1c6da155e48
 patches:
+  - patch: |-
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: tasks-api
+        annotations:
+          traefik.ingress.kubernetes.io/router.middlewares: tasks-prod-tasks-api-ratelimit@kubernetescrd
   - target:
       kind: Deployment
       name: tasks-api
