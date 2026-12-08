@@ -19,8 +19,8 @@ class FakeStore:
             raise psycopg.OperationalError("connection refused")
         return self.schema_ok
 
-    def list(self):
-        return [self.tasks[k] for k in sorted(self.tasks)]
+    def list(self, limit, after=0):
+        return [self.tasks[k] for k in sorted(self.tasks) if k > after][:limit]
 
     def create(self, title):
         task = {"id": next(self.ids), "title": title, "done": False}

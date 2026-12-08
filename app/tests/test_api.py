@@ -111,10 +111,68 @@ def test_oversized_body_is_rejected(client):
     assert response.get_json() == {"error": "Corpo da requisição grande demais"}
 
 
+def test_list_paginates_with_link_header(client):
+    for n in range(5):
+        client.post("/tasks", json={"title": f"t{n}"})
+    first = client.get("/tasks?limit=2")
+    assert [t["id"] for t in first.get_json()] == [1, 2]
+    assert first.headers["Link"] == '</tasks?limit=2&after=2>; rel="next"'
+    second = client.get("/tasks?limit=2&after=2")
+    assert [t["id"] for t in second.get_json()] == [3, 4]
+    last = client.get("/tasks?limit=2&after=4")
+    assert [t["id"] for t in last.get_json()] == [5]
+    assert "Link" not in last.headers
+
+
+def test_list_accepts_leading_zeros(client):
+    client.post("/tasks", json={"title": "t"})
+    assert client.get("/tasks?limit=0000000000000000000001&after=000").status_code == 200
+
+
+def test_list_has_no_link_when_page_is_exactly_full(client):
+    for n in range(2):
+        client.post("/tasks", json={"title": f"t{n}"})
+    response = client.get("/tasks?limit=2")
+    assert len(response.get_json()) == 2
+    assert "Link" not in response.headers
+
+
+def test_list_defaults_to_fifty(client):
+    for n in range(51):
+        client.post("/tasks", json={"title": f"t{n}"})
+    response = client.get("/tasks")
+    assert len(response.get_json()) == 50
+    assert response.headers["Link"] == '</tasks?limit=50&after=50>; rel="next"'
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "limit=0",
+        "limit=101",
+        "limit=-1",
+        "limit=abc",
+        "limit=1.5",
+        "limit=",
+        "limit=%C2%B2",
+        "limit=%201",
+        "limit=%2B1",
+        "after=-1",
+        "after=x",
+        "after=",
+        "after=99999999999999999999",
+    ],
+)
+def test_list_rejects_invalid_pagination(client, query):
+    response = client.get(f"/tasks?{query}")
+    assert response.status_code == 400
+    assert "error" in response.get_json()
+
+
 def test_database_error_returns_503(client, store):
     import psycopg
 
-    def broken():
+    def broken(**_):
         raise psycopg.OperationalError("down")
 
     store.list = broken

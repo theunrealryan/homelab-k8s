@@ -22,9 +22,12 @@ class PostgresStore:
             row = conn.execute("SELECT max(version) AS version FROM schema_migrations").fetchone()
         return row["version"] is not None and row["version"] >= self.expected_version
 
-    def list(self):
+    def list(self, limit, after=0):
         with self.pool.connection() as conn:
-            return conn.execute("SELECT id, title, done FROM tasks ORDER BY id").fetchall()
+            return conn.execute(
+                "SELECT id, title, done FROM tasks WHERE id > %s ORDER BY id LIMIT %s",
+                (after, limit),
+            ).fetchall()
 
     def create(self, title):
         with self.pool.connection() as conn:
