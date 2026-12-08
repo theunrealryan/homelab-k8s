@@ -49,9 +49,12 @@ def create_app(store=None, registry=None):
     @app.get("/ready")
     def ready():
         try:
-            store.check()
+            schema_ok = store.check()
         except (psycopg.Error, PoolTimeout):
             log.warning("database not ready", exc_info=True)
+            return jsonify({"status": "unavailable"}), 503
+        if not schema_ok:
+            log.warning("database schema is behind this version")
             return jsonify({"status": "unavailable"}), 503
         return jsonify({"status": "ready"})
 

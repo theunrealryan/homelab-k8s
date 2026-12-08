@@ -1,16 +1,7 @@
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-SCHEMA_LOCK_ID = 4242
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS tasks (
-    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    title TEXT NOT NULL,
-    done BOOLEAN NOT NULL DEFAULT FALSE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-)
-"""
+from .migrate import latest_version
 
 
 class PostgresStore:
@@ -24,16 +15,12 @@ class PostgresStore:
             timeout=5,
             open=True,
         )
-        self.schema_ready = False
+        self.expected_version = latest_version()
 
     def check(self):
         with self.pool.connection(timeout=2) as conn:
-            if self.schema_ready:
-                conn.execute("SELECT 1")
-                return
-            conn.execute("SELECT pg_advisory_xact_lock(%s)", (SCHEMA_LOCK_ID,))
-            conn.execute(SCHEMA)
-        self.schema_ready = True
+            row = conn.execute("SELECT max(version) AS version FROM schema_migrations").fetchone()
+        return row["version"] is not None and row["version"] >= self.expected_version
 
     def list(self):
         with self.pool.connection() as conn:

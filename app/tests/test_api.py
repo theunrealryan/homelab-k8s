@@ -18,6 +18,13 @@ def test_ready_reflects_database(client, store):
     assert response.get_json() == {"status": "unavailable"}
 
 
+def test_ready_fails_while_schema_is_behind(client, store):
+    store.schema_ok = False
+    response = client.get("/ready")
+    assert response.status_code == 503
+    assert response.get_json() == {"status": "unavailable"}
+
+
 def test_list_starts_empty(client):
     response = client.get("/tasks")
     assert response.status_code == 200
