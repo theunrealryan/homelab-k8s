@@ -22,6 +22,7 @@ O devops-api-flask foi o sandbox que montei durante o estágio de DevOps na Defe
 - [O que mudou em relação ao Swarm](#o-que-mudou-em-relação-ao-swarm)
 - [Consumo medido](#consumo-medido)
 - [Rollout sob carga](#rollout-sob-carga)
+- [HPA sob carga](#hpa-sob-carga)
 - [Problemas encontrados](#problemas-encontrados)
 - [Decisões registradas](#decisões-registradas)
 - [Próximos passos](#próximos-passos)
@@ -283,6 +284,23 @@ Por pod, os maiores são Grafana (438 MiB), Prometheus (401 MiB) e Loki (158 MiB
 | `preStop` de 10 s, `terminationGracePeriodSeconds: 40` e `--keep-alive 95` no gunicorn | 3 | 11.252 | 0 |
 
 O k6 não descartou nenhuma iteração em nenhuma rodada.
+
+## HPA sob carga
+
+`loadtest/hpa.js`: k6 nativo no host, 30 s de aquecimento a 10 req/s e depois 300 req/s constantes em `GET /tasks` por 180 s, no prod (HPA de 2 a 4 réplicas). Cada rodada começou com o HPA de volta em 2 réplicas. Foram três rodadas com o liveness atual e três com o anterior, aplicado com `kubectl patch` e revertido no fim.
+
+| Liveness | Rodada | Requisições | Fora de 2xx | Iterações descartadas | p95 / p99 no k6 | p95 no servidor | Restarts |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Atual: timeout 5 s, 6 falhas | 1 | 54.001 | 0 | 0 | 54 ms / 147 ms | 7 ms | 0 |
+| | 2 | 53.052 | 0 | 949 | 1,9 s / 3,2 s | 32 ms | 0 |
+| | 3 | 54.001 | 0 | 0 | 31 ms / 84 ms | 8 ms | 0 |
+| Anterior: timeout 2 s, 3 falhas | 1 | 53.662 | 0 | 339 | 452 ms / 895 ms | 33 ms | 0 |
+| | 2 | 47.950 | 12.951 (27%) | 6.050 | 10,5 s / 11,5 s | 183 ms | 6 |
+| | 3 | 53.904 | 0 | 96 | 228 ms / 566 ms | 20 ms | 0 |
+
+O HPA chegou a 4 réplicas, o máximo, em todas as rodadas. O p95 no servidor vem do histograma do Flask no Prometheus e mede só o tempo dentro da aplicação; o restante da latência vista pelo k6 é espera antes de a requisição chegar ao Flask.
+
+O k6 e o cluster dividem o mesmo notebook, e por isso as rodadas variam. Na rodada 2 do liveness atual, a mesma carga gastou cerca de 50% mais CPU por réplica que nas outras duas, e a latência subiu sem nenhuma falha. Com o liveness anterior, a saturação virou restart: na rodada 2, o kubelet matou pods que só estavam lentos, a capacidade caiu no pico e 27% das requisições falharam.
 
 ## Problemas encontrados
 
