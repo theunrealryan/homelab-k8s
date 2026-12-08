@@ -330,6 +330,8 @@ Coisas que quebraram durante a montagem e como ficaram resolvidas:
 | [0002](docs/adr/0002-postgres-em-statefulset-sem-operador.md) | Postgres em StatefulSet, sem operador |
 | [0003](docs/adr/0003-dev-e-prod-no-mesmo-cluster.md) | Dev e prod no mesmo cluster |
 | [0004](docs/adr/0004-hpa-por-cpu-sem-limite-de-cpu.md) | HPA por CPU, sem limite de CPU |
+| [0005](docs/adr/0005-migrations-em-initcontainer.md) | Migrations em initContainer |
+| [0006](docs/adr/0006-rate-limit-global-por-host.md) | Rate limit global por host no Traefik |
 
 ## Próximos passos
 
