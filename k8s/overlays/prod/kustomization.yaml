@@ -15,7 +15,8 @@ secretGenerator:
 images:
   - name: tasks-api
     newName: ghcr.io/theunrealryan/homelab-k8s/tasks-api
-    newTag: sha-2116ab3
+    newTag: sha-4c461d1
+    digest: sha256:fe073695b18f7e1b0ed3fcc08be94999b5ffee21decc596a9637b1c6da155e48
 patches:
   - target:
       kind: Deployment
