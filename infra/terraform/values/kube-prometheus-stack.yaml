@@ -58,6 +58,17 @@ grafana:
       access: proxy
 
 additionalPrometheusRulesMap:
+  homelab:
+    groups:
+      - name: pods
+        rules:
+          - alert: PodStuckCreateContainerError
+            expr: max by (namespace, pod) (kube_pod_container_status_waiting_reason{reason="CreateContainerError"}) == 1
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "{{ $labels.namespace }}/{{ $labels.pod }} preso em CreateContainerError; rodar scripts/post-reboot.sh"
   tasks-api:
     groups:
       - name: tasks-api

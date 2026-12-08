@@ -90,7 +90,7 @@ flowchart LR
 │  ├─ components/monitoring # ServiceMonitor (precisa das CRDs do Prometheus Operator)
 │  └─ overlays/{dev,prod}   # Namespace, segredo, imagem, HPA e PDB (prod)
 ├─ loadtest/                # Scripts do k6
-├─ scripts/                 # smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh e restore.sh
+├─ scripts/                 # smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh e post-reboot.sh
 └─ .github/                 # CI e Dependabot
 ```
 
@@ -198,7 +198,7 @@ Teste no `tasks-dev`: 3 tarefas criadas, dump de 2,5 KB, as 3 apagadas pela API,
 | Dashboard da API | Grafana, "Tasks API": req/s por rota, % de 5xx, latência p95, pods prontos e logs, com seletor de ambiente |
 | Métricas da API | `prometheus-flask-exporter` na porta 9100, agrupadas por rota (`url_rule`) para não criar uma série por id |
 | Métricas do Ingress | Traefik, por `PodMonitor` |
-| Alertas | `TasksApiHighErrorRate` (5xx acima de 1%), `TasksApiIngress5xx`, `TasksApiTargetDown` e `TasksApiNoReplicasAvailable`, visíveis em Alerting no Grafana e no Prometheus. Não há Alertmanager, então ninguém é notificado |
+| Alertas | `TasksApiHighErrorRate` (5xx acima de 1%), `TasksApiIngress5xx`, `TasksApiTargetDown`, `TasksApiNoReplicasAvailable` e `PodStuckCreateContainerError`, visíveis em Alerting no Grafana e no Prometheus. Não há Alertmanager, então ninguém é notificado |
 | Logs | Alloy lê os logs de todos os pods pela API do Kubernetes e envia ao Loki com os labels `namespace`, `pod`, `container` e `app` |
 
 Consultas úteis no Explore:
@@ -316,6 +316,7 @@ Coisas que quebraram durante a montagem e como ficaram resolvidas:
 | Traefik devolvia 502 logo depois de um rollout | O pod antigo recebia SIGTERM e fechava as conexões enquanto o Traefik ainda o tinha como destino | `preStop` com `sleep`, mais tempo de encerramento e keep-alive do gunicorn acima do pool do Traefik ([Rollout sob carga](#rollout-sob-carga)) |
 | Cada `kubectl apply` do prod derrubava as réplicas de 4 para 2 | O overlay fixava `replicas: 2` e brigava com o HPA | Sem `replicas` nos manifests; o HPA decide |
 | Chart do Loki desatualizado no repositório `grafana` | Desde mar/2026 o chart é mantido em `grafana-community` | Usar `https://grafana-community.github.io/helm-charts` |
+| Depois de reiniciar o host ou o cluster, pods ficam parados em `CreateContainerError` com "failed to reserve container name" | No boot, o k3s agent reinicia algumas vezes (`failed to find interface with specified node ip`) enquanto o containerd segue de pé. No log do containerd, o container é criado e iniciado, e 0,5 s depois chega outro pedido com o mesmo nome; a reserva do nome não é liberada nem depois que o container é removido. Em 3 ciclos de `k3d cluster stop/start`, só um voltou sozinho (em 5 min 41 s); nos outros dois, `svclb-traefik`, Loki e Grafana continuavam presos depois de 12 min | Recriar o pod. `scripts/post-reboot.sh` lista os presos e imprime o `kubectl delete pod` de cada um; o alerta `PodStuckCreateContainerError` dispara depois de 10 min, para não pegar o ciclo que se recupera sozinho |
 
 ## Decisões registradas
 

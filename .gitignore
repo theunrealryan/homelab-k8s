@@ -12,6 +12,8 @@ k8s/overlays/*/postgres.env
 *.tfstate
 *.tfstate.*
 *.tfvars
+tfplan
+*.tfplan
 crash.log
 
 .vscode/
