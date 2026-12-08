@@ -98,7 +98,7 @@ flowchart LR
 
 | Método | Rota | Resposta |
 | --- | --- | --- |
-| `GET` | `/tasks` | Lista de tarefas |
+| `GET` | `/tasks` | Lista de tarefas em ordem de id, 50 por página (`?limit=` de 1 a 100). Se houver mais, o header `Link` traz a próxima página (`</tasks?limit=50&after=50>; rel="next"`); `limit` ou `after` inválido dá 400 |
 | `POST` | `/tasks` | Cria; corpo `{"title": "..."}` com 1 a 200 caracteres |
 | `PUT` | `/tasks/<id>` | Atualiza `title` e/ou `done` (booleano) |
 | `DELETE` | `/tasks/<id>` | Remove |

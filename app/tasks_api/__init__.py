@@ -8,6 +8,9 @@ from psycopg_pool import PoolTimeout
 
 MAX_TITLE_LENGTH = 200
 MAX_BODY_BYTES = 16 * 1024
+DEFAULT_PAGE_SIZE = 50
+MAX_PAGE_SIZE = 100
+MAX_TASK_ID = 2**63 - 1
 
 log = logging.getLogger(__name__)
 
@@ -21,6 +24,18 @@ def parse_title(value):
         return None
     title = value.strip()
     return title if len(title) <= MAX_TITLE_LENGTH else None
+
+
+def parse_int(value, default, minimum, maximum):
+    if value is None:
+        return default
+    if not value.isascii() or not value.isdigit():
+        return None
+    value = value.lstrip("0") or "0"
+    if len(value) > len(str(maximum)):
+        return None
+    number = int(value)
+    return number if minimum <= number <= maximum else None
 
 
 def create_app(store=None, registry=None):
@@ -60,7 +75,17 @@ def create_app(store=None, registry=None):
 
     @app.get("/tasks")
     def list_tasks():
-        return jsonify(store.list())
+        limit = parse_int(request.args.get("limit"), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE)
+        if limit is None:
+            return error(f"limit deve ser um inteiro entre 1 e {MAX_PAGE_SIZE}", 400)
+        after = parse_int(request.args.get("after"), 0, 0, MAX_TASK_ID)
+        if after is None:
+            return error("after deve ser o id de uma tarefa", 400)
+        tasks = store.list(limit=limit + 1, after=after)
+        response = jsonify(tasks[:limit])
+        if len(tasks) > limit:
+            response.headers["Link"] = f'</tasks?limit={limit}&after={tasks[limit - 1]["id"]}>; rel="next"'
+        return response
 
     @app.post("/tasks")
     def create_task():

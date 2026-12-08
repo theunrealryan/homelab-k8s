@@ -29,8 +29,7 @@ fi
 
 call "$base/health"; echo
 id=$(call -X POST "$base/tasks" -d '{"title":"smoke test"}' | jq -r .id)
-call -X PUT "$base/tasks/$id" -d '{"done":true}'; echo
-call "$base/tasks" | jq -e --argjson id "$id" 'any(.[]; .id == $id and .done == true)' >/dev/null
+call -X PUT "$base/tasks/$id" -d '{"done":true}' | jq -ce --argjson id "$id" 'select(.id == $id and .done == true)'
 call -X DELETE "$base/tasks/$id"; echo
 id=""
 echo "smoke ok: $host"

@@ -28,6 +28,11 @@ def test_crud_against_postgres(pg_store):
     assert created == {"id": 1, "title": "persistir", "done": False}
     assert client.put("/tasks/1", json={"done": True}).get_json()["done"] is True
     assert client.get("/tasks").get_json() == [{"id": 1, "title": "persistir", "done": True}]
+    client.post("/tasks", json={"title": "segunda"})
+    page = client.get("/tasks?limit=1")
+    assert [t["id"] for t in page.get_json()] == [1]
+    assert page.headers["Link"] == '</tasks?limit=1&after=1>; rel="next"'
+    assert [t["id"] for t in client.get("/tasks?limit=1&after=1").get_json()] == [2]
     assert client.delete("/tasks/1").status_code == 200
     assert client.put("/tasks/1", json={"done": False}).status_code == 404
 
