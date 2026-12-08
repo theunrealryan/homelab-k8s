@@ -164,7 +164,7 @@ rm -f infra/terraform/terraform.tfstate*
 Os dois ambientes vivem no mesmo cluster, em namespaces separados ([ADR 0003](docs/adr/0003-dev-e-prod-no-mesmo-cluster.md)). A mudança passa pelo `dev` primeiro, e a `main` só aceita PR com os checks `app`, `manifests`, `terraform` e `e2e` passando:
 
 1. Aplicar e validar no `tasks-dev` (`smoke.sh` e o dashboard).
-2. Abrir PR. O CI roda testes com Postgres real, valida os manifests, sobe um K3s descartável e faz o smoke test.
+2. Abrir PR. O CI roda testes com Postgres real, valida os manifests, sobe um K3s descartável, faz o smoke test e um teste de carga curto.
 3. Depois do merge, o CI escaneia e publica a imagem `ghcr.io/<OWNER>/homelab-k8s/tasks-api:sha-<SHA>`.
 4. Atualizar `newTag` em `k8s/overlays/prod/kustomization.yaml` para esse SHA, em outro PR.
 5. Aplicar o prod:
@@ -244,7 +244,7 @@ Limites conhecidos: o Ingress não tem TLS (os hosts são `*.localhost`) e a API
 | `app` | pytest com Postgres 18 como *service container*; falha abaixo de 90% de cobertura de linhas |
 | `manifests` | Renderiza os dois overlays e valida com kubeconform (inclui o schema do `ServiceMonitor`) |
 | `terraform` | `fmt -check`, `init -backend=false` e `validate` |
-| `e2e` | Cria o cluster com o mesmo `cluster/k3d.yaml`, importa a imagem, aplica o overlay dev e roda o `smoke.sh` pelo Traefik |
+| `e2e` | Cria o cluster com o mesmo `cluster/k3d.yaml`, importa a imagem, aplica o overlay dev, roda o `smoke.sh` e depois 30 s de carga a 50 req/s com k6 (`loadtest/ci.js`), tudo pelo Traefik. O job falha se mais de 1% das requisições der erro ou se o k6 descartar iterações; a latência sai no log só como informação |
 | `image` | Só na `main`: build, scan com Trivy, push no GHCR com a tag `sha-<SHA>`, SBOM e atestado de proveniência |
 
 Os binários baixados no CI (k3d e kubeconform) são conferidos por sha256.
