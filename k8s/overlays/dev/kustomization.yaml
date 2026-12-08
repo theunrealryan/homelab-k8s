@@ -22,3 +22,10 @@ patches:
       - op: replace
         path: /spec/rules/0/host
         value: tasks.dev.localhost
+  - patch: |-
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: tasks-api
+        annotations:
+          traefik.ingress.kubernetes.io/router.middlewares: tasks-dev-tasks-api-ratelimit@kubernetescrd

@@ -1,0 +1,13 @@
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: tasks-api-ratelimit
+  labels:
+    app.kubernetes.io/name: tasks-api
+spec:
+  rateLimit:
+    average: 400
+    period: 1s
+    burst: 200
+    sourceCriterion:
+      requestHost: true
