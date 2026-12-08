@@ -166,7 +166,7 @@ Os dois ambientes vivem no mesmo cluster, em namespaces separados ([ADR 0003](do
 1. Aplicar e validar no `tasks-dev` (`smoke.sh` e o dashboard).
 2. Abrir PR. O CI roda testes com Postgres real, valida os manifests, sobe um K3s descartável, faz o smoke test e um teste de carga curto.
 3. Depois do merge, o CI escaneia e publica a imagem `ghcr.io/<OWNER>/homelab-k8s/tasks-api:sha-<SHA>`.
-4. Atualizar `newTag` em `k8s/overlays/prod/kustomization.yaml` para esse SHA, em outro PR.
+4. Conferir a origem da imagem com `gh attestation verify` e, em outro PR, atualizar `newTag` e `digest` em `k8s/overlays/prod/kustomization.yaml`. O digest vem de `docker buildx imagetools inspect <imagem>:sha-<SHA>`. O Kustomize gera `tag@digest`, e o kubelet usa o digest, então um novo push na mesma tag não muda o que roda.
 5. Aplicar o prod:
 
 ```bash
@@ -177,7 +177,7 @@ kubectl -n tasks-prod rollout status deployment/tasks-api --context k3d-homelab
 bash scripts/smoke.sh http://127.0.0.1:8080 tasks.localhost
 ```
 
-O prod tem HPA de 2 a 4 réplicas por CPU ([ADR 0004](docs/adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)), `PodDisruptionBudget` e mais memória. Para voltar uma versão, reverter o PR do `newTag` e aplicar de novo; um `kubectl rollout undo` seria desfeito no próximo `apply`.
+O prod tem HPA de 2 a 4 réplicas por CPU ([ADR 0004](docs/adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)), `PodDisruptionBudget` e mais memória. Para voltar uma versão, reverter o PR de promoção (tag e digest) e aplicar de novo; um `kubectl rollout undo` seria desfeito no próximo `apply`.
 
 ## Backup e restore
 
