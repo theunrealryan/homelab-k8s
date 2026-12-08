@@ -14,6 +14,7 @@ concurrency:
 
 env:
   K3D_VERSION: v5.9.0
+  K6_VERSION: v2.4.0
   KUBECONFORM_VERSION: v0.8.0
   K8S_SCHEMAS_REF: e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1
   CRDS_CATALOG_REF: b47880ea17febcd167ee477066b2dee882a5c37a
@@ -131,6 +132,17 @@ jobs:
           kubectl -n tasks-dev rollout status deployment/tasks-api --timeout=180s
       - name: Smoke test through Traefik
         run: bash scripts/smoke.sh http://127.0.0.1:8080 tasks.dev.localhost
+      - name: Install k6
+        run: |
+          base="https://github.com/grafana/k6/releases/download/${K6_VERSION}"
+          tarball="k6-${K6_VERSION}-linux-amd64.tar.gz"
+          dir="$(mktemp -d)"
+          curl -fsSL -o "$dir/$tarball" "$base/$tarball"
+          curl -fsSL -o "$dir/checksums.txt" "$base/k6-${K6_VERSION}-checksums.txt"
+          (cd "$dir" && grep " ${tarball}$" checksums.txt | sha256sum -c -)
+          sudo tar xzf "$dir/$tarball" -C /usr/local/bin --strip-components=1 "k6-${K6_VERSION}-linux-amd64/k6"
+      - name: Load test through Traefik
+        run: k6 run loadtest/ci.js
       - name: Debug on failure
         if: failure()
         run: |
