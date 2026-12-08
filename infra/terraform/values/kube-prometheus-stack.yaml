@@ -41,6 +41,8 @@ prometheus:
               storage: 5Gi
 
 grafana:
+  admin:
+    existingSecret: ${grafana_admin_secret}
   ingress:
     enabled: true
     ingressClassName: traefik

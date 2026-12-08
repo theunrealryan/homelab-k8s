@@ -4,9 +4,22 @@ resource "kubernetes_namespace_v1" "monitoring" {
   }
 }
 
-resource "random_password" "grafana_admin" {
+ephemeral "random_password" "grafana_admin" {
   length  = 24
   special = false
+}
+
+resource "kubernetes_secret_v1" "grafana_admin" {
+  metadata {
+    name      = "grafana-admin"
+    namespace = kubernetes_namespace_v1.monitoring.metadata[0].name
+  }
+
+  data_wo = {
+    admin-user     = "admin"
+    admin-password = ephemeral.random_password.grafana_admin.result
+  }
+  data_wo_revision = var.grafana_admin_password_revision
 }
 
 resource "helm_release" "kube_prometheus_stack" {
@@ -18,16 +31,10 @@ resource "helm_release" "kube_prometheus_stack" {
   timeout    = 900
 
   values = [templatefile("${path.module}/values/kube-prometheus-stack.yaml", {
-    grafana_host = var.grafana_host
-    loki_url     = "http://loki.${var.namespace}.svc:3100"
+    grafana_host         = var.grafana_host
+    grafana_admin_secret = kubernetes_secret_v1.grafana_admin.metadata[0].name
+    loki_url             = "http://loki.${var.namespace}.svc:3100"
   })]
-
-  set_sensitive = [
-    {
-      name  = "grafana.adminPassword"
-      value = random_password.grafana_admin.result
-    }
-  ]
 }
 
 resource "helm_release" "loki" {
