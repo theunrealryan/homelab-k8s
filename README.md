@@ -73,7 +73,7 @@ flowchart LR
 | Logs | Loki monolítico + Grafana Alloy | O Promtail chegou ao fim de vida em mar/2026; o Alloy lê os logs pela API do Kubernetes |
 | Banco | Postgres 18 em `StatefulSet` com PVC | Resolve o estado em memória da versão Swarm ([ADR 0002](docs/adr/0002-postgres-em-statefulset-sem-operador.md)) |
 | Imagem | GHCR, tag pelo SHA do commit, com SBOM e proveniência assinada | Rollback aponta para uma versão exata e verificável |
-| Segredos | `secretGenerator` lendo `postgres.env`, que fica fora do Git; Secrets cifrados no datastore do K3s | Nenhuma senha versionada; a senha do Grafana é gerada pelo Terraform |
+| Segredos | `secretGenerator` lendo `postgres.env`, que fica fora do Git; Secrets cifrados no datastore do K3s | Nenhuma senha versionada; a senha do Grafana é gerada pelo Terraform como valor efêmero e gravada num Secret por um campo *write-only*, então não fica no state |
 
 ## Estrutura
 
@@ -196,7 +196,7 @@ Teste no `tasks-dev`: 3 tarefas criadas, dump de 2,5 KB, as 3 apagadas pela API,
 
 | O quê | Onde |
 | --- | --- |
-| Grafana | http://grafana.localhost:8080, usuário `admin`, senha em `terraform -chdir=infra/terraform output -raw grafana_admin_password` |
+| Grafana | http://grafana.localhost:8080, usuário `admin`, senha no Secret `grafana-admin` (o comando sai em `terraform -chdir=infra/terraform output -raw grafana_admin_password_command`). Para trocar a senha, rode o apply com `-var grafana_admin_password_revision=2` (ou o próximo número) e depois `kubectl rollout restart deploy/kube-prometheus-stack-grafana -n monitoring --context k3d-homelab`, porque o Grafana só lê a senha ao iniciar |
 | Dashboard da API | Grafana, "Tasks API": req/s por rota, % de 5xx, latência p95, pods prontos e logs, com seletor de ambiente |
 | Métricas da API | `prometheus-flask-exporter` na porta 9100, agrupadas por rota (`url_rule`) para não criar uma série por id |
 | Métricas do Ingress | Traefik, por `PodMonitor` |
@@ -232,7 +232,7 @@ Para verificar a origem de uma imagem publicada:
 gh attestation verify oci://ghcr.io/theunrealryan/homelab-k8s/tasks-api:sha-<SHA> -R theunrealryan/homelab-k8s
 ```
 
-Limites conhecidos: o Ingress não tem TLS (os hosts são `*.localhost`), a API não tem autenticação e o state do Terraform guarda a senha do Grafana em texto claro no disco local. Como reportar uma vulnerabilidade está em [SECURITY.md](SECURITY.md).
+Limites conhecidos: o Ingress não tem TLS (os hosts são `*.localhost`) e a API não tem autenticação. Como reportar uma vulnerabilidade está em [SECURITY.md](SECURITY.md).
 
 ## CI
 

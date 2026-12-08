@@ -35,3 +35,9 @@ variable "chart_versions" {
     alloy                 = "1.16.0"
   }
 }
+
+variable "grafana_admin_password_revision" {
+  description = "Bump to generate and store a new Grafana admin password."
+  type        = number
+  default     = 1
+}
