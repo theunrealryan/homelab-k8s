@@ -15,6 +15,7 @@ O devops-api-flask foi o sandbox que montei durante o estágio de DevOps na Defe
 - [Pré-requisitos](#pré-requisitos)
 - [Subir do zero](#subir-do-zero)
 - [Promover de dev para prod](#promover-de-dev-para-prod)
+- [Backup e restore](#backup-e-restore)
 - [Observabilidade](#observabilidade)
 - [Segurança](#segurança)
 - [CI](#ci)
@@ -88,7 +89,7 @@ flowchart LR
 │  ├─ components/monitoring # ServiceMonitor (precisa das CRDs do Prometheus Operator)
 │  └─ overlays/{dev,prod}   # Namespace, segredo, imagem, HPA e PDB (prod)
 ├─ loadtest/                # Scripts do k6
-├─ scripts/smoke.sh         # CRUD pelo Traefik, usado localmente e no CI
+├─ scripts/                 # smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh e restore.sh
 └─ .github/                 # CI e Dependabot
 ```
 
@@ -174,6 +175,19 @@ bash scripts/smoke.sh http://127.0.0.1:8080 tasks.localhost
 ```
 
 O prod tem HPA de 2 a 4 réplicas por CPU ([ADR 0004](docs/adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)), `PodDisruptionBudget` e mais memória. Para voltar uma versão, reverter o PR do `newTag` e aplicar de novo; um `kubectl rollout undo` seria desfeito no próximo `apply`.
+
+## Backup e restore
+
+`backup.sh` gera um `pg_dump` em formato custom dentro de `backups/`, que fica fora do Git. `restore.sh` aplica o dump com `pg_restore --clean --if-exists` e mostra quantas tarefas ficaram:
+
+```bash
+bash scripts/backup.sh tasks-prod
+bash scripts/restore.sh tasks-prod backups/tasks-prod-<DATA>.dump
+```
+
+O dump preserva o dono das tabelas, então o papel `tasks` precisa existir no destino. Num volume novo, o initdb do Postgres cria esse papel antes do restore.
+
+Teste no `tasks-dev`: 3 tarefas criadas, dump de 2,5 KB, as 3 apagadas pela API, restore. As 3 voltaram com os mesmos ids, a tabela continuou com dono `tasks` e a tarefa criada em seguida recebeu o id 5, o que mostra que a sequência também foi restaurada.
 
 ## Observabilidade
 
@@ -297,7 +311,7 @@ Coisas que quebraram durante a montagem e como ficaram resolvidas:
 ## Próximos passos
 
 - GitOps com Argo CD no lugar do `kubectl apply` manual.
-- Backup do Postgres com restore testado.
+- Backup agendado (CronJob) com cópia fora do cluster.
 - Segredos cifrados no Git (SOPS ou Sealed Secrets).
 - TLS com cert-manager.
 - Um cluster instalado com kubeadm, para praticar o *bootstrap* do control plane.
