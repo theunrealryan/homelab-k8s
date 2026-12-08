@@ -12,10 +12,12 @@ class FakeStore:
         self.tasks = {}
         self.ids = itertools.count(1)
         self.healthy = True
+        self.schema_ok = True
 
     def check(self):
         if not self.healthy:
             raise psycopg.OperationalError("connection refused")
+        return self.schema_ok
 
     def list(self):
         return [self.tasks[k] for k in sorted(self.tasks)]
@@ -50,16 +52,22 @@ def client(store):
 
 
 @pytest.fixture
-def pg_store():
+def empty_db():
     if not os.environ.get("PGHOST"):
         if os.environ.get("CI"):
             pytest.fail("PGHOST not set in CI", pytrace=False)
         pytest.skip("PGHOST not set")
+    with psycopg.connect(autocommit=True) as conn:
+        conn.execute("DROP TABLE IF EXISTS tasks, schema_migrations")
+    return ""
+
+
+@pytest.fixture
+def pg_store(empty_db):
+    from tasks_api.migrate import migrate
     from tasks_api.store import PostgresStore
 
-    pg = PostgresStore()
-    pg.check()
-    with pg.pool.connection() as conn:
-        conn.execute("TRUNCATE tasks RESTART IDENTITY")
+    migrate(empty_db)
+    pg = PostgresStore(empty_db)
     yield pg
     pg.close()

@@ -103,11 +103,13 @@ flowchart LR
 | `PUT` | `/tasks/<id>` | Atualiza `title` e/ou `done` (booleano) |
 | `DELETE` | `/tasks/<id>` | Remove |
 | `GET` | `/health` | *Liveness*: só confirma que o processo responde, sem tocar no banco |
-| `GET` | `/ready` | *Readiness*: testa o Postgres e cria a tabela na primeira chamada |
+| `GET` | `/ready` | *Readiness*: testa o Postgres e confere se o schema está na versão que o código espera |
 
 As métricas Prometheus ficam em `:9100/metrics`, uma porta fora do Service exposto pelo Ingress. Corpos acima de 16 KiB recebem 413.
 
-As rotas e o formato das respostas são os da versão Swarm; a validação de entrada ficou mais estrita (tamanho do título e `done` booleano). A criação da tabela usa `pg_advisory_xact_lock`, então réplicas subindo juntas não disputam o `CREATE TABLE`.
+As rotas e o formato das respostas são os da versão Swarm; a validação de entrada ficou mais estrita (tamanho do título e `done` booleano).
+
+O schema vem de migrations SQL numeradas em `app/tasks_api/migrations/`, aplicadas por um *initContainer* (`python -m tasks_api.migrate`) com a mesma imagem da API. Cada versão aplicada fica registrada em `schema_migrations`. O runner roda numa transação só, sob `pg_advisory_xact_lock` e com `lock_timeout` de 10 s: pods subindo juntos esperam o primeiro e não aplicam nada de novo, e uma migration que falha não deixa nada pela metade. Como o rollout mantém pods da versão anterior servindo, uma migration nova só acrescenta (coluna, tabela, índice) e nunca remove algo que a versão anterior ainda use.
 
 ## Pré-requisitos
 

@@ -1,0 +1,51 @@
+import logging
+from pathlib import Path
+
+import psycopg
+
+LOCK_ID = 4242
+LOCK_TIMEOUT = "10s"
+MIGRATIONS_DIR = Path(__file__).parent / "migrations"
+
+log = logging.getLogger(__name__)
+
+
+def available(directory=MIGRATIONS_DIR):
+    migrations = []
+    for path in sorted(directory.glob("*.sql")):
+        version = int(path.name.split("_", 1)[0])
+        migrations.append((version, path.name, path.read_text(encoding="utf-8")))
+    return migrations
+
+
+def latest_version(directory=MIGRATIONS_DIR):
+    return max(version for version, _, _ in available(directory))
+
+
+def migrate(conninfo="", directory=MIGRATIONS_DIR):
+    applied_now = []
+    with psycopg.connect(conninfo) as conn:
+        conn.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
+        conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_ID,))
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS schema_migrations ("
+            "version INTEGER PRIMARY KEY, name TEXT NOT NULL, "
+            "applied_at TIMESTAMPTZ NOT NULL DEFAULT now())"
+        )
+        applied = {row[0] for row in conn.execute("SELECT version FROM schema_migrations")}
+        for version, name, sql in available(directory):
+            if version in applied:
+                continue
+            conn.execute(sql)
+            conn.execute("INSERT INTO schema_migrations (version, name) VALUES (%s, %s)", (version, name))
+            applied_now.append(name)
+    for name in applied_now:
+        log.info("applied migration %s", name)
+    if not applied_now:
+        log.info("schema up to date")
+    return applied_now
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    migrate()
