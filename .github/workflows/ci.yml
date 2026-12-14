@@ -278,7 +278,7 @@ jobs:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ needs.image.outputs.digest }}
           sbom-path: sbom.spdx.json
-          push-to-registry: true
+          push-to-registry: false
           create-storage-record: false
       - name: Verify the SBOM attestation
         env:
