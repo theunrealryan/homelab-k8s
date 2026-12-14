@@ -1,0 +1,49 @@
+itemTemplates:
+  - items:
+      - name: default
+    template:
+      apiVersion: argoproj.io/v1alpha1
+      kind: AppProject
+      metadata:
+        name: "{{ .name }}"
+        namespace: ${namespace}
+      spec:
+        description: Locked. Applications must use a dedicated project.
+        sourceRepos: []
+        destinations: []
+        clusterResourceWhitelist: []
+
+projects:
+  tasks-prod:
+    namespace: ${namespace}
+    description: Tasks API in tasks-prod, synced by hand from main.
+    sourceRepos:
+      - ${repo_url}
+    destinations:
+      - server: https://kubernetes.default.svc
+        namespace: tasks-prod
+    clusterResourceWhitelist:
+      - group: ""
+        kind: Namespace
+    namespaceResourceBlacklist:
+      - group: rbac.authorization.k8s.io
+        kind: Role
+      - group: rbac.authorization.k8s.io
+        kind: RoleBinding
+
+applications:
+  tasks-prod:
+    namespace: ${namespace}
+    project: tasks-prod
+    additionalAnnotations:
+      argocd.argoproj.io/compare-options: ServerSideDiff=true
+    source:
+      repoURL: ${repo_url}
+      targetRevision: main
+      path: k8s/overlays/prod
+    destination:
+      server: https://kubernetes.default.svc
+      namespace: tasks-prod
+    syncPolicy:
+      syncOptions:
+        - ServerSideApply=true

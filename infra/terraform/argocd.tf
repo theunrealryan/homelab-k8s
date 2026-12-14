@@ -1,0 +1,74 @@
+resource "kubernetes_namespace_v1" "argocd" {
+  metadata {
+    name = "argocd"
+  }
+}
+
+ephemeral "random_password" "argocd_admin" {
+  length  = 24
+  special = false
+}
+
+ephemeral "random_password" "argocd_server_key" {
+  length  = 32
+  special = false
+}
+
+resource "kubernetes_secret_v1" "argocd_admin" {
+  metadata {
+    name      = "argocd-admin"
+    namespace = kubernetes_namespace_v1.argocd.metadata[0].name
+  }
+
+  data_wo = {
+    password = ephemeral.random_password.argocd_admin.result
+  }
+  data_wo_revision = var.argocd_admin_password_revision
+}
+
+resource "kubernetes_secret_v1" "argocd_secret" {
+  metadata {
+    name      = "argocd-secret"
+    namespace = kubernetes_namespace_v1.argocd.metadata[0].name
+    labels = {
+      "app.kubernetes.io/name"    = "argocd-secret"
+      "app.kubernetes.io/part-of" = "argocd"
+    }
+  }
+
+  data_wo = {
+    "admin.password"      = bcrypt(ephemeral.random_password.argocd_admin.result)
+    "admin.passwordMtime" = plantimestamp()
+    "server.secretkey"    = ephemeral.random_password.argocd_server_key.result
+  }
+  data_wo_revision = var.argocd_admin_password_revision
+}
+
+resource "helm_release" "argocd" {
+  name       = "argocd"
+  repository = "https://argoproj.github.io/argo-helm"
+  chart      = "argo-cd"
+  version    = var.chart_versions.argo_cd
+  namespace  = kubernetes_namespace_v1.argocd.metadata[0].name
+  timeout    = 600
+
+  values = [file("${path.module}/values/argo-cd.yaml")]
+
+  depends_on = [kubernetes_secret_v1.argocd_secret]
+}
+
+resource "helm_release" "argocd_apps" {
+  name           = "argocd-apps"
+  repository     = "https://argoproj.github.io/argo-helm"
+  chart          = "argocd-apps"
+  version        = var.chart_versions.argocd_apps
+  namespace      = kubernetes_namespace_v1.argocd.metadata[0].name
+  take_ownership = true
+
+  values = [templatefile("${path.module}/values/argocd-apps.yaml", {
+    namespace = kubernetes_namespace_v1.argocd.metadata[0].name
+    repo_url  = var.argocd_repo_url
+  })]
+
+  depends_on = [helm_release.argocd]
+}
