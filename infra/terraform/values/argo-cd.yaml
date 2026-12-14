@@ -1,3 +1,10 @@
+global:
+  networkPolicy:
+    create: false
+    metricsNamespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: monitoring
+
 createClusterRoles: false
 
 dex:
@@ -46,7 +53,17 @@ configs:
           insecure: false
 
 controller:
+  networkPolicy:
+    create: true
   metrics:
     enabled: true
     serviceMonitor:
       enabled: true
+
+repoServer:
+  networkPolicy:
+    create: true
+
+redis:
+  networkPolicy:
+    create: true
