@@ -55,6 +55,8 @@ resource "helm_release" "argocd" {
   values = [file("${path.module}/values/argo-cd.yaml")]
 
   depends_on = [
+    helm_release.cert_manager,
+    helm_release.kube_prometheus_stack,
     kubernetes_secret_v1.argocd_secret,
     kubernetes_role_binding_v1.argocd_controller,
     kubernetes_role_binding_v1.argocd_server,
