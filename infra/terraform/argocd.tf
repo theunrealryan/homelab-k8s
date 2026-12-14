@@ -1,6 +1,11 @@
 resource "kubernetes_namespace_v1" "argocd" {
   metadata {
     name = "argocd"
+    labels = {
+      "pod-security.kubernetes.io/enforce" = "restricted"
+      "pod-security.kubernetes.io/warn"    = "restricted"
+      "pod-security.kubernetes.io/audit"   = "restricted"
+    }
   }
 }
 
