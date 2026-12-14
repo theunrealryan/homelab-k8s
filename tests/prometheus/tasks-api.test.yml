@@ -22,6 +22,7 @@ tests:
           - exp_labels:
               severity: critical
               namespace: tasks-prod
+              slo: availability
             exp_annotations:
               summary: "Orçamento de erro do SLO de disponibilidade de 99,5% queimando rápido em tasks-prod"
               description: "A taxa de respostas 5xx no Traefik consome o orçamento de 30 dias 6 a 14,4 vezes mais rápido que o previsto; nesse ritmo o mês acaba em 2 a 5 dias."
@@ -31,6 +32,7 @@ tests:
           - exp_labels:
               severity: warning
               namespace: tasks-prod
+              slo: availability
             exp_annotations:
               summary: "Orçamento de erro do SLO de disponibilidade de 99,5% queimando 3 vezes mais rápido que o previsto em tasks-prod"
               description: "A taxa de respostas 5xx no Traefik no último dia gasta 10% do orçamento de 30 dias por dia."
@@ -132,6 +134,7 @@ tests:
           - exp_labels:
               severity: critical
               namespace: tasks-prod
+              slo: latency
             exp_annotations:
               summary: "Orçamento de erro do SLO de 99% das requisições em até 300 ms queimando rápido em tasks-prod"
               description: "A taxa de requisições acima de 300 ms no Traefik consome o orçamento de 30 dias 6 a 14,4 vezes mais rápido que o previsto; nesse ritmo o mês acaba em 2 a 5 dias."
@@ -141,6 +144,7 @@ tests:
           - exp_labels:
               severity: warning
               namespace: tasks-prod
+              slo: latency
             exp_annotations:
               summary: "Orçamento de erro do SLO de 99% das requisições em até 300 ms queimando 3 vezes mais rápido que o previsto em tasks-prod"
               description: "A taxa de requisições acima de 300 ms no Traefik no último dia gasta 10% do orçamento de 30 dias por dia."
@@ -166,6 +170,7 @@ tests:
           - exp_labels:
               severity: critical
               namespace: tasks-prod
+              slo: availability
             exp_annotations:
               summary: "Orçamento de erro do SLO de disponibilidade de 99,5% queimando rápido em tasks-prod"
               description: "A taxa de respostas 5xx no Traefik consome o orçamento de 30 dias 6 a 14,4 vezes mais rápido que o previsto; nesse ritmo o mês acaba em 2 a 5 dias."
@@ -175,6 +180,7 @@ tests:
           - exp_labels:
               severity: warning
               namespace: tasks-prod
+              slo: availability
             exp_annotations:
               summary: "Orçamento de erro do SLO de disponibilidade de 99,5% queimando 3 vezes mais rápido que o previsto em tasks-prod"
               description: "A taxa de respostas 5xx no Traefik no último dia gasta 10% do orçamento de 30 dias por dia."
@@ -199,6 +205,115 @@ tests:
           - exp_labels:
               severity: warning
               namespace: tasks-prod
+              slo: availability
             exp_annotations:
               summary: "Orçamento de erro do SLO de disponibilidade de 99,5% queimando 3 vezes mais rápido que o previsto em tasks-prod"
               description: "A taxa de respostas 5xx no Traefik no último dia gasta 10% do orçamento de 30 dias por dia."
+  - name: queda total depois de 2 h a 20 req/s dispara o alerta rápido em 6 min
+    interval: 1m
+    input_series:
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
+        values: '0+1200x120 144000x40'
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="503"}'
+        values: '0x120 1200+1200x39'
+      - series: 'traefik_router_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", code="200", le="0.3"}'
+        values: '0+1200x120 144000x40'
+      - series: 'traefik_router_request_duration_seconds_count{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
+        values: '0+1200x120 144000x40'
+    alert_rule_test:
+      - eval_time: 125m
+        alertname: TasksApiAvailabilityBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 126m
+        alertname: TasksApiAvailabilityBudgetBurnFast
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: tasks-prod
+              slo: availability
+            exp_annotations:
+              summary: "Orçamento de erro do SLO de disponibilidade de 99,5% queimando rápido em tasks-prod"
+              description: "A taxa de respostas 5xx no Traefik consome o orçamento de 30 dias 6 a 14,4 vezes mais rápido que o previsto; nesse ritmo o mês acaba em 2 a 5 dias."
+      - eval_time: 126m
+        alertname: TasksApiLatencyBudgetBurnFast
+        exp_alerts: []
+  - name: depois de 10 min de queda o alerta rápido some quando a janela de 30 min esvazia
+    interval: 1m
+    input_series:
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
+        values: '0+1200x120 144000x10 145200+1200x60'
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="503"}'
+        values: '0x120 1200+1200x9 12000x61'
+      - series: 'traefik_router_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", code="200", le="0.3"}'
+        values: '0+1200x120 144000x10 145200+1200x60'
+      - series: 'traefik_router_request_duration_seconds_count{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
+        values: '0+1200x120 144000x10 145200+1200x60'
+    alert_rule_test:
+      - eval_time: 155m
+        alertname: TasksApiAvailabilityBudgetBurnFast
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: tasks-prod
+              slo: availability
+            exp_annotations:
+              summary: "Orçamento de erro do SLO de disponibilidade de 99,5% queimando rápido em tasks-prod"
+              description: "A taxa de respostas 5xx no Traefik consome o orçamento de 30 dias 6 a 14,4 vezes mais rápido que o previsto; nesse ritmo o mês acaba em 2 a 5 dias."
+      - eval_time: 165m
+        alertname: TasksApiAvailabilityBudgetBurnFast
+        exp_alerts: []
+    promql_expr_test:
+      - expr: tasks_api:slo_errors:ratio_rate1h{namespace="tasks-prod"} > 0.072
+        eval_time: 165m
+        exp_samples:
+          - labels: 'tasks_api:slo_errors:ratio_rate1h{namespace="tasks-prod"}'
+            value: 0.17002881844380405
+  - name: 503 rápido não conta como requisição dentro da latência
+    interval: 1m
+    input_series:
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
+        values: '0+600x120'
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="503"}'
+        values: '0+600x120'
+      - series: 'traefik_router_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", code="200", le="0.3"}'
+        values: '0+540x120'
+      - series: 'traefik_router_request_duration_seconds_count{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
+        values: '0+600x120'
+      - series: 'traefik_router_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", code="503", le="0.3"}'
+        values: '0+600x120'
+      - series: 'traefik_router_request_duration_seconds_count{service="tasks-prod-tasks-api-http@kubernetes", code="503"}'
+        values: '0+600x120'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: TasksApiLatencyBudgetBurnFast
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: tasks-prod
+              slo: latency
+            exp_annotations:
+              summary: "Orçamento de erro do SLO de 99% das requisições em até 300 ms queimando rápido em tasks-prod"
+              description: "A taxa de requisições acima de 300 ms no Traefik consome o orçamento de 30 dias 6 a 14,4 vezes mais rápido que o previsto; nesse ritmo o mês acaba em 2 a 5 dias."
+  - name: sem réplica é critical no prod e warning no dev
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{deployment="tasks-api", namespace="tasks-prod"}'
+        values: '0x10'
+      - series: 'kube_deployment_status_replicas_available{deployment="tasks-api", namespace="tasks-dev"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TasksApiNoReplicasAvailable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: tasks-prod
+              deployment: tasks-api
+            exp_annotations:
+              summary: "Nenhuma réplica disponível da API em tasks-prod"
+          - exp_labels:
+              severity: warning
+              namespace: tasks-dev
+              deployment: tasks-api
+            exp_annotations:
+              summary: "Nenhuma réplica disponível da API em tasks-dev"
