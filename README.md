@@ -296,7 +296,7 @@ kubectl get application tasks-prod -n argocd --context k3d-homelab \
   -o jsonpath='{.status.operationState.phase} {.status.operationState.message}{"\n"}'
 ```
 
-Antes do sync, `kubectl diff -k k8s/overlays/prod --context k3d-homelab` mostra o que vai mudar. Para o sync real, o mesmo `patch` sem `"dryRun":true`, sempre com `"revision":"main"`. O prod não recebe mais `kubectl apply`: o Argo aplica com *server-side apply* e a anotação `last-applied-configuration` do `kubectl` fica desatualizada. Sem prune, um recurso removido do Git continua no cluster até ser apagado à mão. A senha do `admin` segue o padrão do Grafana: gerada no apply, fora do state, trocada com `argocd_admin_password_revision`.
+Antes do sync, `kubectl diff -k k8s/overlays/prod --context k3d-homelab` mostra o que vai mudar. Se o prod passar a usar um tipo de CRD instalado depois que o controller subiu, reinicie o `argocd-application-controller` antes: o *server-side diff* não conhece o schema e a sync falha com `unable to resolve parseableType`. Para o sync real, o mesmo `patch` sem `"dryRun":true`, sempre com `"revision":"main"`. O prod não recebe mais `kubectl apply`: o Argo aplica com *server-side apply* e a anotação `last-applied-configuration` do `kubectl` fica desatualizada. Sem prune, um recurso removido do Git continua no cluster até ser apagado à mão. A senha do `admin` segue o padrão do Grafana: gerada no apply, fora do state, trocada com `argocd_admin_password_revision`.
 
 ## TLS
 
