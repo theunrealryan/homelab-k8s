@@ -96,3 +96,9 @@ variable "alert_sink_image" {
   type        = string
   default     = "python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"
 }
+
+variable "node_cidr" {
+  description = "Docker network of the k3d nodes, fixed by subnet in cluster/k3d.yaml. Platform egress reaches the API server, kubelet and node-exporter here."
+  type        = string
+  default     = "172.20.0.0/16"
+}
