@@ -23,6 +23,8 @@ EOF
 fi
 test -s "$work/argocd-cm.yaml"
 cp "$here"/*--*.yaml "$work/"
+chmod 755 "$work"
+chmod 644 "$work"/*.yaml
 
 mount="$work"
 if command -v cygpath >/dev/null 2>&1; then mount=$(cygpath -w "$work"); fi
@@ -31,13 +33,14 @@ failed=0
 for f in "$here"/*--*.yaml; do
   name=$(basename "$f")
   want=${name%%--*}
-  got=$(MSYS_NO_PATHCONV=1 docker run --rm -v "$mount:/w:ro" --entrypoint argocd "$image" \
-    admin settings resource-overrides health "/w/$name" --argocd-cm-path /w/argocd-cm.yaml 2>/dev/null |
-    sed -n 's/^STATUS: //p')
+  out=$(MSYS_NO_PATHCONV=1 docker run --rm -v "$mount:/w:ro" --entrypoint argocd "$image" \
+    admin settings resource-overrides health "/w/$name" --argocd-cm-path /w/argocd-cm.yaml 2>&1) || true
+  got=$(printf '%s\n' "$out" | sed -n 's/^STATUS: //p')
   if [ "$got" = "$want" ]; then
     echo "ok   $name"
   else
     echo "FAIL $name: esperado $want, veio ${got:-nada}"
+    printf '%s\n' "$out" | tail -5
     failed=1
   fi
 done
