@@ -123,6 +123,14 @@ grafana:
       uid: loki
       url: ${loki_url}
       access: proxy
+  grafana.ini:
+    analytics:
+      reporting_enabled: false
+      check_for_updates: false
+      check_for_plugin_updates: false
+    plugins:
+      preinstall_disabled: true
+      public_key_retrieval_disabled: true
 
 prometheus-node-exporter:
   namespaceOverride: ${node_exporter_ns}

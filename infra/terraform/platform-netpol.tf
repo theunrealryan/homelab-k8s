@@ -29,7 +29,7 @@ locals {
     cosign-system = { "app.kubernetes.io/name" = "policy-controller" }
   }
 
-  private_ranges = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+  private_ranges = ["10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16"]
 }
 
 resource "kubernetes_network_policy_v1" "platform_default_deny" {
@@ -166,10 +166,24 @@ resource "kubernetes_network_policy_v1" "platform_egress" {
     }
   }
 
-  depends_on = [
-    kubernetes_network_policy_v1.platform_internet_egress,
-    kubernetes_network_policy_v1.prometheus_egress,
-  ]
+  lifecycle {
+    precondition {
+      condition = alltrue([
+        for ip in local.node_ips : cidrhost(var.node_cidr, 0) == cidrhost("${ip}/${split("/", var.node_cidr)[1]}", 0)
+      ])
+      error_message = "A node IP is outside var.node_cidr; egress to the API server would be blocked. Fix subnet in cluster/k3d.yaml or node_cidr."
+    }
+  }
+}
+
+data "kubernetes_nodes" "all" {}
+
+locals {
+  node_ips = flatten([
+    for node in data.kubernetes_nodes.all.nodes : [
+      for address in node.status[0].addresses : address.address if address.type == "InternalIP"
+    ]
+  ])
 }
 
 resource "kubernetes_network_policy_v1" "platform_internet_egress" {
@@ -199,6 +213,8 @@ resource "kubernetes_network_policy_v1" "platform_internet_egress" {
       }
     }
   }
+
+  depends_on = [kubernetes_network_policy_v1.platform_egress]
 }
 
 resource "kubernetes_network_policy_v1" "prometheus_egress" {
@@ -237,4 +253,6 @@ resource "kubernetes_network_policy_v1" "prometheus_egress" {
       }
     }
   }
+
+  depends_on = [kubernetes_network_policy_v1.platform_egress]
 }
