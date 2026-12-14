@@ -273,6 +273,12 @@ additionalPrometheusRulesMap:
                 sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_bucket{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5..", le="0.3"}[1d]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
                 / sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_count{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5.."}[1d]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
               )
+          - record: tasks_api:requests_non5xx:rate1h
+            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5.."}[1h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+          - record: tasks_api:requests_non5xx:rate6h
+            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5.."}[6h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+          - record: tasks_api:requests_non5xx:rate1d
+            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5.."}[1d]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
       - name: tasks-api-slo-alerts
         rules:
           - alert: TasksApiAvailabilityBudgetBurnFast
@@ -312,13 +318,13 @@ additionalPrometheusRulesMap:
               (
                 tasks_api:slo_slow:ratio_rate1h{namespace="tasks-prod"} > 0.144
                 and tasks_api:slo_slow:ratio_rate5m{namespace="tasks-prod"} > 0.144
-                and tasks_api:requests:rate1h{namespace="tasks-prod"} * 3600 >= 50
+                and tasks_api:requests_non5xx:rate1h{namespace="tasks-prod"} * 3600 >= 50
               )
               or
               (
                 tasks_api:slo_slow:ratio_rate6h{namespace="tasks-prod"} > 0.06
                 and tasks_api:slo_slow:ratio_rate30m{namespace="tasks-prod"} > 0.06
-                and tasks_api:requests:rate6h{namespace="tasks-prod"} * 21600 >= 50
+                and tasks_api:requests_non5xx:rate6h{namespace="tasks-prod"} * 21600 >= 50
               )
             for: 2m
             labels:
@@ -331,7 +337,7 @@ additionalPrometheusRulesMap:
             expr: |
               tasks_api:slo_slow:ratio_rate1d{namespace="tasks-prod"} > 0.03
                 and tasks_api:slo_slow:ratio_rate2h{namespace="tasks-prod"} > 0.03
-                and tasks_api:requests:rate1d{namespace="tasks-prod"} * 86400 >= 50
+                and tasks_api:requests_non5xx:rate1d{namespace="tasks-prod"} * 86400 >= 50
             for: 15m
             labels:
               severity: warning
