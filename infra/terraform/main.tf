@@ -1,6 +1,11 @@
 resource "kubernetes_namespace_v1" "monitoring" {
   metadata {
     name = var.namespace
+    labels = {
+      "pod-security.kubernetes.io/enforce" = "privileged"
+      "pod-security.kubernetes.io/warn"    = "baseline"
+      "pod-security.kubernetes.io/audit"   = "baseline"
+    }
   }
 }
 
