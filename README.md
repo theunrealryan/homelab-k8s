@@ -304,7 +304,7 @@ O Terraform ocupa 347 dos 552 s. O dump do prod tinha 0 tarefas, então o restor
 
 | | Valor |
 | --- | --- |
-| Perda máxima de dados (RPO) | 24 h: o CronJob roda uma vez por dia, às 21h, e a cópia cifrada sai do notebook às 21h30 |
+| Perda máxima de dados (RPO) | Meta de 24 h, quando as duas rodadas diárias acontecem: o CronJob às 21h e a cópia cifrada às 21h30, que só roda com o usuário logado e o Docker de pé. O cluster alerta quando o último dump tem mais de 26 h ([Backup agendado](#backup-agendado)). A cópia fora do notebook não tem alerta; a idade dela está no `last-success` da pasta sincronizada |
 | Tempo medido para reconstruir tudo com restore | 552 s, com os passos manuais acima |
 
 ## Promover de dev para prod
