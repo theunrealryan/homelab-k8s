@@ -397,6 +397,18 @@ Medido:
 - Com o papel `backup`, `SELECT` funciona, `INSERT` dá `permission denied for table tasks` e `CREATE TABLE` dá `permission denied for schema public`.
 - Num Postgres 18 com 500 mil linhas (63 MB), o script gerou um dump de 14,6 MB e verificou o restore em 4 s, nas duas rodadas.
 
+### Upgrade de versão major
+
+Ensaio de 18.7 para 19.0 num namespace descartável, com o 19 num PVC novo. A imagem do 18 em diante guarda os dados em `/var/lib/postgresql/<major>/docker`, então trocar só a tag sobre o mesmo PVC subiria um banco vazio em outro diretório. Antes de qualquer upgrade, confira os dois lados com `SHOW data_directory` e `SHOW data_checksums`. No ensaio, foram `18/docker` e `19/docker`, ambos com checksums ligados.
+
+O dump usa o cliente da versão nova, rodando no pod do 19, e vai direto para o `pg_restore`:
+
+```bash
+kubectl exec -n <NS> <POD_19> --context k3d-homelab -- sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h <SERVICO_18> -U postgres -d tasks -Fc | pg_restore -U postgres -d tasks --exit-on-error'
+```
+
+Com 500 mil linhas (63 MB), as 3 rodadas levaram 2,2 s, 2,4 s e 2,4 s. Contagem e `md5` de todas as linhas ficaram iguais nos dois lados, e o próximo id no 19 foi 500001, o que mostra que a identidade foi copiada. Com as escritas paradas durante a cópia, o RPO é zero e o RTO é a cópia mais a troca do serviço.
+
 ## Senhas do Postgres
 
 O Terraform gera as senhas dos papéis `tasks` e `postgres` de cada ambiente e grava no Secret `postgres` do namespace por campo *write-only* ([ADR 0007](docs/adr/0007-senhas-do-postgres-pelo-terraform-write-only.md)). O initdb usa as senhas só na primeira inicialização do volume, então trocar a senha exige mudar os papéis no banco.
