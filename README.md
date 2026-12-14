@@ -6,8 +6,31 @@ Homelab pessoal de Kubernetes: a API de tarefas do [devops-api-flask](https://gi
 
 O devops-api-flask foi o sandbox que montei durante o estágio de DevOps na Defensoria Pública do Estado do Pará (jun a nov/2025). Este repositório é a continuação pessoal dele, feita junto com os cursos de Kubernetes e Terraform da LINUXtips.
 
+## Destaques
+
+| O quê | Resultado medido | Onde |
+| --- | --- | --- |
+| Rollout sem erro sob carga | Sem `preStop`, 989 de 11.252 requisições falharam em três rodadas de `rollout restart`; com `preStop` e keep-alive do gunicorn ajustado, 0 | [Rollout sob carga](#rollout-sob-carga) |
+| Liveness que não mata pod saturado | A 300 req/s, uma das três rodadas com o liveness anterior teve 27% das respostas fora de 2xx e 6 restarts; com timeout e limite de falhas maiores, as três rodadas tiveram 0 restarts e 0 erros | [HPA sob carga](#hpa-sob-carga) |
+| Recuperação do cluster do zero | Cluster apagado, recriado e com backup restaurado em 552 s; o ensaio achou três problemas de ordem, corrigidos e testados no CI | [Ensaio de recuperação do zero](#ensaio-de-recuperação-do-zero) |
+| Só imagem do CI no prod | O policy-controller nega no `tasks-prod` imagem da API sem a atestação de proveniência do CI; uma imagem sem atestação e o busybox foram negados | [Verificação de imagem](#verificação-de-imagem) |
+| Backup que se prova | O job restaura o próprio dump numa instância efêmera e compara a contagem com a origem antes de manter o arquivo; uma cópia cifrada com age sai do cluster todo dia | [Backup e restore](#backup-e-restore) |
+| SLOs com burn rate | Disponibilidade e latência do prod medidas no Traefik, alertas de várias janelas testados com `promtool` e com uma queda real | [SLOs](#slos) |
+
+## Escopo
+
+O projeto mostra cada capacidade uma vez, na forma que ela teria num ambiente de produção, num único notebook. Isso define alguns limites:
+
+- Os três nós do k3d são containers no mesmo host e no mesmo disco. Topology spread, PDB e réplicas mostram a configuração; uma falha do notebook derruba tudo.
+- Postgres, Alertmanager e Prometheus têm uma réplica cada. O Prometheus guarda 3 dias.
+- Os alertas vão para um receiver que grava em log dentro do cluster. Ninguém recebe mensagem.
+- Os Secrets do K3s são cifrados no datastore com uma chave que fica no mesmo nó. Isso protege uma cópia vazada do arquivo do datastore, não o nó.
+- O repositório tem um mantenedor. Os PRs passam pelos checks obrigatórios e por commits assinados, e quem aprova o merge é o mesmo autor.
+
 ## Sumário
 
+- [Destaques](#destaques)
+- [Escopo](#escopo)
 - [Arquitetura](#arquitetura)
 - [Escolhas](#escolhas)
 - [Estrutura](#estrutura)
@@ -565,7 +588,7 @@ O CI roda `promtool check rules` e `promtool test rules` com `tests/prometheus/t
 Medido em 14/12/2026:
 
 - `loadtest/hpa.js` no prod, 300 req/s por 180 s: 0 erros e p99 de 299 ms no k6, com 46 iterações descartadas. No Prometheus, a janela de 5 min chegou a 3,15% de requisições acima de 300 ms; a de 1 h, com 54.488 requisições, ficou em 0,74%, dentro do orçamento de 1%. Nenhum alerta de SLO disparou.
-- Queda real no prod, com 20 req/s de tráfego: a API foi escalada a zero às 11:25:34 UTC. Os dois alertas de disponibilidade entraram em `pending` 25 s depois. O `TasksApiAvailabilityBudgetBurnFast` (`critical`) chegou ao sink às 11:28:31, 177 s depois do início da queda, e o `TasksApiAvailabilityBudgetBurnSlow` (`warning`) às 11:40:59, depois do `for` de 15 min. A API voltou às 11:28:53. Os dois continuam firing enquanto a queda estiver dentro da janela curta do par que disparou: 30 min para o rápido, 2 h para o lento.
+- Queda real no prod, com 20 req/s de tráfego: a API foi escalada a zero às 11:25:34 UTC. Os dois alertas de disponibilidade entraram em `pending` 25 s depois. O `TasksApiAvailabilityBudgetBurnFast` (`critical`) chegou ao sink às 11:28:31, 177 s depois do início da queda, e o `TasksApiAvailabilityBudgetBurnSlow` (`warning`) às 11:40:59, depois do `for` de 15 min. A API voltou às 11:28:53. Os dois continuam firing enquanto a queda estiver dentro da janela curta do par que disparou. O rápido chegou como `resolved` com `endsAt` às 11:58:29, 29,5 min depois da volta da API, quando a queda saiu da janela de 30 min; o lento depende da janela de 2 h.
 - A primeira tentativa desse teste usou as métricas de service do Traefik e não disparou nada, como descrito no começo desta seção.
 
 ### Roteamento de alertas
