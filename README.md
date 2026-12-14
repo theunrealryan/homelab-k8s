@@ -209,6 +209,7 @@ flowchart TB
 ├─ app/                     # API Flask, testes (pytest) e Dockerfile multi-stage, usuário não root
 ├─ cluster/k3d.yaml         # Definição do cluster local
 ├─ docs/adr/                # Decisões de arquitetura
+├─ docs/runbooks/           # O que fazer quando cada alerta chega
 ├─ infra/terraform/         # kube-prometheus-stack, Loki, Alloy, Argo CD, cert-manager, policy-controller, alertas, Secrets, NetworkPolicies do monitoring e dashboard
 │  ├─ charts/               # Charts locais: CA do cert-manager (homelab-ca) e políticas de imagem (image-policies)
 │  ├─ values/               # Values dos charts
@@ -558,7 +559,7 @@ kubectl get secret postgres -n "$ns" --context k3d-homelab -o go-template='{{ind
 | Dashboard da API | Grafana, "Tasks API": req/s por rota, % de 5xx, latência p95, pods prontos e logs, com seletor de ambiente |
 | Métricas da API | `prometheus-flask-exporter` na porta 9100, agrupadas por rota (`url_rule`) para não criar uma série por id |
 | Métricas do Ingress | Traefik, por `PodMonitor` |
-| Alertas | Queima do orçamento de erro dos SLOs do prod ([SLOs](#slos)), `TasksApiNoReplicasAvailable`, `TasksApiTargetDown`, `PodStuckCreateContainerError`, `CertificateExpiringSoon` ([TLS](#tls)) e os três de backup ([Backup agendado](#backup-agendado)), visíveis em Alerting no Grafana e no Prometheus e roteados pelo Alertmanager ([Roteamento de alertas](#roteamento-de-alertas)) |
+| Alertas | Queima do orçamento de erro dos SLOs do prod ([SLOs](#slos)), `TasksApiNoReplicasAvailable`, `TasksApiTargetDown`, `PodStuckCreateContainerError`, `CertificateExpiringSoon` ([TLS](#tls)) e os três de backup ([Backup agendado](#backup-agendado)), visíveis em Alerting no Grafana e no Prometheus e roteados pelo Alertmanager ([Roteamento de alertas](#roteamento-de-alertas)). Cada alerta leva a anotação `runbook_url`, que aponta para a seção dele em [`docs/runbooks`](docs/runbooks) |
 | Logs | Alloy lê os logs de todos os pods pela API do Kubernetes e envia ao Loki com os labels `namespace`, `pod`, `container` e `app` |
 
 Consultas úteis no Explore:
