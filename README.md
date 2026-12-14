@@ -15,7 +15,9 @@ O devops-api-flask foi o sandbox que montei durante o estágio de DevOps na Defe
 - [Pré-requisitos](#pré-requisitos)
 - [Subir do zero](#subir-do-zero)
 - [Promover de dev para prod](#promover-de-dev-para-prod)
+- [Argo CD](#argo-cd)
 - [Backup e restore](#backup-e-restore)
+- [Senhas do Postgres](#senhas-do-postgres)
 - [Observabilidade](#observabilidade)
 - [Segurança](#segurança)
 - [CI](#ci)
@@ -45,6 +47,10 @@ flowchart LR
 
     subgraph prod[tasks-prod]
       APROD -->|papel sem superuser| PPROD[(Postgres)]
+    end
+
+    subgraph argocd[argocd]
+      AR[Argo CD] -->|sync manual da main| APROD
     end
 
     subgraph monitoring[monitoring]
@@ -154,6 +160,7 @@ flowchart TB
 | Cluster | K3s via [k3d](https://k3d.io) (K3s em containers Docker) | Sobe em cerca de um minuto e roda igual no CI. Já traz Traefik, metrics-server, local-path e controlador de NetworkPolicy |
 | Ingress | Traefik embutido no K3s | Mesmo proxy da fase Swarm; as *labels* viraram objetos `Ingress` |
 | Manifests | Kustomize com `base`, `overlays/dev`, `overlays/prod` e um *component* de monitoramento | Sem template engine; o `kubectl` já aplica com `-k` |
+| Deploy do prod | Argo CD lendo `k8s/overlays/prod` da `main`, sync manual | O prod só muda a partir de commit revisado; o dev segue com `kubectl apply` antes do PR ([ADR 0008](docs/adr/0008-argo-cd-so-no-prod-com-sync-manual.md)) |
 | Add-ons | Terraform com os providers `helm` e `kubernetes` | Versões de chart fixadas e `plan` antes de mudar ([ADR 0001](docs/adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)) |
 | Métricas | kube-prometheus-stack | Prometheus Operator descobre a API por `ServiceMonitor` |
 | Logs | Loki monolítico + Grafana Alloy | O Promtail chegou ao fim de vida em mar/2026; o Alloy lê os logs pela API do Kubernetes |
@@ -168,7 +175,7 @@ flowchart TB
 ├─ app/                     # API Flask, testes (pytest) e Dockerfile multi-stage, usuário não root
 ├─ cluster/k3d.yaml         # Definição do cluster local
 ├─ docs/adr/                # Decisões de arquitetura
-├─ infra/terraform/         # kube-prometheus-stack, Loki, Alloy, alertas, NetworkPolicies do monitoring e dashboard
+├─ infra/terraform/         # kube-prometheus-stack, Loki, Alloy, Argo CD, alertas, Secrets, NetworkPolicies do monitoring e dashboard
 │  ├─ values/               # Values dos charts
 │  └─ dashboards/           # Dashboard do Grafana (JSON)
 ├─ k8s/
@@ -231,7 +238,7 @@ kubectl -n tasks-dev rollout status deployment/tasks-api --context k3d-homelab
 bash scripts/smoke.sh http://127.0.0.1:8080 tasks.dev.localhost
 ```
 
-Os namespaces da aplicação vêm antes do Terraform porque ele grava o Secret `postgres` dentro deles. O Terraform vem antes do overlay porque o overlay inclui um `ServiceMonitor`, que depende das CRDs do Prometheus Operator.
+Os namespaces da aplicação vêm antes do Terraform porque ele grava o Secret `postgres` dentro deles. O Terraform também instala o Argo CD com o Application `tasks-prod`, sem sync automático: o prod só sobe no primeiro sync (ver [Argo CD](#argo-cd)). O Terraform vem antes do overlay porque o overlay inclui um `ServiceMonitor`, que depende das CRDs do Prometheus Operator.
 
 Os hosts `*.localhost` resolvem para `127.0.0.1` em navegadores e no curl. Se algum cliente não resolver, mande o host no cabeçalho: `curl -H 'Host: tasks.dev.localhost' http://127.0.0.1:8080/tasks`.
 
@@ -250,15 +257,36 @@ Os dois ambientes vivem no mesmo cluster, em namespaces separados ([ADR 0003](do
 2. Abrir PR. O CI roda testes com Postgres real, valida os manifests, sobe um K3s descartável, faz o smoke test e um teste de carga curto.
 3. Depois do merge, o CI escaneia e publica a imagem `ghcr.io/<OWNER>/homelab-k8s/tasks-api:sha-<SHA>`.
 4. Conferir a origem da imagem com `gh attestation verify` e, em outro PR, atualizar `newTag` e `digest` em `k8s/overlays/prod/kustomization.yaml`. O digest vem de `docker buildx imagetools inspect <imagem>:sha-<SHA>`. O Kustomize gera `tag@digest`, e o kubelet usa o digest, então um novo push na mesma tag não muda o que roda.
-5. Aplicar o prod:
+5. Depois do merge, sincronizar o Application `tasks-prod` no Argo CD (pela UI ou pelo comando em [Argo CD](#argo-cd)) e rodar o smoke:
 
 ```bash
-kubectl apply -k k8s/overlays/prod --context k3d-homelab
 kubectl -n tasks-prod rollout status deployment/tasks-api --context k3d-homelab
 bash scripts/smoke.sh http://127.0.0.1:8080 tasks.localhost
 ```
 
-O prod tem HPA de 2 a 4 réplicas por CPU ([ADR 0004](docs/adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)), `PodDisruptionBudget` e mais memória. Para voltar uma versão, reverter o PR de promoção (tag e digest) e aplicar de novo; um `kubectl rollout undo` seria desfeito no próximo `apply`.
+O prod tem HPA de 2 a 4 réplicas por CPU ([ADR 0004](docs/adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)), `PodDisruptionBudget` e mais memória. Para voltar uma versão, reverter o PR de promoção (tag e digest) e sincronizar de novo; um `kubectl rollout undo` seria desfeito no próximo sync.
+
+## Argo CD
+
+O Argo CD gerencia só o `tasks-prod` ([ADR 0008](docs/adr/0008-argo-cd-so-no-prod-com-sync-manual.md)). O Application lê `k8s/overlays/prod` da `main` e nunca sincroniza sozinho: sem `automated`, sem prune e sem finalizer de cascata. Namespace e StatefulSet levam `Prune=false,Delete=false`. O AppProject `tasks-prod` aceita só este repositório, só o namespace `tasks-prod` e bloqueia `Role` e `RoleBinding`; o projeto `default` não permite nada.
+
+A UI não tem Ingress. Para abrir, faça um port-forward e entre como `admin` em https://localhost:8081 (certificado autoassinado):
+
+```bash
+kubectl port-forward svc/argocd-server -n argocd 8081:443 --context k3d-homelab
+terraform -chdir=infra/terraform output -raw argocd_admin_password_command
+```
+
+O sync manual também sai pelo `kubectl`, sem a CLI do Argo. Primeiro em dry-run, depois de verdade:
+
+```bash
+kubectl patch application tasks-prod -n argocd --context k3d-homelab --type merge \
+  -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"main","dryRun":true,"syncOptions":["ServerSideApply=true"]}}}'
+kubectl get application tasks-prod -n argocd --context k3d-homelab \
+  -o jsonpath='{.status.operationState.phase} {.status.operationState.message}{"\n"}'
+```
+
+Para o sync real, o mesmo `patch` sem `"dryRun":true`. A senha do `admin` segue o padrão do Grafana: gerada no apply, fora do state, trocada com `argocd_admin_password_revision`.
 
 ## Backup e restore
 
@@ -386,6 +414,8 @@ Os binários baixados no CI (k3d e kubeconform) são conferidos por sha256.
 
 Por pod, os maiores são Grafana (438 MiB), Prometheus (401 MiB) e Loki (158 MiB); API e Postgres ficam abaixo de 60 MiB cada.
 
+Os pods do Argo CD somaram cerca de 200 MiB logo depois de subir (`kubectl top`): application-controller 126 MiB, server 43, repo-server 27 e redis 5. A soma do `kubectl top nodes` subiu de 2.990 para 3.944 MiB na instalação.
+
 ## Rollout sob carga
 
 `loadtest/rollout.js`: k6 rodando nativo no host (fora do Docker), 50 req/s constantes em `GET /tasks` por 75 s, com um `kubectl rollout restart` no meio de cada rodada, 1 réplica no dev.
@@ -442,10 +472,10 @@ Coisas que quebraram durante a montagem e como ficaram resolvidas:
 | [0005](docs/adr/0005-migrations-em-initcontainer.md) | Migrations em initContainer |
 | [0006](docs/adr/0006-rate-limit-global-por-host.md) | Rate limit global por host no Traefik |
 | [0007](docs/adr/0007-senhas-do-postgres-pelo-terraform-write-only.md) | Senhas do Postgres pelo Terraform em campo *write-only* |
+| [0008](docs/adr/0008-argo-cd-so-no-prod-com-sync-manual.md) | Argo CD só no prod, com sync manual da `main` |
 
 ## Próximos passos
 
-- GitOps com Argo CD no lugar do `kubectl apply` manual.
 - Backup agendado (CronJob) com cópia fora do cluster.
 - TLS com cert-manager.
 - Um cluster instalado com kubeadm, para praticar o *bootstrap* do control plane.
