@@ -408,7 +408,7 @@ Sem o label, um pod de teste no prod passou pelo webhook e foi barrado só pelo 
 
 ## Backup e restore
 
-`backup.sh` gera um `pg_dump` em formato custom dentro de `backups/`, que fica fora do Git. `restore.sh` escala a API do namespace a zero, aplica o dump com `pg_restore --clean --if-exists`, mostra quantas tarefas ficaram e devolve a API ao número de réplicas que tinha, mesmo se o restore falhar. No `tasks-prod`, pede que o nome do namespace seja digitado antes de começar (ou `CONFIRM=tasks-prod` no ambiente). No `tasks-dev`, com o dump mais recente do PVC, o script levou 37 s do começo ao fim, voltou com as 6 tarefas, e o smoke passou em seguida:
+`backup.sh` gera um `pg_dump` em formato custom dentro de `backups/`, que fica fora do Git. `restore.sh` escala a API do namespace a zero, aplica o dump com `pg_restore --clean --if-exists --single-transaction`, mostra quantas tarefas ficaram e devolve a API ao número de réplicas que tinha. Os `DROP` e os `CREATE` vão numa transação só: se o restore falha no meio, o Postgres desfaz tudo, o banco fica como estava e a API volta sobre os dados antigos. Para conferir, um event trigger num banco de teste do dev rejeitou o `CREATE TABLE` depois dos `DROP`: com `--exit-on-error` sozinho o banco ficou sem nenhuma tabela, com `--single-transaction` as 6 tarefas continuaram lá. No `tasks-prod`, pede que o nome do namespace seja digitado antes de começar (ou `CONFIRM=tasks-prod` no ambiente). No `tasks-dev`, com o dump mais recente do PVC, o script levou 37 s do começo ao fim, voltou com as 6 tarefas, e o smoke passou em seguida:
 
 ```bash
 bash scripts/backup.sh tasks-prod
