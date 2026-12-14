@@ -5,3 +5,7 @@ webhook:
   configData:
     no-match-policy: deny
     enable-oci11: "true"
+cosign:
+  webhookTimeoutSeconds:
+    validating: 25
+    mutating: 25
