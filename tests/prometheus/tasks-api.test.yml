@@ -7,13 +7,13 @@ tests:
   - name: prod com 10% de 5xx dispara os dois alertas de disponibilidade
     interval: 1m
     input_series:
-      - series: 'traefik_service_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
         values: '0+540x120'
-      - series: 'traefik_service_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="500"}'
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="500"}'
         values: '0+60x120'
-      - series: 'traefik_service_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", le="0.3"}'
+      - series: 'traefik_router_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", le="0.3"}'
         values: '0+600x120'
-      - series: 'traefik_service_request_duration_seconds_count{service="tasks-prod-tasks-api-http@kubernetes"}'
+      - series: 'traefik_router_request_duration_seconds_count{service="tasks-prod-tasks-api-http@kubernetes"}'
         values: '0+600x120'
     alert_rule_test:
       - eval_time: 70m
@@ -43,13 +43,13 @@ tests:
   - name: prod com 0,2% de 5xx fica dentro do orçamento
     interval: 1m
     input_series:
-      - series: 'traefik_service_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
         values: '0+599x120'
-      - series: 'traefik_service_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="500"}'
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="500"}'
         values: '0+1x120'
-      - series: 'traefik_service_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", le="0.3"}'
+      - series: 'traefik_router_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", le="0.3"}'
         values: '0+600x120'
-      - series: 'traefik_service_request_duration_seconds_count{service="tasks-prod-tasks-api-http@kubernetes"}'
+      - series: 'traefik_router_request_duration_seconds_count{service="tasks-prod-tasks-api-http@kubernetes"}'
         values: '0+600x120'
     alert_rule_test:
       - eval_time: 70m
@@ -67,11 +67,11 @@ tests:
   - name: prod com 100% de 5xx mas 30 requisições por hora não passa do piso de tráfego
     interval: 1m
     input_series:
-      - series: 'traefik_service_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="500"}'
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="500"}'
         values: '0+0.5x120'
-      - series: 'traefik_service_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", le="0.3"}'
+      - series: 'traefik_router_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", le="0.3"}'
         values: '0+0.5x120'
-      - series: 'traefik_service_request_duration_seconds_count{service="tasks-prod-tasks-api-http@kubernetes"}'
+      - series: 'traefik_router_request_duration_seconds_count{service="tasks-prod-tasks-api-http@kubernetes"}'
         values: '0+0.5x120'
     alert_rule_test:
       - eval_time: 70m
@@ -89,13 +89,13 @@ tests:
   - name: dev com 50% de 5xx não alerta
     interval: 1m
     input_series:
-      - series: 'traefik_service_requests_total{service="tasks-dev-tasks-api-http@kubernetes", code="200"}'
+      - series: 'traefik_router_requests_total{service="tasks-dev-tasks-api-http@kubernetes", code="200"}'
         values: '0+300x120'
-      - series: 'traefik_service_requests_total{service="tasks-dev-tasks-api-http@kubernetes", code="500"}'
+      - series: 'traefik_router_requests_total{service="tasks-dev-tasks-api-http@kubernetes", code="500"}'
         values: '0+300x120'
-      - series: 'traefik_service_request_duration_seconds_bucket{service="tasks-dev-tasks-api-http@kubernetes", le="0.3"}'
+      - series: 'traefik_router_request_duration_seconds_bucket{service="tasks-dev-tasks-api-http@kubernetes", le="0.3"}'
         values: '0+600x120'
-      - series: 'traefik_service_request_duration_seconds_count{service="tasks-dev-tasks-api-http@kubernetes"}'
+      - series: 'traefik_router_request_duration_seconds_count{service="tasks-dev-tasks-api-http@kubernetes"}'
         values: '0+600x120'
     alert_rule_test:
       - eval_time: 70m
@@ -113,11 +113,11 @@ tests:
   - name: prod com um terço das requisições acima de 300 ms dispara os dois alertas de latência
     interval: 1m
     input_series:
-      - series: 'traefik_service_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
         values: '0+600x120'
-      - series: 'traefik_service_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", le="0.3"}'
+      - series: 'traefik_router_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", le="0.3"}'
         values: '0+400x120'
-      - series: 'traefik_service_request_duration_seconds_count{service="tasks-prod-tasks-api-http@kubernetes"}'
+      - series: 'traefik_router_request_duration_seconds_count{service="tasks-prod-tasks-api-http@kubernetes"}'
         values: '0+600x120'
     alert_rule_test:
       - eval_time: 70m
