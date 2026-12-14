@@ -581,6 +581,8 @@ Os dois SLOs valem para o `tasks-prod` e são medidos no Traefik, que vê as res
 | Disponibilidade | Respostas fora de 5xx sobre o total (`traefik_router_requests_total`) | 99,5% | 0,5% das requisições |
 | Latência | Requisições fora de 5xx respondidas em até 300 ms (bucket `le="0.3"` de `traefik_router_request_duration_seconds`) | 99% | 1% das requisições fora de 5xx |
 
+De onde vêm as metas e o que acontece quando um alerta de queima dispara está na [ADR 0013](docs/adr/0013-politica-de-orcamento-de-erro.md).
+
 As regras de gravação calculam as duas razões e a taxa de requisições por namespace em janelas de 5 min, 30 min, 1 h, 2 h, 6 h e 1 dia (`tasks_api:slo_errors:ratio_rate1h`, `tasks_api:slo_slow:ratio_rate5m` e assim por diante). Os alertas seguem o modelo de várias janelas e várias taxas de queima do SRE Workbook do Google:
 
 | Alerta | Condição | Severidade |
@@ -780,6 +782,7 @@ Coisas que quebraram durante a montagem e como ficaram resolvidas:
 | [0010](docs/adr/0010-verificacao-de-imagem-no-prod.md) | Verificação de proveniência da imagem no prod com o policy-controller |
 | [0011](docs/adr/0011-backup-agendado-com-restore-verificado.md) | Backup agendado com restore verificado no próprio job |
 | [0012](docs/adr/0012-copia-do-backup-fora-do-cluster-com-age.md) | Cópia do backup fora do cluster, cifrada com age, por tarefa do Windows |
+| [0013](docs/adr/0013-politica-de-orcamento-de-erro.md) | Política de orçamento de erro do prod |
 
 ## Próximos passos
 
