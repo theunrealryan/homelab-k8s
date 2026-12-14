@@ -402,7 +402,7 @@ Sem o label, um pod de teste no prod passou pelo webhook e foi barrado só pelo 
 
 ## Backup e restore
 
-`backup.sh` gera um `pg_dump` em formato custom dentro de `backups/`, que fica fora do Git. `restore.sh` aplica o dump com `pg_restore --clean --if-exists` e mostra quantas tarefas ficaram:
+`backup.sh` gera um `pg_dump` em formato custom dentro de `backups/`, que fica fora do Git. `restore.sh` escala a API do namespace a zero, aplica o dump com `pg_restore --clean --if-exists`, mostra quantas tarefas ficaram e devolve a API ao número de réplicas que tinha, mesmo se o restore falhar. No `tasks-prod`, pede que o nome do namespace seja digitado antes de começar (ou `CONFIRM=tasks-prod` no ambiente). No `tasks-dev`, com o dump mais recente do PVC, o script levou 37 s do começo ao fim, voltou com as 6 tarefas, e o smoke passou em seguida:
 
 ```bash
 bash scripts/backup.sh tasks-prod
@@ -415,7 +415,7 @@ Teste no `tasks-dev`: 3 tarefas criadas, dump de 2,5 KB, as 3 apagadas pela API,
 
 ### Backup agendado
 
-O CronJob `postgres-backup` roda todo dia às 21h (`America/Belem`) nos dois ambientes ([ADR 0011](docs/adr/0011-backup-agendado-com-restore-verificado.md)). Ele grava o dump como `.partial` no PVC `postgres-backups`, restaura esse arquivo numa instância efêmera do Postgres dentro do próprio pod e conta as linhas de `tasks`. Só depois do restore o arquivo ganha o nome final. Se o restore falhar, o job falha e o `.partial` é apagado. Ficam os 7 dumps mais recentes.
+O CronJob `postgres-backup` roda todo dia às 21h (`America/Belem`) nos dois ambientes ([ADR 0011](docs/adr/0011-backup-agendado-com-restore-verificado.md)). Ele grava o dump como `.partial` no PVC `postgres-backups`, restaura esse arquivo numa instância efêmera do Postgres dentro do próprio pod e conta as linhas de `tasks`. A contagem é comparada com a do banco de origem, lida antes e depois do `pg_dump`: se as duas leituras da origem batem e o restore tem outro número, o job falha. Se a origem mudou durante o dump, o log mostra o intervalo (`source=6..7`) e o job segue. Só depois do restore o arquivo ganha o nome final. Se o restore falhar, o job falha e o `.partial` é apagado. Ficam os 7 dumps mais recentes.
 
 O job conecta com o papel `backup`, que só tem `pg_read_all_data`. A senha fica no Secret `postgres-backup`, gerado pelo Terraform por campo *write-only*, separado do Secret `postgres` para que trocar uma senha não mexa nas outras. O papel não vem do initdb, porque o initdb só roda num volume vazio. Ele é criado por um script idempotente, que lê a senha do Secret por stdin e roda `psql` dentro do `postgres-0`. Num ambiente novo, a ordem é `terraform apply` (cria o Secret), apply do overlay ou sync do Argo, esperar o `postgres-0` ficar pronto, `backup-role.sh` e um job manual:
 

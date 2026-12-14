@@ -29,7 +29,10 @@ until pg_isready --quiet; do
 done
 echo "postgres pronto após $tries tentativas"
 
+count_source() { psql -XAtq -c 'SELECT count(*) FROM tasks'; }
+before=$(count_source)
 pg_dump --format=custom --file="$out.partial"
+after=$(count_source)
 
 PGDATA=$(mktemp -d /tmp/verify.XXXXXX)
 export PGDATA
@@ -44,6 +47,11 @@ pg_ctl --wait --mode=fast stop >/dev/null
 rm -rf "$PGDATA"
 PGDATA=""
 
+if [ "$before" = "$after" ] && [ "$rows" != "$before" ]; then
+  echo "restore com $rows tarefas, a origem tem $before" >&2
+  exit 1
+fi
+
 mv "$out.partial" "$out"
-echo "backup $out $(wc -c <"$out") bytes, restore verified, tasks=$rows"
+echo "backup $out $(wc -c <"$out") bytes, restore verified, tasks=$rows source=$before..$after"
 ls -1r /backups/tasks-*.dump | tail -n +"$((keep + 1))" | xargs -r rm -f --
