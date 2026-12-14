@@ -31,6 +31,12 @@ resource "kubernetes_network_policy_v1" "platform_default_deny" {
     pod_selector {}
     policy_types = ["Ingress"]
   }
+
+  depends_on = [
+    kubernetes_network_policy_v1.admission_webhook,
+    kubernetes_network_policy_v1.cert_manager_metrics,
+    helm_release.argocd,
+  ]
 }
 
 resource "kubernetes_network_policy_v1" "admission_webhook" {
