@@ -71,6 +71,11 @@ jobs:
           curl -fsSL -o "$dir/CHECKSUMS" "$base/CHECKSUMS"
           (cd "$dir" && grep ' kubeconform-linux-amd64.tar.gz$' CHECKSUMS | sha256sum -c -)
           sudo tar xzf "$dir/kubeconform-linux-amd64.tar.gz" -C /usr/local/bin kubeconform
+      - name: One Postgres image across the StatefulSet, the backup job and CI
+        run: |
+          imgs=$(grep -ho 'postgres:[^ ]*@sha256:[0-9a-f]*' k8s/base/*.yaml .github/workflows/ci.yml | sort -u)
+          echo "$imgs"
+          test "$(echo "$imgs" | wc -l)" -eq 1
       - name: Prod namespace opts into image verification
         run: yq -e '.metadata.labels."policy.sigstore.dev/include" == "true"' k8s/overlays/prod/namespace.yaml
       - name: Render and validate overlays
