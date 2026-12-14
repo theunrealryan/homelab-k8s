@@ -13,17 +13,23 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  # renovate: datasource=github-releases depName=k3d-io/k3d
   K3D_VERSION: v5.9.0
   K3D_SHA256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
+  # renovate: datasource=github-releases depName=grafana/k6
   K6_VERSION: v2.4.0
   K6_SHA256: 5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87
+  # renovate: datasource=docker depName=aquasec/trivy
   TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+  # renovate: datasource=github-releases depName=yannh/kubeconform
   KUBECONFORM_VERSION: v0.8.0
   KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
   K8S_SCHEMAS_REF: e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1
   CRDS_CATALOG_REF: b47880ea17febcd167ee477066b2dee882a5c37a
+  # renovate: datasource=github-releases depName=prometheus-operator/prometheus-operator
   PROMETHEUS_OPERATOR_VERSION: v0.95.2
   SERVICEMONITOR_CRD_SHA256: 373fabaf6f5b68c5a155fa94486d4e8a2863c4aa6478b066a62d0767cd86ab1f
+  # renovate: datasource=github-releases depName=hashicorp/terraform
   TERRAFORM_VERSION: 1.17.3
 
 jobs:
@@ -87,6 +93,7 @@ jobs:
       - name: Alertmanager config passes amtool
         run: |
           yq '.alertmanager.config' infra/terraform/values/kube-prometheus-stack.yaml > "$RUNNER_TEMP/am.yml"
+          # renovate: datasource=docker depName=quay.io/prometheus/alertmanager
           amtool() { docker run --rm -v "$RUNNER_TEMP/am.yml:/am.yml:ro" --entrypoint amtool quay.io/prometheus/alertmanager:v0.35.1@sha256:03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09 "$@"; }
           amtool check-config /am.yml
           amtool config routes test --config.file=/am.yml --verify.receivers=sink alertname=PostgresBackupTooOld severity=warning namespace=tasks-prod

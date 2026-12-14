@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# renovate: datasource=docker depName=quay.io/argoproj/argocd
 image="${ARGOCD_IMAGE:-quay.io/argoproj/argocd:v3.6.6@sha256:f9e5538c04b2939ba54b4b880af4eeefd5cd8a87b4c64c8eb7bafb2e7fa057dc}"
 here=$(cd "$(dirname "$0")" && pwd)
 values="$here/../../infra/terraform/values/argo-cd.yaml"

@@ -221,7 +221,7 @@ flowchart TB
 │  └─ overlays/{dev,prod}   # Namespace, imagem, HPA e PDB (prod)
 ├─ loadtest/                # Scripts do k6
 ├─ scripts/                 # smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, backup-role.sh, offsite-backup.sh e post-reboot.sh
-└─ .github/                 # CI e Dependabot
+└─ .github/                 # CI e Dependabot (Renovate em renovate.json)
 ```
 
 ## A API
@@ -651,7 +651,7 @@ kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab
 | Aplicação | SQL parametrizado, validação de entrada, limite de 16 KiB por requisição, erros de banco viram 503 sem detalhe interno, métricas fora do Ingress |
 | Segredos | Nenhuma senha no Git nem no state do Terraform (campos *write-only*); Secrets cifrados no datastore do K3s (`--secrets-encryption`). Os charts do Alloy e do Grafana davam às suas ServiceAccounts leitura de Secrets em todo o cluster. O Alloy ficou só com pods, logs e namespaces; o sidecar do Grafana, com uma Role que lê só ConfigMaps do `monitoring`. Conferido com `kubectl auth can-i get secrets` nos namespaces `tasks-prod`, `cert-manager`, `argocd` e `monitoring`: `no` para as duas |
 | Imagem | No `tasks-prod`, a API só entra com a proveniência do CI deste repositório e o Postgres só com o digest dos manifestos ([Verificação de imagem](#verificação-de-imagem)). Base fixada por digest; dependências Python diretas e transitivas com hash em `app/requirements.txt`, gerado pelo `pip-compile` e instalado com `--require-hashes --no-deps`; sem pip no runtime. O Trivy escaneia o digest depois do push; com vulnerabilidade HIGH ou CRITICAL que tenha correção, a imagem fica no GHCR sem atestado e o prod a recusa. A proveniência SLSA e um SBOM SPDX gerado pelo syft a partir do digest publicado são atestados e assinados via Sigstore pelo mesmo workflow, e o CI confere os dois com `gh attestation verify`. A proveniência vai para o GHCR, onde o policy-controller a lê; o SBOM fica no armazenamento de atestados do GitHub; o SBOM do BuildKit também fica no registry, sem assinatura |
-| Repositório | Actions fixadas por SHA; `GITHUB_TOKEN` só leitura, menos no `image` (`packages: write`) e no `attest` (`packages: write`, `id-token: write`, `attestations: write`); Dependabot; CodeQL pelo *default setup* do GitHub, sem workflow no repositório; secret scanning com push protection e `main` protegida |
+| Repositório | Actions fixadas por SHA; `GITHUB_TOKEN` só leitura, menos no `image` (`packages: write`) e no `attest` (`packages: write`, `id-token: write`, `attestations: write`); Dependabot para pip, Dockerfile, imagens do `k8s/base`, Actions e providers; `renovate.json` para o que ele não vê (versões no `env` dos workflows, charts do Terraform, imagens dos testes e do K3s), cada uma marcada com um comentário `# renovate:`, só com o gerenciador regex para não duplicar PRs. O regex foi conferido em Python contra os arquivos (19 versões, uma por comentário) e a config contra o schema do Renovate; o app do Renovate ainda não está instalado no repositório; CodeQL pelo *default setup* do GitHub, sem workflow no repositório; secret scanning com push protection e `main` protegida |
 
 Para verificar a origem de uma imagem publicada:
 

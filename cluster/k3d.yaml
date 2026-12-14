@@ -5,6 +5,7 @@ metadata:
 servers: 1
 agents: 2
 subnet: "172.20.0.0/16"
+# renovate: datasource=docker depName=rancher/k3s versioning=regex:^v(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)-k3s(?<build>\d+)$
 image: rancher/k3s:v1.35.5-k3s1
 kubeAPI:
   host: 127.0.0.1

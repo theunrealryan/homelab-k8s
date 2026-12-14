@@ -1,0 +1,48 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "enabledManagers": [
+    "custom.regex"
+  ],
+  "schedule": [
+    "before 9am on monday"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Pins Dependabot does not see: workflow env, Helm charts in Terraform variables, test images and the K3s image. Each one has a '# renovate:' comment on the line above.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/",
+        "/^tests/[^/]+/run\\.sh$/",
+        "/^cluster/k3d\\.yaml$/",
+        "/^infra/terraform/variables\\.tf$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: registryUrl=(?<registryUrl>\\S+))?(?: versioning=(?<versioning>\\S+))?\\n[^\\n]*?(?<currentValue>v?\\d+\\.\\d+\\.\\d+[\\w.+-]*)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "k3d, k6, kubeconform and the ServiceMonitor CRD of prometheus-operator are checked against a SHA256 next to the version. The update PR fails in CI until that hash is replaced.",
+      "matchDepNames": [
+        "k3d-io/k3d",
+        "grafana/k6",
+        "yannh/kubeconform",
+        "prometheus-operator/prometheus-operator"
+      ],
+      "prBodyNotes": [
+        "Update the matching `*_SHA256` in the workflow env; CI fails until it matches the new release."
+      ]
+    },
+    {
+      "description": "The workflows download Terraform by a version without the v that GitHub releases carry.",
+      "matchDepNames": [
+        "hashicorp/terraform"
+      ],
+      "extractVersion": "^v(?<version>.+)$"
+    }
+  ]
+}
