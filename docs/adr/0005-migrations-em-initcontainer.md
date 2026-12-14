@@ -10,7 +10,7 @@ Migrations SQL numeradas em `app/tasks_api/migrations/`, aplicadas por um initCo
 
 ## Consequências
 
-- O mesmo caminho roda no dev, no prod e no e2e, aplicado com `kubectl` hoje ou pelo Argo depois.
+- O mesmo caminho roda no dev, no prod e no e2e, aplicado com `kubectl` no dev e no e2e e pelo Argo CD no prod.
 - Todo pod novo executa o runner. Com 3 réplicas subindo juntas, uma aplicou a migration e as outras esperaram o lock e não aplicaram nada.
 - O rollout mantém pods da versão anterior servindo, então uma migration só acrescenta. Remover uma coluna leva duas releases: primeiro o código para de usá-la, depois uma migration a remove.
 - Por rodar numa transação, uma migration não pode usar `CREATE INDEX CONCURRENTLY` nem `VACUUM`.

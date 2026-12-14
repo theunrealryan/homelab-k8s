@@ -1,5 +1,7 @@
 # 0001. Terraform para os add-ons, Kustomize para a aplicação
 
+> Atualizada depois: a senha do Grafana passou a ser efêmera, gravada por `data_wo`, e não fica mais no state ([ADR 0007](0007-senhas-do-postgres-pelo-terraform-write-only.md)). O prod passou a ser aplicado pelo Argo CD, com sync manual da `main`; o `kubectl apply -k` ficou só no dev ([ADR 0008](0008-argo-cd-so-no-prod-com-sync-manual.md)).
+
 ## Contexto
 
 O cluster precisa de dois tipos de coisa: add-ons de terceiros instalados por Helm (kube-prometheus-stack, Loki, Alloy) e a aplicação, que muda a cada PR. As opções avaliadas foram Terraform com os providers `helm` e `kubernetes`, `helm install` manual e um controlador GitOps (Argo CD ou Flux).
