@@ -4,3 +4,11 @@ misconfigurations:
       The postgres-initdb ConfigMap holds the init script, which reads the
       password from the TASKS_PASSWORD environment variable with \getenv.
       The check matches the literal PASSWORD keyword in CREATE ROLE.
+  - id: KUBE-0002
+    paths:
+      - "platform-netpol.tf"
+    statement: >-
+      Only the Argo CD repo-server and the policy-controller webhook get
+      0.0.0.0/0, on TCP 443, with private, CGNAT and link-local ranges
+      excluded. They reach GitHub, GHCR, Docker Hub and the Sigstore CDN,
+      whose addresses change; a plain NetworkPolicy cannot match on names.

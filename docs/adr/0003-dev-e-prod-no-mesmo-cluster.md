@@ -14,13 +14,13 @@ Dev e prod são namespaces do mesmo cluster (`tasks-dev` e `tasks-prod`), separa
 
 ## Alternativas
 
-- Segundo cluster k3d como staging: resolveria a falta de ambiente anterior para mudanças de escopo de cluster, ao custo de mais memória num notebook que divide a memória com outras cargas. O job `e2e` do CI cobre esse ensaio com um cluster descartável.
+- Segundo cluster k3d como staging: resolveria a falta de ambiente anterior para mudanças de escopo de cluster, ao custo de mais memória num notebook que divide a memória com outras cargas. O workflow `bootstrap` cobre esse ensaio com um cluster descartável.
 
 ## Consequências
 
 - A sequência dev, PR, prod cobre o que é do namespace: Deployment, configuração, imagem e políticas.
 - Os dois ambientes dividem a CPU dos mesmos nós. O `tasks-dev` tem um teto (`k8s/overlays/dev/quota.yaml`): `LimitRange` com limite padrão de 1 CPU por container e `ResourceQuota` de 4 CPUs e 3 GiB de limites somados, para um teste de carga no dev deixar pelo menos metade dos 8 núcleos do host para o prod e a plataforma. Uma rollout da API durante o job de backup cabe no teto; um pod pedindo 3 CPUs é recusado.
-- Mudanças de escopo de cluster (versão do K3s, Traefik, add-ons do Terraform, CRDs) não têm ambiente anterior: afetam os dois namespaces ao mesmo tempo. Para elas, o ensaio é o job `e2e` do CI, que sobe um cluster descartável com o mesmo `cluster/k3d.yaml`.
+- Mudanças de escopo de cluster (versão do K3s, Traefik, add-ons do Terraform, CRDs) não têm ambiente anterior: afetam os dois namespaces ao mesmo tempo. Para elas, o ensaio é o workflow `bootstrap`, que roda em todo PR que muda `cluster/k3d.yaml` ou `infra/terraform/` e sobe do zero, num runner vazio, o cluster, o Terraform e os dois ambientes. O job `e2e` usa o mesmo `cluster/k3d.yaml`, mas não aplica o Terraform.
 - Um segundo cluster k3d como staging resolveria isso ao custo de cerca de mais 3 GiB de memória pela estimativa original. Pela medição do README, um cluster completo ocupa cerca de 4,9 GiB nos containers.
 
 Reversão: subir um segundo cluster k3d com o `cluster/k3d.yaml` e mover um dos namespaces para ele, reaplicando o overlay correspondente.
