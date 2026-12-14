@@ -233,32 +233,12 @@ O cluster usa as portas 8080, 8443 e 6550 do `127.0.0.1` e cerca de 5 GiB de mem
 ## Subir do zero
 
 ```bash
-k3d cluster create --config cluster/k3d.yaml
-kubectl apply -f k8s/overlays/dev/namespace.yaml -f k8s/overlays/prod/namespace.yaml --context k3d-homelab
-
-cd infra/terraform
-terraform init
-terraform plan -out=tfplan
-terraform apply tfplan
-cd ../..
-
-docker build -t tasks-api:dev app
-k3d image import tasks-api:dev -c homelab
-
-kubectl apply -k k8s/overlays/dev --context k3d-homelab
-kubectl -n tasks-dev rollout status deployment/tasks-api --context k3d-homelab
-kubectl -n tasks-dev rollout status statefulset/postgres --context k3d-homelab
-bash scripts/backup-role.sh tasks-dev
-
-kubectl get secret homelab-ca -n cert-manager --context k3d-homelab -o jsonpath='{.data.ca\.crt}' | base64 -d > homelab-ca.crt
-bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost homelab-ca.crt
-
-kubectl patch application tasks-prod -n argocd --context k3d-homelab --type merge \
-  -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"main","syncOptions":["ServerSideApply=true"]}}}'
-kubectl -n tasks-prod rollout status statefulset/postgres --context k3d-homelab
-bash scripts/backup-role.sh tasks-prod
-bash scripts/smoke.sh https://127.0.0.1:8443 tasks.localhost homelab-ca.crt
+bash scripts/bootstrap.sh
 ```
+
+O script faz, em ordem: cria o cluster com `cluster/k3d.yaml`, aplica os namespaces `tasks-dev` e `tasks-prod`, roda `terraform init`, `plan` e `apply`, constrói a imagem `tasks-api:dev` e importa no k3d, aplica o overlay dev, cria o papel de backup, roda o smoke do dev em HTTPS, sincroniza o prod pelo Argo CD no SHA de `origin/main` (ou `SYNC_REVISION`), espera o sync terminar, cria o papel de backup do prod e roda o smoke do prod. O certificado da CA usado pelo smoke fica num diretório temporário.
+
+O workflow `bootstrap` roda esse script num runner vazio do GitHub toda segunda-feira, a cada PR que muda o script ou o workflow, e sob demanda. Na primeira execução, o script terminou em 232 s: 31 s para o cluster, 123 s de Terraform (33 recursos), 37 s do dev e 41 s do sync e do smoke do prod.
 
 Os namespaces da aplicação vêm antes do Terraform porque ele grava o Secret `postgres` dentro deles e cria as Roles do Argo CD no `tasks-prod`. O Terraform também instala o Argo CD com o Application `tasks-prod`, sem sync automático: o prod só sobe no primeiro sync (ver [Argo CD](#argo-cd)). O Terraform vem antes do overlay porque o overlay inclui um `ServiceMonitor`, que depende das CRDs do Prometheus Operator.
 
@@ -402,7 +382,7 @@ Sem o label, um pod de teste no prod passou pelo webhook e foi barrado só pelo 
 
 ## Backup e restore
 
-`backup.sh` gera um `pg_dump` em formato custom dentro de `backups/`, que fica fora do Git. `restore.sh` aplica o dump com `pg_restore --clean --if-exists` e mostra quantas tarefas ficaram:
+`backup.sh` gera um `pg_dump` em formato custom dentro de `backups/`, que fica fora do Git. `restore.sh` escala a API do namespace a zero, aplica o dump com `pg_restore --clean --if-exists`, mostra quantas tarefas ficaram e devolve a API ao número de réplicas que tinha, mesmo se o restore falhar. No `tasks-prod`, pede que o nome do namespace seja digitado antes de começar (ou `CONFIRM=tasks-prod` no ambiente). No `tasks-dev`, com o dump mais recente do PVC, o script levou 37 s do começo ao fim, voltou com as 6 tarefas, e o smoke passou em seguida:
 
 ```bash
 bash scripts/backup.sh tasks-prod
@@ -415,7 +395,7 @@ Teste no `tasks-dev`: 3 tarefas criadas, dump de 2,5 KB, as 3 apagadas pela API,
 
 ### Backup agendado
 
-O CronJob `postgres-backup` roda todo dia às 21h (`America/Belem`) nos dois ambientes ([ADR 0011](docs/adr/0011-backup-agendado-com-restore-verificado.md)). Ele grava o dump como `.partial` no PVC `postgres-backups`, restaura esse arquivo numa instância efêmera do Postgres dentro do próprio pod e conta as linhas de `tasks`. Só depois do restore o arquivo ganha o nome final. Se o restore falhar, o job falha e o `.partial` é apagado. Ficam os 7 dumps mais recentes.
+O CronJob `postgres-backup` roda todo dia às 21h (`America/Belem`) nos dois ambientes ([ADR 0011](docs/adr/0011-backup-agendado-com-restore-verificado.md)). Ele grava o dump como `.partial` no PVC `postgres-backups`, restaura esse arquivo numa instância efêmera do Postgres dentro do próprio pod e conta as linhas de `tasks`. A contagem é comparada com a do banco de origem, lida antes e depois do `pg_dump`: se as duas leituras da origem batem e o restore tem outro número, o job falha. Se a origem mudou durante o dump, o log mostra o intervalo (`source=6..7`) e o job segue. Só depois do restore o arquivo ganha o nome final. Se o restore falhar, o job falha e o `.partial` é apagado. Ficam os 7 dumps mais recentes.
 
 O job conecta com o papel `backup`, que só tem `pg_read_all_data`. A senha fica no Secret `postgres-backup`, gerado pelo Terraform por campo *write-only*, separado do Secret `postgres` para que trocar uma senha não mexa nas outras. O papel não vem do initdb, porque o initdb só roda num volume vazio. Ele é criado por um script idempotente, que lê a senha do Secret por stdin e roda `psql` dentro do `postgres-0`. Num ambiente novo, a ordem é `terraform apply` (cria o Secret), apply do overlay ou sync do Argo, esperar o `postgres-0` ficar pronto, `backup-role.sh` e um job manual:
 
@@ -546,7 +526,7 @@ kubectl get secret postgres -n "$ns" --context k3d-homelab -o go-template='{{ind
 | Dashboard da API | Grafana, "Tasks API": req/s por rota, % de 5xx, latência p95, pods prontos e logs, com seletor de ambiente |
 | Métricas da API | `prometheus-flask-exporter` na porta 9100, agrupadas por rota (`url_rule`) para não criar uma série por id |
 | Métricas do Ingress | Traefik, por `PodMonitor` |
-| Alertas | `TasksApiHighErrorRate` (5xx acima de 1%), `TasksApiIngress5xx`, `TasksApiTargetDown`, `TasksApiNoReplicasAvailable`, `PodStuckCreateContainerError`, `CertificateExpiringSoon` ([TLS](#tls)) e os três de backup ([Backup agendado](#backup-agendado)), visíveis em Alerting no Grafana e no Prometheus e roteados pelo Alertmanager ([Roteamento de alertas](#roteamento-de-alertas)) |
+| Alertas | Queima do orçamento de erro dos SLOs do prod ([SLOs](#slos)), `TasksApiNoReplicasAvailable`, `TasksApiTargetDown`, `PodStuckCreateContainerError`, `CertificateExpiringSoon` ([TLS](#tls)) e os três de backup ([Backup agendado](#backup-agendado)), visíveis em Alerting no Grafana e no Prometheus e roteados pelo Alertmanager ([Roteamento de alertas](#roteamento-de-alertas)) |
 | Logs | Alloy lê os logs de todos os pods pela API do Kubernetes e envia ao Loki com os labels `namespace`, `pod`, `container` e `app` |
 
 Consultas úteis no Explore:
@@ -558,6 +538,32 @@ sum by (url_rule, method) (rate(flask_http_request_duration_seconds_count{namesp
 ```logql
 {namespace="tasks-dev", app="tasks-api"} |= "POST /tasks"
 ```
+
+### SLOs
+
+Os dois SLOs valem para o `tasks-prod` e são medidos no Traefik, que vê as respostas que o cliente recebe, inclusive o 503 de quando nenhum pod está pronto. As métricas são as do router, ligadas por um `HelmChartConfig` do Traefik do K3s em `infra/terraform/traefik.tf` (`addRoutersLabels`). A primeira versão usava as métricas do service, e com a API escalada a zero o Traefik respondeu 503 a 20 req/s sem que nenhum deles aparecesse em `traefik_service_requests_total`: o 503 só ficava na métrica do entrypoint, que mistura dev e prod. A razão de erro do SLO ficou em 0 durante a queda inteira. A métrica do router registra o mesmo 503 com o label `service` da API:
+
+| SLO | SLI | Meta em 30 dias | Orçamento de erro |
+| --- | --- | --- | --- |
+| Disponibilidade | Respostas fora de 5xx sobre o total (`traefik_router_requests_total`) | 99,5% | 0,5% das requisições |
+| Latência | Requisições respondidas em até 300 ms (bucket `le="0.3"` de `traefik_router_request_duration_seconds`) | 99% | 1% das requisições |
+
+As regras de gravação calculam as duas razões e a taxa de requisições por namespace em janelas de 5 min, 30 min, 1 h, 2 h, 6 h e 1 dia (`tasks_api:slo_errors:ratio_rate1h`, `tasks_api:slo_slow:ratio_rate5m` e assim por diante). Os alertas seguem o modelo de várias janelas e várias taxas de queima do SRE Workbook do Google:
+
+| Alerta | Condição | Severidade |
+| --- | --- | --- |
+| `...BudgetBurnFast` | Queima 14,4 vezes acima do previsto em 1 h e em 5 min, ou 6 vezes em 6 h e em 30 min | `critical` |
+| `...BudgetBurnSlow` | Queima 3 vezes acima do previsto em 1 dia e em 2 h | `warning` |
+
+A janela curta faz o alerta parar logo depois que o problema acaba. Cada par também exige um mínimo de 50 requisições na janela longa, para um smoke com um 503 entre cinco chamadas não acordar ninguém. Uma falha contínua com pouco tráfego ainda dispara: com 30 requisições por hora, todas 5xx, o par de 6 h passa do piso depois de cerca de 1 h 40 min de falha, e o alerta rápido sai. O Prometheus guarda 3 dias, então o orçamento restante do mês não é calculado; os fatores de queima usam a conta de 30 dias.
+
+O CI roda `promtool check rules` e `promtool test rules` com `tests/prometheus/tasks-api.test.yml`: 10% de 5xx no prod dispara os dois alertas de disponibilidade, 2% dispara só o lento, 0,2% não dispara, 100% de 5xx com 30 requisições por hora fica abaixo do piso aos 70 min e dispara os dois às 7 h, 50% de 5xx no dev não alerta, e um terço das requisições acima de 300 ms dispara os dois de latência. `TraefikMetricsDown` avisa quando o Prometheus para de coletar o Traefik, porque sem essa coleta nenhum alerta de SLO dispara. `TasksApiTargetDown` passou de `critical` para `warning`: ele indica perda de coleta da API, e a perda de tráfego já aparece nos alertas de SLO. O `loadtest/hpa.js` usa as mesmas metas como limites do k6 (`p(99)<300` e `rate<0.005` de falhas). O painel de 5xx do dashboard também lê as métricas de router.
+
+Medido em 14/12/2026:
+
+- `loadtest/hpa.js` no prod, 300 req/s por 180 s: 0 erros e p99 de 299 ms no k6, com 46 iterações descartadas. No Prometheus, a janela de 5 min chegou a 3,15% de requisições acima de 300 ms; a de 1 h, com 54.488 requisições, ficou em 0,74%, dentro do orçamento de 1%. Nenhum alerta de SLO disparou.
+- Queda real no prod, com 20 req/s de tráfego: a API foi escalada a zero às 11:25:34 UTC. Os dois alertas de disponibilidade entraram em `pending` 25 s depois. O `TasksApiAvailabilityBudgetBurnFast` (`critical`) chegou ao sink às 11:28:31, 177 s depois do início da queda, e o `TasksApiAvailabilityBudgetBurnSlow` (`warning`) às 11:40:59, depois do `for` de 15 min. A API voltou às 11:28:53. Os dois continuam firing enquanto a queda estiver dentro da janela curta do par que disparou: 30 min para o rápido, 2 h para o lento.
+- A primeira tentativa desse teste usou as métricas de service do Traefik e não disparou nada, como descrito no começo desta seção.
 
 ### Roteamento de alertas
 
@@ -607,10 +613,12 @@ Limites conhecidos: a API não tem autenticação, e o Grafana continua em HTTP.
 | Job | O que faz |
 | --- | --- |
 | `app` | pytest com Postgres 18 como *service container*; falha abaixo de 90% de cobertura de linhas |
-| `manifests` | Renderiza os dois overlays e valida com kubeconform (inclui o schema do `ServiceMonitor`); confere o label de verificação de imagem no namespace do prod e que o StatefulSet, o CronJob de backup e o serviço do CI usam a mesma imagem do Postgres. Também roda o health check em Lua do PVC no CLI do Argo CD contra os manifestos de `tests/argocd-health/` e compara o status com o prefixo de cada arquivo. O Dependabot atualiza os manifests, mas não o `services` do workflow; quando ele sobe a imagem do `k8s/base`, este passo falha até o `ci.yml` acompanhar |
+| `manifests` | Renderiza os dois overlays e valida com kubeconform (inclui o schema do `ServiceMonitor`); confere o label de verificação de imagem no namespace do prod e que o StatefulSet, o CronJob de backup e o serviço do CI usam a mesma imagem do Postgres. Também roda `promtool check rules` e os testes de regras de `tests/prometheus/` ([SLOs](#slos)), e o health check em Lua do PVC no CLI do Argo CD contra os manifestos de `tests/argocd-health/` e compara o status com o prefixo de cada arquivo. O Dependabot atualiza os manifests, mas não o `services` do workflow; quando ele sobe a imagem do `k8s/base`, este passo falha até o `ci.yml` acompanhar |
 | `terraform` | `fmt -check`, `init -backend=false` e `validate` |
 | `e2e` | Cria o cluster com o mesmo `cluster/k3d.yaml`, importa a imagem, aplica o overlay dev sem o component de TLS (o e2e fica em HTTP, sem cert-manager), roda o `smoke.sh` e depois 30 s de carga a 50 req/s com k6 (`loadtest/ci.js`), tudo pelo Traefik. O job falha se mais de 1% das requisições der erro ou se o k6 descartar iterações; a latência sai no log só como informação |
-| `image` | Só na `main`: build, scan com Trivy, push no GHCR com a tag `sha-<SHA>`, SBOM e atestado de proveniência |
+| `bootstrap` (workflow separado) | Toda segunda-feira, sob demanda e em PR que muda `scripts/bootstrap.sh`: sobe tudo do zero num runner vazio com o `bootstrap.sh` e falha se o sync do prod ou um dos smokes falhar. Em falha, imprime pods, o Application e os eventos |
+| `image` | Só na `main`: build e push no GHCR com a tag `sha-<SHA>` e SBOM, depois scan com Trivy do digest que foi publicado. Sem permissão de OIDC |
+| `attest` | Só depois do `image` passar: atestado de proveniência do digest escaneado e `gh attestation verify` com o mesmo repositório e workflow que a promoção confere. Uma imagem reprovada no scan fica no GHCR sem atestado, e o policy-controller do prod a recusa |
 
 Os binários baixados no CI (k3d e kubeconform) são conferidos por sha256.
 
