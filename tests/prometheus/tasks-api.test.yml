@@ -3,6 +3,11 @@ rule_files:
 
 evaluation_interval: 1m
 
+group_eval_order:
+  - tasks-api-slo
+  - tasks-api-slo-alerts
+  - tasks-api
+
 tests:
   - name: prod com 10% de 5xx dispara os dois alertas de disponibilidade
     interval: 1m
