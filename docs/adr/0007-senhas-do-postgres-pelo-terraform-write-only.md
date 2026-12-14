@@ -1,5 +1,9 @@
 # 0007. Senhas do Postgres geradas pelo Terraform em campo write-only
 
+Status: Aceita
+
+Data: 2026-12-13
+
 ## Contexto
 
 As senhas do Postgres vinham de um `postgres.env` local, fora do Git, que o `secretGenerator` do Kustomize transformava no Secret `postgres-<hash>`. O arquivo existia só na máquina de quem aplicava, e um cluster novo dependia de alguém gerá-lo antes do primeiro apply. O repositório é público, então uma senha cifrada no Git deixaria o ciphertext no histórico para sempre. A senha do Grafana já era gerada pelo Terraform com `ephemeral "random_password"` e gravada num Secret pelo campo `data_wo`.
@@ -25,3 +29,5 @@ Terraform com `ephemeral "random_password"` para as senhas dos papéis `tasks` e
 - O `pg_hba.conf` da imagem oficial aceita conexões por socket local e por `127.0.0.1` sem senha. Um teste de senha só vale conectando pelo IP do pod, que cai na regra `scram-sha-256`.
 - Sem hash no nome do Secret, a API não reinicia quando a senha muda. A rotação termina com `kubectl rollout restart`, e entre o `ALTER ROLE` e o restart as conexões novas da API falham.
 - O e2e do CI cria o Secret `postgres` com `kubectl create secret` e `openssl rand`.
+
+Reversão: voltar ao `secretGenerator` do Kustomize com `postgres.env`, ou adotar Sealed Secrets ou SOPS conforme a tabela acima, e retirar o Secret `postgres` do Terraform em `infra/terraform/app-secrets.tf`.

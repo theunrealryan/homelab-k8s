@@ -1,5 +1,9 @@
 # 0008. Argo CD só no prod, com sync manual da main
 
+Status: Aceita
+
+Data: 2026-12-13
+
 ## Contexto
 
 O prod era aplicado com `kubectl apply -k` a partir da máquina de quem promovia. Nada impedia aplicar uma branch local que nunca passou por PR, e o cluster não mostrava se o que rodava era igual à `main`. Dev e prod vivem no mesmo cluster ([ADR 0003](0003-dev-e-prod-no-mesmo-cluster.md)) e o dev precisa continuar aceitando `kubectl apply` antes do PR, que é onde a mudança é validada.
@@ -26,6 +30,12 @@ Argo CD instalado pelo Terraform (chart `argo-cd` 10.20.9, Argo CD v3.6.6, e `ar
 | Manifests do `tasks-prod` | Argo CD, a partir da `main` |
 | Manifests do `tasks-dev` | `kubectl apply -k` antes do PR |
 
+## Alternativas
+
+- Sync automático (`automated`) com `selfHeal`: não adotado. A promoção para o prod é um PR com `newTag` e `digest` ([README, seção Promover de dev para prod](../../README.md#promover-de-dev-para-prod)), e o sync da `main` é um passo deliberado depois do merge. Com `automated`, o merge já aplicaria no cluster. A ausência de *self-heal* está registrada nas consequências.
+- Flux: o repositório não registra comparação nem medição entre os dois. O Argo CD foi escolhido pela interface e pela API que o [README, seção Argo CD](../../README.md#argo-cd) usa: interface por port-forward e manifesto, logs e árvore do app pela API.
+- Manter `kubectl apply -k` no prod: era o estado anterior, em que nada impedia aplicar uma branch local que nunca passou por PR, e o cluster não mostrava se o que rodava era igual à `main`.
+
 ## Consequências
 
 - O servidor do Argo cria o AppProject `default` ao subir. O release `argocd-apps` precisou de `take_ownership` para adotá-lo, e o chart omite listas vazias em `projects`, então o merge do Helm manteve os `*`. O `default` passou a ser declarado por `itemTemplates`, que renderiza `sourceRepos: []`, `destinations: []` e `clusterResourceWhitelist: []`, e o projeto ficou vazio.
@@ -40,3 +50,5 @@ Argo CD instalado pelo Terraform (chart `argo-cd` 10.20.9, Argo CD v3.6.6, e `ar
 - O Secret `postgres` do prod fica fora do Application. O Argo não o rastreia, então não o mostra como parte do app nem o remove.
 - Sem prune, um recurso removido do Git continua no cluster e aparece fora de sincronia até ser apagado à mão.
 - Quem tem acesso ao cluster ainda pode aplicar outra coisa com `kubectl` ou pedir um sync de outra revisão. O controller não desfaz isso sozinho, porque não há *self-heal*.
+
+Reversão: destruir o Argo CD no Terraform e voltar a aplicar o prod com `kubectl apply -k k8s/overlays/prod`; os recursos já criados continuam no cluster, porque o Application não tem finalizer de cascata.

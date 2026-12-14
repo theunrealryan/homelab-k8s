@@ -1,5 +1,9 @@
 # 0002. Postgres em StatefulSet, sem operador
 
+Status: Aceita
+
+Data: 2026-12-07
+
 ## Contexto
 
 A versão Swarm guardava as tarefas em memória. A migração precisava de um banco persistente. As opções eram um `StatefulSet` com a imagem oficial do Postgres ou um operador (CloudNativePG, por exemplo), que traz réplicas, failover e backup.
@@ -8,6 +12,10 @@ A versão Swarm guardava as tarefas em memória. A migração precisava de um ba
 
 Um `StatefulSet` de uma réplica por ambiente, imagem `postgres:18.7`, PVC do `local-path` montado em `/var/lib/postgresql`. A aplicação conecta com o papel `tasks`, sem superuser, criado pelo script `k8s/base/postgres-initdb.sh` na primeira inicialização. O superuser tem senha própria no mesmo Secret.
 
+## Alternativas
+
+- Operador (CloudNativePG, por exemplo), que traz réplicas, failover e backup: não adotado porque o `StatefulSet` de uma réplica atende o homelab. O operador passa a valer a pena quando houver necessidade de réplica, failover ou backup contínuo.
+
 ## Consequências
 
 - Um único pod: reiniciar o Postgres deixa a API sem banco por alguns segundos. A readiness tira a API do balanceamento nesse intervalo, e o pool descarta conexões mortas com `check_connection`.
@@ -15,3 +23,5 @@ Um `StatefulSet` de uma réplica por ambiente, imagem `postgres:18.7`, PVC do `l
 - Na imagem oficial, a partir do 18 o `PGDATA` inclui a versão (`/var/lib/postgresql/18/docker`). Uma imagem de major diferente inicializa um banco vazio em outro diretório; atualizar de major exige `pg_dump` e restore, ou `pg_upgrade`.
 - O PV do `local-path` vive dentro do container do nó k3d. `k3d cluster delete` apaga os dados.
 - Um operador passa a valer a pena quando houver necessidade de réplica, failover ou backup contínuo.
+
+Reversão: trocar o `StatefulSet` do Postgres por um operador e levar os dados com `pg_dump` e restore, o mesmo caminho que esta ADR cita para atualizar de major.
