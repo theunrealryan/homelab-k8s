@@ -15,6 +15,21 @@ images:
     digest: sha256:c32761ce21c442e100b759e32b46f03213c9a756f8aef17920c4f62b34ca396e
 patches:
   - patch: |-
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: postgres
+        annotations:
+          argocd.argoproj.io/sync-options: Prune=false,Delete=false
+          argocd.argoproj.io/sync-wave: "1"
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: tasks-api
+        annotations:
+          argocd.argoproj.io/sync-wave: "2"
+  - patch: |-
       apiVersion: networking.k8s.io/v1
       kind: Ingress
       metadata:
