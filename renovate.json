@@ -9,6 +9,8 @@
   "schedule": [
     "before 9am on monday"
   ],
+  "minimumReleaseAge": "3 days",
+  "minimumReleaseAgeBehaviour": "timestamp-optional",
   "customManagers": [
     {
       "customType": "regex",
