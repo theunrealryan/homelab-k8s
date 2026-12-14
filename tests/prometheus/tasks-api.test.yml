@@ -250,6 +250,28 @@ tests:
       - eval_time: 126m
         alertname: TasksApiLatencyBudgetBurnFast
         exp_alerts: []
+  - name: queda total depois de 7 h a 20 req/s, com a janela de 6 h limpa, dispara pelo par de 1 h em 7 min
+    interval: 1m
+    input_series:
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
+        values: '0+1200x420 504000x40'
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="503"}'
+        values: '0x420 1200+1200x39'
+    alert_rule_test:
+      - eval_time: 426m
+        alertname: TasksApiAvailabilityBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 427m
+        alertname: TasksApiAvailabilityBudgetBurnFast
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: tasks-prod
+              slo: availability
+            exp_annotations:
+              summary: "Orçamento de erro do SLO de disponibilidade de 99,5% queimando rápido em tasks-prod"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/tasks-api.md#tasksapiavailabilitybudgetburnfast"
+              description: "A taxa de respostas 5xx no Traefik consome o orçamento de 30 dias 6 a 14,4 vezes mais rápido que o previsto; nesse ritmo o mês acaba em 2 a 5 dias."
   - name: depois de 10 min de queda o alerta rápido some quando a janela de 30 min esvazia
     interval: 1m
     input_series:

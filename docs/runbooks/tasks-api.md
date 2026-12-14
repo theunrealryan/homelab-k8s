@@ -24,7 +24,7 @@ Causas já vistas:
 | API responde 503 com pods prontos | Postgres fora; a API devolve 503 sem detalhe quando o banco falha | `kubectl get pod postgres-0 -n tasks-prod`, logs do Postgres |
 | 5xx logo depois de um sync | Versão nova com erro | Reverter o `newTag` e o `digest` em `k8s/overlays/prod/kustomization.yaml` por PR e sincronizar |
 
-O alerta some quando a janela curta do par que disparou fica limpa: 5 min no par de 1 h, 30 min no par de 6 h.
+O alerta some quando nenhum dos dois pares vale mais. A janela de 5 min do par de 1 h limpa 5 min depois da volta. Se o par de 6 h também ficou verdadeiro (queda longa, ou outra queda nas últimas 6 h), o alerta só some quando a janela de 30 min limpa, uns 30 min depois da volta: nas duas quedas medidas no prod, 29,5 min.
 
 ## TasksApiAvailabilityBudgetBurnSlow
 
