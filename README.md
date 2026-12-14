@@ -411,6 +411,12 @@ bash scripts/restore.sh $ns "backups/$(basename $f)"
 
 No `tasks-dev`, o dump mais recente do PVC, copiado assim, voltou com as 6 tarefas, e o smoke passou em seguida.
 
+Medido:
+
+- No dev, os dois primeiros jobs falharam com `Connection refused`. A NetworkPolicy libera o pod do backup, mas o kube-router ainda não tinha o IP do pod novo quando a primeira conexão saiu. O script agora tenta o `pg_isready` até 30 vezes, com 1 s entre as tentativas; no job seguinte, bastou 1 nova tentativa.
+- Com o papel `backup`, `SELECT` funciona, `INSERT` dá `permission denied for table tasks` e `CREATE TABLE` dá `permission denied for schema public`.
+- Num Postgres 18 com 500 mil linhas (63 MB), o script gerou um dump de 14,6 MB e verificou o restore em 4 s, nas duas rodadas.
+
 ### Cópia fora do cluster
 
 O PVC fica no disco do notebook, junto com o banco. `scripts/offsite-backup.sh` roda no host, fora do cluster ([ADR 0012](docs/adr/0012-copia-do-backup-fora-do-cluster-com-age.md)). Ele copia por `docker cp` os dumps que ainda não estão no destino, cifra cada um com [age](https://age-encryption.org) para uma chave pública e grava em `OFFSITE_DIR`. O `terraform.tfstate` vai junto, também cifrado, só quando o hash muda. Ficam os 14 mais recentes de cada tipo. Nenhuma credencial entra no cluster: o destino é uma pasta local que o cliente do OneDrive sincroniza.
@@ -421,7 +427,15 @@ age-keygen -y ~/.config/homelab-k8s/age-identity.txt > ~/.config/homelab-k8s/age
 OFFSITE_DIR=~/OneDrive/homelab-backups bash scripts/offsite-backup.sh
 ```
 
-A chave privada fica fora do repositório e da pasta sincronizada, com ACL só para o usuário. Sem uma cópia dela fora do notebook, os arquivos do OneDrive não servem para nada se o notebook se perder.
+A chave privada fica fora do repositório e da pasta sincronizada. No Windows, a ACL dela fica só com o usuário atual:
+
+```bash
+powershell.exe -NoProfile -Command '$f = Join-Path $env:USERPROFILE ".config\homelab-k8s\age-identity.txt"; $who = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name; icacls $f /inheritance:r /grant:r "${who}:F"'
+```
+
+Sem uma cópia da chave fora do notebook, os arquivos do OneDrive não servem para nada se o notebook se perder. Na pasta sincronizada, só o log, o `last-success` e o sha256 do state ficam em texto claro.
+
+Uma falha num namespace (PVC ausente, container do nó parado) não impede os outros nem o state: o script registra `falha em <ns>` no log, termina com código 1 e não atualiza o `last-success`. Arquivos `.partial` de uma rodada interrompida são apagados na seguinte.
 
 No Windows, uma tarefa agendada roda o script todo dia às 21h30, meia hora depois do CronJob, e só com o usuário logado e o Docker de pé. A tarefa chama um wrapper local que exporta `OFFSITE_DIR` e o caminho do `age` e manda a saída para `task-output.log`:
 
@@ -445,12 +459,7 @@ Medido:
 - A tarefa agendada, disparada com `schtasks /Run`, terminou com resultado 0.
 - O dump do dev, decifrado do OneDrive, foi restaurado num container avulso em 6 s, contando a subida do Postgres. Voltou com 6 tarefas e id máximo 13, os mesmos números do banco vivo.
 - O state decifrado teve o mesmo sha256 do original.
-
-Medido:
-
-- No dev, os dois primeiros jobs falharam com `Connection refused`. A NetworkPolicy libera o pod do backup, mas o kube-router ainda não tinha o IP do pod novo quando a primeira conexão saiu. O script agora tenta o `pg_isready` até 30 vezes, com 1 s entre as tentativas; no job seguinte, bastou 1 nova tentativa.
-- Com o papel `backup`, `SELECT` funciona, `INSERT` dá `permission denied for table tasks` e `CREATE TABLE` dá `permission denied for schema public`.
-- Num Postgres 18 com 500 mil linhas (63 MB), o script gerou um dump de 14,6 MB e verificou o restore em 4 s, nas duas rodadas.
+- Com `default` (sem PVC) e `tasks-dev` na mesma rodada, num destino com espaço no nome e `KEEP=1`: o `tasks-dev` e o state foram copiados, a retenção deixou só o dump mais novo, o `.partial` deixado de propósito sumiu e o script terminou com código 1.
 
 ### Upgrade de versão major
 
