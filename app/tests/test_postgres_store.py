@@ -1,4 +1,8 @@
+import subprocess
+import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -129,3 +133,17 @@ def test_migration_failure_rolls_back(empty_db, tmp_path):
     with psycopg.connect(empty_db) as conn:
         exists = conn.execute("SELECT to_regclass('tasks') IS NOT NULL").fetchone()[0]
     assert exists is False
+
+
+def test_app_process_exits_without_waiting_for_pool_threads(pg_store):
+    started = time.monotonic()
+    result = subprocess.run(
+        [sys.executable, "-c", "from tasks_api import create_app; create_app()"],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "couldn't stop thread" not in result.stderr
+    assert time.monotonic() - started < 5

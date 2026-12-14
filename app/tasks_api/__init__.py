@@ -1,3 +1,4 @@
+import atexit
 import logging
 
 import psycopg
@@ -45,6 +46,7 @@ def create_app(store=None, registry=None):
         from .store import PostgresStore
 
         store = PostgresStore()
+        atexit.register(store.close)
     app.extensions["store"] = store
 
     registry = registry or CollectorRegistry()
