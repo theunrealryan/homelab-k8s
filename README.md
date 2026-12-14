@@ -313,7 +313,7 @@ Os dois ambientes vivem no mesmo cluster, em namespaces separados ([ADR 0003](do
 1. Aplicar e validar no `tasks-dev` (`smoke.sh` e o dashboard).
 2. Abrir PR. O CI roda testes com Postgres real, valida os manifests, sobe um K3s descartável, faz o smoke test e um teste de carga curto.
 3. Depois do merge, o CI escaneia e publica a imagem `ghcr.io/<OWNER>/homelab-k8s/tasks-api:sha-<SHA>`.
-4. Conferir a origem da imagem com `gh attestation verify` e, em outro PR, atualizar `newTag` e `digest` em `k8s/overlays/prod/kustomization.yaml`. O digest vem de `docker buildx imagetools inspect <imagem>:sha-<SHA>`. O Kustomize gera `tag@digest`, e o kubelet usa o digest, então um novo push na mesma tag não muda o que roda.
+4. Conferir a origem da imagem com o `gh attestation verify` de [Verificação de imagem](#verificação-de-imagem) (repositório, workflow `ci.yml` e `refs/heads/main`, os mesmos que a política de admissão exige) e, em outro PR, atualizar `newTag` e `digest` em `k8s/overlays/prod/kustomization.yaml`. O digest vem de `docker buildx imagetools inspect <imagem>:sha-<SHA>`. O Kustomize gera `tag@digest`, e o kubelet usa o digest, então um novo push na mesma tag não muda o que roda.
 5. Depois do merge, sincronizar o Application `tasks-prod` no Argo CD (pela UI ou pelo comando em [Argo CD](#argo-cd)) e rodar o smoke:
 
 ```bash
@@ -414,7 +414,7 @@ Sem o label, um pod de teste no prod passou pelo webhook e foi barrado só pelo 
 
 ## Backup e restore
 
-`backup.sh` gera um `pg_dump` em formato custom dentro de `backups/`, que fica fora do Git. `restore.sh` escala a API do namespace a zero, aplica o dump com `pg_restore --clean --if-exists --single-transaction`, mostra quantas tarefas ficaram e devolve a API ao número de réplicas que tinha. Os `DROP` e os `CREATE` vão numa transação só: se o restore falha no meio, o Postgres desfaz tudo, o banco fica como estava e a API volta sobre os dados antigos. Para conferir, um event trigger num banco de teste do dev rejeitou o `CREATE TABLE` depois dos `DROP`: com `--exit-on-error` sozinho o banco ficou sem nenhuma tabela, com `--single-transaction` as 6 tarefas continuaram lá. No `tasks-prod`, pede que o nome do namespace seja digitado antes de começar (ou `CONFIRM=tasks-prod` no ambiente). No `tasks-dev`, com o dump mais recente do PVC, o script levou 37 s do começo ao fim, voltou com as 6 tarefas, e o smoke passou em seguida:
+`backup.sh` gera um `pg_dump` em formato custom dentro de `backups/`, que fica fora do Git. `restore.sh` escala a API do namespace a zero, aplica o dump com `pg_restore --clean --if-exists --single-transaction`, mostra quantas tarefas ficaram e devolve a API ao número de réplicas que tinha. Os `DROP` e os `CREATE` vão numa transação só: se o restore falha no meio, o Postgres desfaz tudo, o banco fica como estava e a API volta sobre os dados antigos. Para conferir, um event trigger num banco de teste do dev rejeitou o `CREATE TABLE` depois dos `DROP`: com `--exit-on-error` sozinho o banco ficou sem nenhuma tabela, com `--single-transaction` as 6 tarefas continuaram lá. Fora do `tasks-dev`, pede que o nome do namespace seja digitado antes de começar (ou `CONFIRM=<namespace>` no ambiente). Antes de parar a API, confere o arquivo com `pg_restore --list`: um arquivo que não é dump encerra o script com a API no ar. No `tasks-dev`, com o dump mais recente do PVC, o script levou 37 s do começo ao fim, voltou com as 6 tarefas, e o smoke passou em seguida:
 
 ```bash
 bash scripts/backup.sh tasks-prod
@@ -645,12 +645,13 @@ kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab
 | Aplicação | SQL parametrizado, validação de entrada, limite de 16 KiB por requisição, erros de banco viram 503 sem detalhe interno, métricas fora do Ingress |
 | Segredos | Nenhuma senha no Git nem no state do Terraform (campos *write-only*); Secrets cifrados no datastore do K3s (`--secrets-encryption`) |
 | Imagem | No `tasks-prod`, a API só entra com a proveniência do CI deste repositório e o Postgres só com o digest dos manifestos ([Verificação de imagem](#verificação-de-imagem)). Base fixada por digest; dependências Python diretas e transitivas com hash em `app/requirements.txt`, gerado pelo `pip-compile` e instalado com `--require-hashes --no-deps`; sem pip no runtime. O Trivy escaneia o digest depois do push; com vulnerabilidade HIGH ou CRITICAL que tenha correção, a imagem fica no GHCR sem atestado e o prod a recusa. A proveniência SLSA e um SBOM SPDX gerado pelo syft a partir do digest publicado são atestados e assinados via Sigstore pelo mesmo workflow, e o CI confere os dois com `gh attestation verify`. A proveniência vai para o GHCR, onde o policy-controller a lê; o SBOM fica no armazenamento de atestados do GitHub; o SBOM do BuildKit também fica no registry, sem assinatura |
-| Repositório | Actions fixadas por SHA, `GITHUB_TOKEN` só leitura fora do job de imagem, Dependabot, CodeQL, secret scanning com push protection e `main` protegida |
+| Repositório | Actions fixadas por SHA; `GITHUB_TOKEN` só leitura, menos no `image` (`packages: write`) e no `attest` (`packages: write`, `id-token: write`, `attestations: write`); Dependabot; CodeQL pelo *default setup* do GitHub, sem workflow no repositório; secret scanning com push protection e `main` protegida |
 
 Para verificar a origem de uma imagem publicada:
 
 ```bash
-gh attestation verify oci://ghcr.io/theunrealryan/homelab-k8s/tasks-api:sha-<SHA> -R theunrealryan/homelab-k8s
+gh attestation verify oci://ghcr.io/theunrealryan/homelab-k8s/tasks-api:sha-<SHA> -R theunrealryan/homelab-k8s \
+  --signer-workflow theunrealryan/homelab-k8s/.github/workflows/ci.yml --source-ref refs/heads/main
 ```
 
 Limites conhecidos: a API não tem autenticação, e o Grafana continua em HTTP. Como reportar uma vulnerabilidade está em [SECURITY.md](SECURITY.md).
