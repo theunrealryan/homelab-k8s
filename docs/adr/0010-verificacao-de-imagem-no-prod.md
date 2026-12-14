@@ -4,6 +4,8 @@ Status: Aceita
 
 Data: 2026-12-14
 
+> Atualizada depois: a política do Postgres passou a fixar o digest exato (`library/postgres@sha256:64c8…`), e o job `manifests` do CI falha se ele divergir do StatefulSet e do serviço do CI. As linhas abaixo que dizem que a política aceita qualquer digest descrevem a primeira versão.
+
 ## Contexto
 
 O CI publica a imagem da API no GHCR com proveniência SLSA assinada pelo Sigstore, e a promoção do prod confere essa proveniência com `gh attestation verify` antes do PR. Nada no cluster impedia rodar no `tasks-prod` uma imagem sem essa origem. Por exemplo, um `kubectl set image` ou uma imagem local importada no k3d.

@@ -2,7 +2,14 @@ controller:
   type: deployment
   replicas: 1
 
+rbac:
+  rules:
+    - apiGroups: [""]
+      resources: ["pods", "pods/log", "namespaces"]
+      verbs: ["get", "list", "watch"]
+
 alloy:
+  enableReporting: false
   securityContext:
     allowPrivilegeEscalation: false
     capabilities:

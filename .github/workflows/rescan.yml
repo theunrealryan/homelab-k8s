@@ -1,0 +1,55 @@
+name: rescan
+
+on:
+  schedule:
+    - cron: "0 10 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/rescan.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rescan-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # renovate: datasource=docker depName=aquasec/trivy
+  TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+
+jobs:
+  prod-images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Scan every image the prod overlay pins
+        run: |
+          images=$(kubectl kustomize k8s/overlays/prod | sed -n 's/^ *image: //p' | sort -u)
+          test -n "$images"
+          status=0
+          for img in $images; do
+            echo "::group::$img"
+            docker pull -q "$img"
+            if ! docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+              image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$img"; then
+              case "$img" in
+                "ghcr.io/$GITHUB_REPOSITORY/"*) status=1 ;;
+                *) echo "::warning::$img has fixed HIGH/CRITICAL CVEs; bump its digest when upstream rebuilds" ;;
+              esac
+            fi
+            echo "::endgroup::"
+          done
+          exit "$status"

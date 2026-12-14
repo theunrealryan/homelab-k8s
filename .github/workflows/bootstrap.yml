@@ -8,6 +8,8 @@ on:
     paths:
       - .github/workflows/bootstrap.yml
       - scripts/bootstrap.sh
+      - cluster/k3d.yaml
+      - infra/terraform/**
 
 permissions:
   contents: read
