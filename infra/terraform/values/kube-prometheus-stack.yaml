@@ -298,6 +298,13 @@ additionalPrometheusRulesMap:
               description: "A taxa de requisições acima de 300 ms no Traefik no último dia gasta 10% do orçamento de 30 dias por dia."
       - name: tasks-api
         rules:
+          - alert: TraefikMetricsDown
+            expr: absent(up{job="monitoring/traefik"} == 1)
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Prometheus sem coletar o Traefik; os alertas de SLO da API não conseguem disparar"
           - alert: TasksApiTargetDown
             expr: up{job="tasks-api"} == 0
             for: 2m

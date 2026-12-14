@@ -144,3 +144,61 @@ tests:
             exp_annotations:
               summary: "Orçamento de erro do SLO de 99% das requisições em até 300 ms queimando 3 vezes mais rápido que o previsto em tasks-prod"
               description: "A taxa de requisições acima de 300 ms no Traefik no último dia gasta 10% do orçamento de 30 dias por dia."
+  - name: falha sustentada com 30 requisições por hora dispara pelo par de 6 h depois que a janela enche
+    interval: 1m
+    input_series:
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="500"}'
+        values: '0+0.5x480'
+      - series: 'traefik_router_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", le="0.3"}'
+        values: '0+0.5x480'
+      - series: 'traefik_router_request_duration_seconds_count{service="tasks-prod-tasks-api-http@kubernetes"}'
+        values: '0+0.5x480'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: TasksApiAvailabilityBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: TasksApiAvailabilityBudgetBurnSlow
+        exp_alerts: []
+      - eval_time: 7h
+        alertname: TasksApiAvailabilityBudgetBurnFast
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: tasks-prod
+            exp_annotations:
+              summary: "Orçamento de erro do SLO de disponibilidade de 99,5% queimando rápido em tasks-prod"
+              description: "A taxa de respostas 5xx no Traefik consome o orçamento de 30 dias 6 a 14,4 vezes mais rápido que o previsto; nesse ritmo o mês acaba em 2 a 5 dias."
+      - eval_time: 7h
+        alertname: TasksApiAvailabilityBudgetBurnSlow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: tasks-prod
+            exp_annotations:
+              summary: "Orçamento de erro do SLO de disponibilidade de 99,5% queimando 3 vezes mais rápido que o previsto em tasks-prod"
+              description: "A taxa de respostas 5xx no Traefik no último dia gasta 10% do orçamento de 30 dias por dia."
+  - name: prod com 2% de 5xx dispara só o alerta lento
+    interval: 1m
+    input_series:
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
+        values: '0+588x120'
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="500"}'
+        values: '0+12x120'
+      - series: 'traefik_router_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", le="0.3"}'
+        values: '0+600x120'
+      - series: 'traefik_router_request_duration_seconds_count{service="tasks-prod-tasks-api-http@kubernetes"}'
+        values: '0+600x120'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: TasksApiAvailabilityBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: TasksApiAvailabilityBudgetBurnSlow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: tasks-prod
+            exp_annotations:
+              summary: "Orçamento de erro do SLO de disponibilidade de 99,5% queimando 3 vezes mais rápido que o previsto em tasks-prod"
+              description: "A taxa de respostas 5xx no Traefik no último dia gasta 10% do orçamento de 30 dias por dia."
