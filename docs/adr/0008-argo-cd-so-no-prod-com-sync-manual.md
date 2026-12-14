@@ -10,7 +10,7 @@ Argo CD instalado pelo Terraform (chart `argo-cd` 10.20.9, Argo CD v3.6.6, e `ar
 
 - Sync só manual: sem `automated`, sem prune e sem finalizer de cascata no Application. `ServerSideApply=true` e `ServerSideDiff=true`.
 - StatefulSet do prod com `Prune=false,Delete=false`. Sync waves: StatefulSet (1), Deployment (2).
-- Controller e server sem ClusterRole (`createClusterRoles: false`). O Secret do cluster `in-cluster` limita o Argo a `namespaces: tasks-prod` com `clusterResources: "false"`, e o Terraform cria Roles só no `tasks-prod`: tudo para o controller; `get`, `patch` e `delete` para o server, mais eventos e logs.
+- Controller e server sem ClusterRole (`createClusterRoles: false`). O Secret do cluster `in-cluster` limita o Argo a `namespaces: tasks-prod` com `clusterResources: "false"`, e o Terraform cria Roles só no `tasks-prod`: tudo para o controller; `get`, `patch` e `delete` para o server, mais eventos e logs. O server recebe esses verbos só nos tipos que o app usa, listados no `argocd.tf`, sem `secrets` nem RBAC: o Argo já esconde o conteúdo dos Secrets na interface, e o server não precisa lê-los.
 - O Namespace `tasks-prod` fica fora do Argo. Ele sai do overlay do prod e é criado por `kubectl apply -f k8s/overlays/prod/namespace.yaml` antes do Terraform.
 - AppProject `tasks-prod`: só este repositório, só o namespace `tasks-prod`, nenhum recurso de cluster, e `Role`/`RoleBinding` bloqueados.
 - AppProject `default` travado, sem repositório, destino ou recurso de cluster permitido.

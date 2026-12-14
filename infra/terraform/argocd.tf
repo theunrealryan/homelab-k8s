@@ -122,10 +122,24 @@ resource "kubernetes_role_v1" "argocd_server" {
     labels    = { "app.kubernetes.io/managed-by" = "terraform" }
   }
 
-  rule {
-    api_groups = ["*"]
-    resources  = ["*"]
-    verbs      = ["get", "patch", "delete"]
+  dynamic "rule" {
+    for_each = {
+      ""                      = ["configmaps", "endpoints", "persistentvolumeclaims", "pods", "services"]
+      "apps"                  = ["controllerrevisions", "deployments", "replicasets", "statefulsets"]
+      "autoscaling"           = ["horizontalpodautoscalers"]
+      "batch"                 = ["cronjobs", "jobs"]
+      "cert-manager.io"       = ["certificaterequests", "certificates"]
+      "discovery.k8s.io"      = ["endpointslices"]
+      "monitoring.coreos.com" = ["servicemonitors"]
+      "networking.k8s.io"     = ["ingresses", "networkpolicies"]
+      "policy"                = ["poddisruptionbudgets"]
+      "traefik.io"            = ["ingressroutes", "middlewares"]
+    }
+    content {
+      api_groups = [rule.key]
+      resources  = rule.value
+      verbs      = ["get", "patch", "delete"]
+    }
   }
 
   rule {
@@ -136,7 +150,7 @@ resource "kubernetes_role_v1" "argocd_server" {
 
   rule {
     api_groups = [""]
-    resources  = ["pods", "pods/log"]
+    resources  = ["pods/log"]
     verbs      = ["get"]
   }
 }
