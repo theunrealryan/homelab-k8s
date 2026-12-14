@@ -4,7 +4,7 @@ set -euo pipefail
 ctx=k3d-homelab
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
-revision="${SYNC_REVISION:-$(git rev-parse origin/main)}"
+revision="${SYNC_REVISION:-$(git fetch -q origin main && git rev-parse origin/main)}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 start=$(date +%s)
