@@ -17,6 +17,7 @@ env:
   K3D_SHA256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
   K6_VERSION: v2.4.0
   K6_SHA256: 5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87
+  TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
   KUBECONFORM_VERSION: v0.8.0
   KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
   K8S_SCHEMAS_REF: e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1
@@ -110,6 +111,16 @@ jobs:
               -schema-location "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/${K8S_SCHEMAS_REF}/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json" \
               -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/${CRDS_CATALOG_REF}/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
           done
+      - name: Trivy finds no HIGH or CRITICAL misconfiguration in the overlays or the Terraform
+        run: |
+          mkdir -p "$RUNNER_TEMP/rendered"
+          for env in dev prod; do kubectl kustomize "k8s/overlays/$env" > "$RUNNER_TEMP/rendered/$env.yaml"; done
+          docker run --rm -v "$RUNNER_TEMP/rendered:/rendered:ro" -v "$PWD:/repo:ro" "$TRIVY_IMAGE" \
+            config --quiet --severity HIGH,CRITICAL --exit-code 1 --ignorefile /repo/.trivyignore.yaml /rendered
+          docker run --rm -v "$PWD:/repo:ro" "$TRIVY_IMAGE" \
+            config --quiet --severity HIGH,CRITICAL --exit-code 1 --ignorefile /repo/.trivyignore.yaml /repo/infra/terraform
+      - name: Trivy finds no secret in the repository
+        run: docker run --rm -v "$PWD:/repo:ro" "$TRIVY_IMAGE" fs --quiet --scanners secret --exit-code 1 /repo
 
   terraform:
     runs-on: ubuntu-latest
@@ -199,7 +210,6 @@ jobs:
       digest: ${{ steps.push.outputs.digest }}
     env:
       IMAGE: ghcr.io/${{ github.repository }}/tasks-api
-      TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

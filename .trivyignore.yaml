@@ -1,0 +1,6 @@
+misconfigurations:
+  - id: KSV-0109
+    statement: >-
+      The postgres-initdb ConfigMap holds the init script, which reads the
+      password from the TASKS_PASSWORD environment variable with \getenv.
+      The check matches the literal PASSWORD keyword in CREATE ROLE.
