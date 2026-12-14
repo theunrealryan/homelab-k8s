@@ -4,6 +4,8 @@ Status: Aceita
 
 Data: 2026-12-14
 
+> Atualizada depois: o script passou a gravar o horário do último sucesso numa métrica lida pelo coletor textfile do node-exporter, e o Prometheus alerta quando ela passa de 26 h ou some por 1 h ([runbook](../runbooks/backup.md#offsitebackuptooold)). Uma rodada perdida continua possível, como diz a primeira consequência abaixo, mas passa a gerar alerta.
+
 ## Contexto
 
 O CronJob da [ADR 0011](0011-backup-agendado-com-restore-verificado.md) grava os dumps num PVC do local-path, no mesmo disco do banco. O `terraform.tfstate` existe só no notebook. Perder o notebook leva tudo junto. Não há conta de nuvem configurada para o cluster, e o notebook já sincroniza uma pasta do OneDrive.

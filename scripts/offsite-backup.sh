@@ -7,6 +7,8 @@ age_bin="${AGE:-age}"
 keep="${KEEP:-14}"
 ctx="${CONTEXT:-k3d-homelab}"
 state="${TF_STATE:-$(dirname "$0")/../infra/terraform/terraform.tfstate}"
+metrics_node="${METRICS_NODE:-k3d-homelab-server-0}"
+textfile_dir=/var/lib/node-exporter/textfile
 if [ "$#" -eq 0 ]; then set -- tasks-dev tasks-prod; fi
 
 mkdir -p "$dest"
@@ -77,5 +79,13 @@ for ns in "$@"; do
 done
 
 log "copied=$copied failed=$failed namespaces=$*"
-[ "$failed" -eq 0 ]
-date -u +%Y-%m-%dT%H:%M:%SZ >"$dest/last-success"
+if [ "$failed" -ne 0 ]; then exit 1; fi
+now=$(date -u +%s)
+printf '%s\n' \
+  "# HELP homelab_offsite_backup_last_success_timestamp_seconds Unix time of the last off-site copy that finished without failures." \
+  "# TYPE homelab_offsite_backup_last_success_timestamp_seconds gauge" \
+  "homelab_offsite_backup_last_success_timestamp_seconds $now" |
+  MSYS_NO_PATHCONV=1 docker exec -i "$metrics_node" sh -c \
+    "mkdir -p $textfile_dir && cat >$textfile_dir/offsite_backup.prom.tmp && mv $textfile_dir/offsite_backup.prom.tmp $textfile_dir/offsite_backup.prom" ||
+  { log "cópia concluída, mas a métrica não foi gravada em $metrics_node"; exit 1; }
+date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ >"$dest/last-success"
