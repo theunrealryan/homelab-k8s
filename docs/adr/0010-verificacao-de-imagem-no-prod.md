@@ -1,5 +1,9 @@
 # 0010. Verificação de proveniência da imagem no prod
 
+Status: Aceita
+
+Data: 2026-12-14
+
 ## Contexto
 
 O CI publica a imagem da API no GHCR com proveniência SLSA assinada pelo Sigstore, e a promoção do prod confere essa proveniência com `gh attestation verify` antes do PR. Nada no cluster impedia rodar no `tasks-prod` uma imagem sem essa origem. Por exemplo, um `kubectl set image` ou uma imagem local importada no k3d.
@@ -13,6 +17,12 @@ O CI publica a imagem da API no GHCR com proveniência SLSA assinada pelo Sigsto
 - As políticas ficam num chart local (`infra/terraform/charts/image-policies`) aplicado depois do chart, que cria as CRDs.
 - O label fica no `namespace.yaml` do prod, fora do Argo CD, e o CI confere que ele existe.
 
+## Alternativas
+
+- Manter só o `gh attestation verify` na promoção: não impedia rodar no `tasks-prod` uma imagem sem essa origem, como um `kubectl set image` ou uma imagem local importada no k3d.
+- Fixar o digest exato do Postgres na política: não adotado porque duplicaria o valor do StatefulSet e travaria o upgrade de versão.
+- `replace_triggered_by` no release das políticas: não adotado porque, no teste, recriou as políticas numa atualização *in-place* do chart e abriu uma janela em que nenhum pod novo do prod era admitido.
+
 ## Consequências
 
 - O primeiro padrão para o Postgres (`index.docker.io/library/postgres:*`) não casou. O policy-controller compara a glob com `ref.Name()`, que descarta a tag quando há digest. O padrão ficou `index.docker.io/library/postgres@sha256:*`. Uma referência só por tag passa porque o webhook de mutação resolve o digest antes da validação.
@@ -25,3 +35,5 @@ O CI publica a imagem da API no GHCR com proveniência SLSA assinada pelo Sigsto
 - Duas réplicas do webhook, porque o PDB do chart exige uma disponível e com uma só o drain do nó travaria.
 - A quebra de vidro é tirar o label do namespace. O Pod Security continua valendo.
 - Com `failurePolicy: Fail` e só o prod com opt-in, o custo de uma falha do controller fica restrito ao prod. Os outros namespaces não passam pelo webhook.
+
+Reversão: tirar o label de opt-in do `k8s/overlays/prod/namespace.yaml` para desligar a verificação e destruir o release do policy-controller e o das políticas no Terraform.

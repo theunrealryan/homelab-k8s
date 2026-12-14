@@ -1,5 +1,9 @@
 # 0011. Backup agendado com restore verificado no próprio job
 
+Status: Aceita. A cópia fora do cluster, tratada abaixo como trabalho futuro, foi feita na [ADR 0012](0012-copia-do-backup-fora-do-cluster-com-age.md)
+
+Data: 2026-12-14
+
 ## Contexto
 
 O backup era manual (`scripts/backup.sh`), e o restore só tinha sido testado uma vez. Um dump que nunca foi restaurado não prova nada. O cluster roda num notebook que nem sempre está ligado, e não há armazenamento fora do cluster por enquanto.
@@ -13,10 +17,18 @@ O backup era manual (`scripts/backup.sh`), e o restore só tinha sido testado um
 - NetworkPolicy própria para o pod do backup, só com saída para o Postgres e o DNS, e entrada no Postgres liberada para ele.
 - Alertas de último sucesso há mais de 26 h, de CronJob criado há mais de 26 h sem nenhum sucesso e de job falhado nas últimas 26 h.
 
+## Alternativas
+
+- Backup manual com `scripts/backup.sh`: era o estado anterior, e o restore só tinha sido testado uma vez.
+- Imagem própria para o job: não criada, porque a do Postgres já tem `pg_dump`, `pg_restore` e `initdb` e no prod já é admitida pela política de imagem.
+- Reusar o Secret `postgres` para o papel `backup`: não adotado porque mudar o `data_wo` desse Secret gera senhas novas para todas as chaves.
+
 ## Consequências
 
 - O kube-router demora para incluir o IP de um pod novo nas regras da NetworkPolicy. As duas primeiras execuções falharam com `Connection refused`, e o script passou a esperar o `pg_isready`.
 - O papel `backup` não escreve nem cria objetos (testado com `INSERT` e `CREATE TABLE`).
 - 500 mil linhas: dump de 14,6 MB e restore verificado em 4 s.
-- O dump fica no mesmo cluster e no mesmo disco do banco. O backup protege contra erro lógico e contra perder o volume do Postgres, mas não contra perder o notebook. A cópia externa fica para quando houver destino fora dele.
+- O dump fica no mesmo cluster e no mesmo disco do banco. O backup protege contra erro lógico e contra perder o volume do Postgres, mas não contra perder o notebook. A cópia externa ficou para quando houvesse destino fora dele e foi feita na [ADR 0012](0012-copia-do-backup-fora-do-cluster-com-age.md).
 - Com o notebook desligado às 21h, a rodada do dia se perde, e o alerta de 26 h avisa.
+
+Reversão: remover `postgres-backup.yaml` da `k8s/base/kustomization.yaml` e voltar a rodar `scripts/backup.sh` à mão.

@@ -1,5 +1,9 @@
 # 0012. Cópia do backup fora do cluster, cifrada com age, por tarefa do Windows
 
+Status: Aceita
+
+Data: 2026-12-14
+
 ## Contexto
 
 O CronJob da [ADR 0011](0011-backup-agendado-com-restore-verificado.md) grava os dumps num PVC do local-path, no mesmo disco do banco. O `terraform.tfstate` existe só no notebook. Perder o notebook leva tudo junto. Não há conta de nuvem configurada para o cluster, e o notebook já sincroniza uma pasta do OneDrive.
@@ -11,9 +15,16 @@ O CronJob da [ADR 0011](0011-backup-agendado-com-restore-verificado.md) grava os
 - O `terraform.tfstate` vai junto, cifrado, quando o sha256 muda.
 - Uma tarefa agendada do Windows roda o script todo dia às 21h30, meia hora depois do CronJob. Ficam 14 arquivos de cada tipo no destino.
 
+## Alternativas
+
+- Cópia feita por um job dentro do cluster: não adotada em favor da cópia pelo host, que não precisa de Secret, papel ou saída de rede nova no cluster.
+- Destino em nuvem (S3, por exemplo): não há conta de nuvem configurada para o cluster. Trocar o destino muda só o `OFFSITE_DIR` ou o passo de cópia.
+
 ## Consequências
 
 - A cópia depende do notebook ligado, com o usuário logado e o Docker de pé no horário. Sem isso, a rodada do dia não acontece; a seguinte copia o que faltou, porque o script compara pelo nome, desde que o dump ainda esteja entre os 7 que o PVC guarda.
 - O provedor da pasta vê os backups só cifrados; em texto claro ficam o log, a data do último sucesso e o sha256 do state. Quem tiver a chave privada lê todos os backups, e quem perder a chave perde os backups. Por isso ela precisa de uma cópia fora do notebook.
 - Trocar o destino (S3, outro disco) muda só o `OFFSITE_DIR` ou o passo de cópia; a cifragem e a seleção dos arquivos continuam iguais.
 - O restore não precisa do cluster: medido num Postgres avulso no Docker, 6 s do container parado até a contagem das linhas.
+
+Reversão: desativar a tarefa agendada do Windows; o CronJob da [ADR 0011](0011-backup-agendado-com-restore-verificado.md) continua gerando os dumps no PVC.

@@ -1,5 +1,9 @@
 # 0009. TLS com CA local do cert-manager na porta 8443
 
+Status: Aceita
+
+Data: 2026-12-13
+
 ## Contexto
 
 A API respondia só em HTTP, em `127.0.0.1:8080`. Os hosts são `*.localhost`, então nenhuma CA pública emite certificado para eles. O load balancer do k3d publicava só a porta 80. Abrir outra porta exige `k3d node edit --port-add`, que recria o container do load balancer, ou recriar o cluster, que apaga os volumes. O e2e do CI sobe um K3s descartável com o overlay do dev e roda o smoke em HTTP.
@@ -11,6 +15,12 @@ A API respondia só em HTTP, em `127.0.0.1:8080`. Os hosts são `*.localhost`, e
 - Porta `127.0.0.1:8443` adicionada com `k3d node edit --port-add` e registrada no `cluster/k3d.yaml`. O redirect leva a porta explícita, sem HSTS e com 302.
 - O Ingress fica só no entrypoint `websecure`. O HTTP é atendido por um `IngressRoute` no entrypoint `web` que só redireciona. O `IngressRoute` referencia o Middleware pelo nome, sem o prefixo de namespace que a anotação do Ingress exige, e por isso o mesmo component serve dev e prod.
 - O TLS fica num component do Kustomize. O e2e remove a linha do component no overlay do dev e continua em HTTP, sem cert-manager.
+
+## Alternativas
+
+- CA pública: não é possível, porque nenhuma CA pública emite certificado para `*.localhost`.
+- Recriar o cluster para abrir a porta: não adotado porque apaga os volumes. O `k3d node edit --port-add` recria só o container do load balancer.
+- Manter só HTTP: era o estado anterior, e o e2e do CI continua nele, sem cert-manager.
 
 ## Consequências
 
@@ -26,3 +36,5 @@ A API respondia só em HTTP, em `127.0.0.1:8080`. Os hosts são `*.localhost`, e
 - O redirect do HTTP passa pelo mesmo rate limit do Ingress.
 - No prod, o primeiro sync com TLS falhou com `unable to resolve parseableType for GroupVersionKind: cert-manager.io/v1, Kind=Certificate`. O server-side diff do Argo usa os schemas que o controller carregou ao subir, e as CRDs do cert-manager vieram depois. Bastou reiniciar o `argocd-application-controller` e sincronizar de novo. O Certificate da wave -1 tinha sido criado na primeira tentativa, e o prod continuou em HTTP sem queda.
 - No segundo sync, uma sonda que segue o redirect com a CA fez 144 requisições, e 5 voltaram 404 por cerca de 2 s. O Ingress saiu do entrypoint `web` antes de o `IngressRoute` de redirect existir, porque os dois estavam na mesma wave. Depois disso, smoke em HTTPS ok, HTTP com 302, e `kubectl diff` vazio no prod.
+
+Reversão: remover a linha do component `tls` do overlay, como o e2e já faz no dev, e destruir os releases do cert-manager e da CA no Terraform.

@@ -1,15 +1,25 @@
 # 0003. Dev e prod no mesmo cluster
 
+Status: Aceita
+
+Data: 2026-12-07
+
 ## Contexto
 
-O homelab roda num notebook, com memória dividida com outras cargas. Um cluster k3d com a observabilidade e os dois ambientes usa perto de 3,5 GiB.
+O homelab roda num notebook, com memória dividida com outras cargas. Um cluster k3d com a observabilidade e os dois ambientes usa perto de 3,5 GiB. Essa era a estimativa na hora da decisão. A medição de 14/12/2026, com todos os add-ons, dev e prod rodando, está no [README, seção Consumo medido](../../README.md#consumo-medido): os containers do k3d somam cerca de 4,9 GiB no `docker stats` (2,8 GiB no control plane, 932 MiB e 1,2 GiB nos agents) e os pods somam 2.125 MiB no `kubectl top`.
 
 ## Decisão
 
 Dev e prod são namespaces do mesmo cluster (`tasks-dev` e `tasks-prod`), separados por NetworkPolicy, Pod Security Standard `restricted` e Secrets diferentes. Toda mudança de aplicação passa pelo `tasks-dev` e por PR antes do `tasks-prod`.
 
+## Alternativas
+
+- Segundo cluster k3d como staging: resolveria a falta de ambiente anterior para mudanças de escopo de cluster, ao custo de mais memória num notebook que divide a memória com outras cargas. O job `e2e` do CI cobre esse ensaio com um cluster descartável.
+
 ## Consequências
 
 - A sequência dev, PR, prod cobre o que é do namespace: Deployment, configuração, imagem e políticas.
 - Mudanças de escopo de cluster (versão do K3s, Traefik, add-ons do Terraform, CRDs) não têm ambiente anterior: afetam os dois namespaces ao mesmo tempo. Para elas, o ensaio é o job `e2e` do CI, que sobe um cluster descartável com o mesmo `cluster/k3d.yaml`.
-- Um segundo cluster k3d como staging resolveria isso ao custo de cerca de mais 3 GiB de memória.
+- Um segundo cluster k3d como staging resolveria isso ao custo de cerca de mais 3 GiB de memória pela estimativa original. Pela medição do README, um cluster completo ocupa cerca de 4,9 GiB nos containers.
+
+Reversão: subir um segundo cluster k3d com o `cluster/k3d.yaml` e mover um dos namespaces para ele, reaplicando o overlay correspondente.
