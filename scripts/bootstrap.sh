@@ -31,7 +31,7 @@ bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost "$work/ca.crt"
 
 step "prod sync em $revision"
 kubectl patch application tasks-prod -n argocd --context "$ctx" --type merge \
-  -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"'"$revision"'","syncOptions":["ServerSideApply=true"]}}}'
+  -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"'"$revision"'","syncOptions":["ServerSideApply=true"]},"retry":{"limit":3,"backoff":{"duration":"15s","factor":2,"maxDuration":"1m"}}}}'
 phase=""
 for _ in $(seq 1 60); do
   phase=$(kubectl get application tasks-prod -n argocd --context "$ctx" -o jsonpath='{.status.operationState.phase}')
