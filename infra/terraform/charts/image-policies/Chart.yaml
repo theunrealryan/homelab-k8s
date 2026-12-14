@@ -2,4 +2,4 @@ apiVersion: v2
 name: image-policies
 description: Sigstore ClusterImagePolicies for the namespaces that opt in.
 type: application
-version: 0.1.2
+version: 0.1.3

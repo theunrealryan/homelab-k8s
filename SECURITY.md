@@ -12,6 +12,7 @@ Este é um homelab de portfólio, mantido por uma pessoa. Não há SLA de respos
 
 - Contêiner roda como usuário não root (UID 10001) com `readOnlyRootFilesystem`.
 - NetworkPolicy restringe o tráfego entre os pods.
-- A imagem é escaneada com Trivy antes do push (falha com vulnerabilidades HIGH ou CRITICAL que já têm correção).
-- A imagem publicada tem SBOM e proveniência de build atestada e assinada.
+- O CI escaneia com Trivy o digest que acabou de publicar no GHCR. Com vulnerabilidade HIGH ou CRITICAL que já tem correção, o job falha e a imagem fica sem atestado de proveniência, e o prod não a admite.
+- O atestado de proveniência SLSA é assinado via Sigstore. O SBOM gerado pelo BuildKit fica no registry ao lado da imagem, sem assinatura.
+- No `tasks-prod`, a imagem da API só entra com esse atestado; o Postgres só entra com o digest fixado nos manifestos.
 - Actions do CI fixadas por SHA e dependências atualizadas pelo Dependabot.

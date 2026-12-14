@@ -18,6 +18,7 @@ concurrency:
 
 env:
   K3D_VERSION: v5.9.0
+  K3D_SHA256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
   TERRAFORM_VERSION: 1.17.3
 
 jobs:
@@ -37,8 +38,7 @@ jobs:
           base="https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}"
           dir="$(mktemp -d)"
           curl -fsSL -o "$dir/k3d-linux-amd64" "$base/k3d-linux-amd64"
-          curl -fsSL -o "$dir/checksums.txt" "$base/checksums.txt"
-          (cd "$dir" && grep ' _dist/k3d-linux-amd64$' checksums.txt | sed 's# _dist/# #' | sha256sum -c -)
+          echo "${K3D_SHA256}  $dir/k3d-linux-amd64" | sha256sum -c -
           sudo install -m 0755 "$dir/k3d-linux-amd64" /usr/local/bin/k3d
       - name: Bring everything up from an empty runner
         env:
