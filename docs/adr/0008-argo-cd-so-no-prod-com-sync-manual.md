@@ -4,6 +4,8 @@ Status: Aceita
 
 Data: 2026-12-13
 
+> Atualizada depois: cada sync manual passou a levar `prune: true`, depois de um dry-run que lista o que sai. O Application continua sem `automated` e sem prune na política. O PVC dos backups também leva `Prune=false,Delete=false`. Sem prune, os ConfigMaps gerados pelo kustomize com hash antigo ficavam no cluster e deixavam o Application `OutOfSync`.
+
 ## Contexto
 
 O prod era aplicado com `kubectl apply -k` a partir da máquina de quem promovia. Nada impedia aplicar uma branch local que nunca passou por PR, e o cluster não mostrava se o que rodava era igual à `main`. Dev e prod vivem no mesmo cluster ([ADR 0003](0003-dev-e-prod-no-mesmo-cluster.md)) e o dev precisa continuar aceitando `kubectl apply` antes do PR, que é onde a mudança é validada.

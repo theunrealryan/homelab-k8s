@@ -39,7 +39,7 @@ kubectl get application tasks-prod -n argocd --context k3d-homelab \
   -o jsonpath='{range .status.resources[?(@.status!="Synced")]}{.kind}/{.name}{"\n"}{end}'
 ```
 
-Se a lista traz um recurso que não existe mais no Git (um ConfigMap gerado com hash antigo, por exemplo), ele é um resto que o sync sem prune deixa para trás; apagar o recurso, ou sincronizar com prune, resolve. Se a lista traz recursos do Git, faça o sync pela seção "Promover de dev para prod" do README.
+Se a lista traz um recurso que não existe mais no Git (um ConfigMap gerado com hash antigo, por exemplo), ele sobrou de um sync feito sem prune. O sync documentado no README passa `"prune":true`: rode o dry-run e confira em `.status.operationState.syncResult.resources` que só esse recurso aparece como `pruned (dry run)` antes do sync real. Se a lista traz recursos do Git, faça o sync pela seção "Promover de dev para prod" do README.
 
 ## ArgoAppUnhealthy
 
