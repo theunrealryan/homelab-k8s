@@ -194,7 +194,7 @@ flowchart TB
 │  ├─ components/monitoring # ServiceMonitor (precisa das CRDs do Prometheus Operator)
 │  └─ overlays/{dev,prod}   # Namespace, imagem, HPA e PDB (prod)
 ├─ loadtest/                # Scripts do k6
-├─ scripts/                 # smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh e post-reboot.sh
+├─ scripts/                 # smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, backup-role.sh e post-reboot.sh
 └─ .github/                 # CI e Dependabot
 ```
 
@@ -377,6 +377,38 @@ O dump preserva o dono das tabelas, então o papel `tasks` precisa existir no de
 
 Teste no `tasks-dev`: 3 tarefas criadas, dump de 2,5 KB, as 3 apagadas pela API, restore. As 3 voltaram com os mesmos ids, a tabela continuou com dono `tasks` e a tarefa criada em seguida recebeu o id 5, o que mostra que a sequência também foi restaurada.
 
+### Backup agendado
+
+O CronJob `postgres-backup` roda todo dia às 21h (`America/Belem`) nos dois ambientes ([ADR 0011](docs/adr/0011-backup-agendado-com-restore-verificado.md)). Ele grava o dump como `.partial` no PVC `postgres-backups`, restaura esse arquivo numa instância efêmera do Postgres dentro do próprio pod e conta as linhas de `tasks`. Só depois do restore o arquivo ganha o nome final. Se o restore falhar, o job falha e o `.partial` é apagado. Ficam os 7 dumps mais recentes.
+
+O job conecta com o papel `backup`, que só tem `pg_read_all_data`. A senha fica no Secret `postgres-backup`, gerado pelo Terraform por campo *write-only*, separado do Secret `postgres` para que trocar uma senha não mexa nas outras. O papel não vem do initdb, porque o initdb só roda num volume vazio. Ele é criado por um script idempotente, que lê a senha do Secret por stdin. Num ambiente novo, a ordem é `terraform apply` (cria o Secret), `backup-role.sh` e só então o sync dos manifestos:
+
+```bash
+bash scripts/backup-role.sh tasks-dev
+kubectl create job backup-manual -n tasks-dev --from=cronjob/postgres-backup --context k3d-homelab
+kubectl logs job/backup-manual -n tasks-dev --context k3d-homelab
+```
+
+Alertas: último sucesso há mais de 26 h, CronJob há 26 h sem nenhum sucesso, e job do CronJob falhado nas últimas 26 h. O CronJob não roda com o notebook desligado. Se o cluster voltar até 1 h depois das 21h, o `startingDeadlineSeconds` ainda dispara a rodada; depois disso ela é descartada e o alerta de 26 h avisa. Job criado à mão com `--from=cronjob` não atualiza o `lastSuccessfulTime` do CronJob, então não silencia esses alertas.
+
+Medido:
+
+- No dev, os dois primeiros jobs falharam com `Connection refused`. A NetworkPolicy libera o pod do backup, mas o kube-router ainda não tinha o IP do pod novo quando a primeira conexão saiu. O script agora tenta o `pg_isready` até 30 vezes, com 1 s entre as tentativas; no job seguinte, bastou 1 nova tentativa.
+- Com o papel `backup`, `SELECT` funciona, `INSERT` dá `permission denied for table tasks` e `CREATE TABLE` dá `permission denied for schema public`.
+- Num Postgres 18 com 500 mil linhas (63 MB), o script gerou um dump de 14,6 MB e verificou o restore em 4 s, nas duas rodadas.
+
+### Upgrade de versão major
+
+Ensaio de 18.7 para 19.0 num namespace descartável, com o 19 num PVC novo. A imagem do 18 em diante guarda os dados em `/var/lib/postgresql/<major>/docker`, então trocar só a tag sobre o mesmo PVC subiria um banco vazio em outro diretório. Antes de qualquer upgrade, confira os dois lados com `SHOW data_directory` e `SHOW data_checksums`. No ensaio, foram `18/docker` e `19/docker`, ambos com checksums ligados.
+
+O dump usa o cliente da versão nova, rodando no pod do 19, e vai direto para o `pg_restore`:
+
+```bash
+kubectl exec -n <NS> <POD_19> --context k3d-homelab -- sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h <SERVICO_18> -U postgres -d tasks -Fc | pg_restore -U postgres -d tasks --exit-on-error'
+```
+
+Com 500 mil linhas (63 MB), as 3 rodadas levaram 2,2 s, 2,4 s e 2,4 s. Contagem e `md5` de todas as linhas ficaram iguais nos dois lados, e o próximo id no 19 foi 500001, o que mostra que a identidade foi copiada. Com as escritas paradas durante a cópia, o RPO é zero e o RTO é a cópia mais a troca do serviço.
+
 ## Senhas do Postgres
 
 O Terraform gera as senhas dos papéis `tasks` e `postgres` de cada ambiente e grava no Secret `postgres` do namespace por campo *write-only* ([ADR 0007](docs/adr/0007-senhas-do-postgres-pelo-terraform-write-only.md)). O initdb usa as senhas só na primeira inicialização do volume, então trocar a senha exige mudar os papéis no banco.
@@ -552,10 +584,11 @@ Coisas que quebraram durante a montagem e como ficaram resolvidas:
 | [0008](docs/adr/0008-argo-cd-so-no-prod-com-sync-manual.md) | Argo CD só no prod, com sync manual da `main` |
 | [0009](docs/adr/0009-tls-com-ca-local-na-porta-8443.md) | TLS com CA local do cert-manager na porta 8443 |
 | [0010](docs/adr/0010-verificacao-de-imagem-no-prod.md) | Verificação de proveniência da imagem no prod com o policy-controller |
+| [0011](docs/adr/0011-backup-agendado-com-restore-verificado.md) | Backup agendado com restore verificado no próprio job |
 
 ## Próximos passos
 
-- Backup agendado (CronJob) com cópia fora do cluster.
+- Cópia do backup fora do cluster.
 - Um cluster instalado com kubeadm, para praticar o *bootstrap* do control plane.
 
 ## Licença

@@ -11,6 +11,7 @@ resources:
   - postgres-statefulset.yaml
   - postgres-service.yaml
   - networkpolicy.yaml
+  - postgres-backup.yaml
 configMapGenerator:
   - name: tasks-api
     literals:
@@ -19,6 +20,9 @@ configMapGenerator:
       - PGUSER=tasks
       - PGDATABASE=tasks
       - PGCONNECT_TIMEOUT=3
+  - name: postgres-backup
+    files:
+      - backup.sh=postgres-backup.sh
   - name: postgres-initdb
     files:
       - postgres-initdb.sh
