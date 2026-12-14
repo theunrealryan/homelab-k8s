@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+image="${ARGOCD_IMAGE:-quay.io/argoproj/argocd:v3.6.6@sha256:f9e5538c04b2939ba54b4b880af4eeefd5cd8a87b4c64c8eb7bafb2e7fa057dc}"
+here=$(cd "$(dirname "$0")" && pwd)
+values="$here/../../infra/terraform/values/argo-cd.yaml"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+key='resource.customizations.health.PersistentVolumeClaim'
+if command -v yq >/dev/null 2>&1; then
+  yq "{\"apiVersion\": \"v1\", \"kind\": \"ConfigMap\", \"metadata\": {\"name\": \"argocd-cm\", \"namespace\": \"argocd\"}, \"data\": {\"$key\": .configs.cm[\"$key\"]}}" \
+    "$values" >"$work/argocd-cm.yaml"
+else
+  python - "$values" "$work/argocd-cm.yaml" "$key" <<'EOF'
+import sys, yaml
+values, out, key = sys.argv[1:]
+script = yaml.safe_load(open(values, encoding="utf-8"))["configs"]["cm"][key]
+yaml.safe_dump({"apiVersion": "v1", "kind": "ConfigMap",
+                "metadata": {"name": "argocd-cm", "namespace": "argocd"},
+                "data": {key: script}}, open(out, "w"))
+EOF
+fi
+test -s "$work/argocd-cm.yaml"
+cp "$here"/*--*.yaml "$work/"
+
+mount="$work"
+if command -v cygpath >/dev/null 2>&1; then mount=$(cygpath -w "$work"); fi
+
+failed=0
+for f in "$here"/*--*.yaml; do
+  name=$(basename "$f")
+  want=${name%%--*}
+  got=$(MSYS_NO_PATHCONV=1 docker run --rm -v "$mount:/w:ro" --entrypoint argocd "$image" \
+    admin settings resource-overrides health "/w/$name" --argocd-cm-path /w/argocd-cm.yaml 2>/dev/null |
+    sed -n 's/^STATUS: //p')
+  if [ "$got" = "$want" ]; then
+    echo "ok   $name"
+  else
+    echo "FAIL $name: esperado $want, veio ${got:-nada}"
+    failed=1
+  fi
+done
+exit "$failed"

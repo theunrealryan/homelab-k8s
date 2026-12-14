@@ -427,7 +427,7 @@ kubectl logs job/backup-manual -n tasks-dev --context k3d-homelab
 
 Alertas: último sucesso há mais de 26 h, CronJob há 26 h sem nenhum sucesso, e job do CronJob falhado nas últimas 26 h. O CronJob não roda com o notebook desligado. Se o cluster voltar até 1 h depois das 21h, o `startingDeadlineSeconds` ainda dispara a rodada; depois disso ela é descartada e o alerta de 26 h avisa. Job criado à mão com `--from=cronjob` não atualiza o `lastSuccessfulTime` do CronJob, então não silencia esses alertas.
 
-O PVC `postgres-backups` usa o local-path, que só cria o volume quando um pod o monta (`WaitForFirstConsumer`). Até o primeiro job, ele fica `Pending`. A saúde padrão do Argo CD trata isso como `Progressing` e prendia o sync; um health check em Lua no `argocd-cm` conta como saudável o PVC do `local-path` em `Pending` que ainda não tem nó escolhido ([Ensaio de recuperação do zero](#ensaio-de-recuperação-do-zero)).
+O PVC `postgres-backups` usa o local-path, que só cria o volume quando um pod o monta (`WaitForFirstConsumer`). Até o primeiro job, ele fica `Pending`. A saúde padrão do Argo CD trata isso como `Progressing` e prendia o sync; um health check em Lua no `argocd-cm` conta como saudável o PVC do `local-path` em `Pending` que ainda não tem nó escolhido ([Ensaio de recuperação do zero](#ensaio-de-recuperação-do-zero)). O `tests/argocd-health/run.sh` cobre os quatro casos (Bound, Lost, Pending antes e depois da escolha do nó) com a mesma imagem do Argo CD do cluster.
 
 Os dumps ficam no disco do nó do k3d que hospeda o volume. Para restaurar um deles, copie com `docker cp` e use o `restore.sh` (no Git Bash, `MSYS_NO_PATHCONV=1` evita que o caminho do container vire caminho do Windows):
 
@@ -584,7 +584,7 @@ Limites conhecidos: a API não tem autenticação, e o Grafana continua em HTTP.
 | Job | O que faz |
 | --- | --- |
 | `app` | pytest com Postgres 18 como *service container*; falha abaixo de 90% de cobertura de linhas |
-| `manifests` | Renderiza os dois overlays e valida com kubeconform (inclui o schema do `ServiceMonitor`); confere o label de verificação de imagem no namespace do prod e que o StatefulSet, o CronJob de backup e o serviço do CI usam a mesma imagem do Postgres. O Dependabot atualiza os manifests, mas não o `services` do workflow; quando ele sobe a imagem do `k8s/base`, este passo falha até o `ci.yml` acompanhar |
+| `manifests` | Renderiza os dois overlays e valida com kubeconform (inclui o schema do `ServiceMonitor`); confere o label de verificação de imagem no namespace do prod e que o StatefulSet, o CronJob de backup e o serviço do CI usam a mesma imagem do Postgres. Também roda o health check em Lua do PVC no CLI do Argo CD contra os manifestos de `tests/argocd-health/` e compara o status com o prefixo de cada arquivo. O Dependabot atualiza os manifests, mas não o `services` do workflow; quando ele sobe a imagem do `k8s/base`, este passo falha até o `ci.yml` acompanhar |
 | `terraform` | `fmt -check`, `init -backend=false` e `validate` |
 | `e2e` | Cria o cluster com o mesmo `cluster/k3d.yaml`, importa a imagem, aplica o overlay dev sem o component de TLS (o e2e fica em HTTP, sem cert-manager), roda o `smoke.sh` e depois 30 s de carga a 50 req/s com k6 (`loadtest/ci.js`), tudo pelo Traefik. O job falha se mais de 1% das requisições der erro ou se o k6 descartar iterações; a latência sai no log só como informação |
 | `image` | Só na `main`: build, scan com Trivy, push no GHCR com a tag `sha-<SHA>`, SBOM e atestado de proveniência |

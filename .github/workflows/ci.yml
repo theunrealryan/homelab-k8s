@@ -78,6 +78,8 @@ jobs:
           test "$(echo "$imgs" | wc -l)" -eq 1
       - name: Prod namespace opts into image verification
         run: yq -e '.metadata.labels."policy.sigstore.dev/include" == "true"' k8s/overlays/prod/namespace.yaml
+      - name: Argo CD health Lua returns the expected status for each fixture
+        run: bash tests/argocd-health/run.sh
       - name: Render and validate overlays
         run: |
           for env in dev prod; do
