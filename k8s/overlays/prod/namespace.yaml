@@ -4,3 +4,4 @@ metadata:
   name: tasks-prod
   labels:
     pod-security.kubernetes.io/enforce: restricted
+    policy.sigstore.dev/include: "true"

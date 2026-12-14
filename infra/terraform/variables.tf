@@ -22,6 +22,17 @@ variable "grafana_host" {
   default     = "grafana.localhost"
 }
 
+variable "image_policy_repository" {
+  description = "GitHub repository (owner/name) whose ci.yml on main must have built and attested the tasks-api image."
+  type        = string
+  default     = "theunrealryan/homelab-k8s"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$", var.image_policy_repository))
+    error_message = "Use owner/name."
+  }
+}
+
 variable "chart_versions" {
   description = "Pinned Helm chart versions."
   type = object({
@@ -31,6 +42,7 @@ variable "chart_versions" {
     argo_cd               = string
     argocd_apps           = string
     cert_manager          = string
+    policy_controller     = string
   })
   default = {
     kube_prometheus_stack = "94.5.0"
@@ -39,6 +51,7 @@ variable "chart_versions" {
     argo_cd               = "10.20.9"
     argocd_apps           = "2.0.10"
     cert_manager          = "v1.21.3"
+    policy_controller     = "0.10.8"
   }
 }
 

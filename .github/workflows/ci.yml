@@ -71,6 +71,8 @@ jobs:
           curl -fsSL -o "$dir/CHECKSUMS" "$base/CHECKSUMS"
           (cd "$dir" && grep ' kubeconform-linux-amd64.tar.gz$' CHECKSUMS | sha256sum -c -)
           sudo tar xzf "$dir/kubeconform-linux-amd64.tar.gz" -C /usr/local/bin kubeconform
+      - name: Prod namespace opts into image verification
+        run: yq -e '.metadata.labels."policy.sigstore.dev/include" == "true"' k8s/overlays/prod/namespace.yaml
       - name: Render and validate overlays
         run: |
           for env in dev prod; do
