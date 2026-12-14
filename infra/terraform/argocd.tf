@@ -54,7 +54,11 @@ resource "helm_release" "argocd" {
 
   values = [file("${path.module}/values/argo-cd.yaml")]
 
-  depends_on = [kubernetes_secret_v1.argocd_secret]
+  depends_on = [
+    kubernetes_secret_v1.argocd_secret,
+    kubernetes_role_binding_v1.argocd_controller,
+    kubernetes_role_binding_v1.argocd_server,
+  ]
 }
 
 resource "helm_release" "argocd_apps" {
@@ -71,4 +75,88 @@ resource "helm_release" "argocd_apps" {
   })]
 
   depends_on = [helm_release.argocd]
+}
+
+locals {
+  argocd_managed_namespace = "tasks-prod"
+}
+
+resource "kubernetes_role_v1" "argocd_controller" {
+  metadata {
+    name      = "argocd-application-controller"
+    namespace = local.argocd_managed_namespace
+    labels    = { "app.kubernetes.io/managed-by" = "terraform" }
+  }
+
+  rule {
+    api_groups = ["*"]
+    resources  = ["*"]
+    verbs      = ["*"]
+  }
+}
+
+resource "kubernetes_role_binding_v1" "argocd_controller" {
+  metadata {
+    name      = "argocd-application-controller"
+    namespace = local.argocd_managed_namespace
+    labels    = { "app.kubernetes.io/managed-by" = "terraform" }
+  }
+
+  role_ref {
+    api_group = "rbac.authorization.k8s.io"
+    kind      = "Role"
+    name      = kubernetes_role_v1.argocd_controller.metadata[0].name
+  }
+
+  subject {
+    kind      = "ServiceAccount"
+    name      = "argocd-application-controller"
+    namespace = kubernetes_namespace_v1.argocd.metadata[0].name
+  }
+}
+
+resource "kubernetes_role_v1" "argocd_server" {
+  metadata {
+    name      = "argocd-server"
+    namespace = local.argocd_managed_namespace
+    labels    = { "app.kubernetes.io/managed-by" = "terraform" }
+  }
+
+  rule {
+    api_groups = ["*"]
+    resources  = ["*"]
+    verbs      = ["get", "patch", "delete"]
+  }
+
+  rule {
+    api_groups = [""]
+    resources  = ["events"]
+    verbs      = ["list"]
+  }
+
+  rule {
+    api_groups = [""]
+    resources  = ["pods", "pods/log"]
+    verbs      = ["get"]
+  }
+}
+
+resource "kubernetes_role_binding_v1" "argocd_server" {
+  metadata {
+    name      = "argocd-server"
+    namespace = local.argocd_managed_namespace
+    labels    = { "app.kubernetes.io/managed-by" = "terraform" }
+  }
+
+  role_ref {
+    api_group = "rbac.authorization.k8s.io"
+    kind      = "Role"
+    name      = kubernetes_role_v1.argocd_server.metadata[0].name
+  }
+
+  subject {
+    kind      = "ServiceAccount"
+    name      = "argocd-server"
+    namespace = kubernetes_namespace_v1.argocd.metadata[0].name
+  }
 }
