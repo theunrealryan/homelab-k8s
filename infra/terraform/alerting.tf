@@ -37,7 +37,8 @@ resource "kubernetes_deployment_v1" "alert_sink" {
       }
 
       spec {
-        automount_service_account_token = false
+        automount_service_account_token  = false
+        termination_grace_period_seconds = 5
 
         security_context {
           run_as_non_root = true

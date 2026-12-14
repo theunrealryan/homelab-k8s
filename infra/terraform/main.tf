@@ -80,7 +80,7 @@ locals {
   monitoring_policies = {
     loki         = ["alloy", "grafana", "prometheus", "loki"]
     prometheus   = ["grafana", "prometheus"]
-    alertmanager = ["prometheus", "alertmanager"]
+    alertmanager = ["grafana", "prometheus", "alertmanager"]
     alert-sink   = ["alertmanager"]
   }
 }

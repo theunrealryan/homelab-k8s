@@ -1,12 +1,17 @@
 import json
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MAX_BODY = 1 << 20
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 10
+
     def do_POST(self):
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
         if length <= 0 or length > MAX_BODY:
             self.send_response(413 if length > MAX_BODY else 400)
             self.end_headers()
@@ -30,7 +35,7 @@ class Handler(BaseHTTPRequestHandler):
                     ),
                     flush=True,
                 )
-        except (ValueError, KeyError, TypeError, AttributeError):
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             self.send_response(400)
             self.end_headers()
             return
@@ -45,4 +50,4 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-HTTPServer(("", 8080), Handler).serve_forever()
+ThreadingHTTPServer(("", 8080), Handler).serve_forever()

@@ -541,7 +541,7 @@ kubectl get secret postgres -n "$ns" --context k3d-homelab -o go-template='{{ind
 | Dashboard da API | Grafana, "Tasks API": req/s por rota, % de 5xx, latência p95, pods prontos e logs, com seletor de ambiente |
 | Métricas da API | `prometheus-flask-exporter` na porta 9100, agrupadas por rota (`url_rule`) para não criar uma série por id |
 | Métricas do Ingress | Traefik, por `PodMonitor` |
-| Alertas | `TasksApiHighErrorRate` (5xx acima de 1%), `TasksApiIngress5xx`, `TasksApiTargetDown`, `TasksApiNoReplicasAvailable`, `PodStuckCreateContainerError`, `CertificateExpiringSoon` ([TLS](#tls)) e os três de backup ([Backup agendado](#backup-agendado)), visíveis em Alerting no Grafana e no Prometheus. Não há Alertmanager, então ninguém é notificado |
+| Alertas | `TasksApiHighErrorRate` (5xx acima de 1%), `TasksApiIngress5xx`, `TasksApiTargetDown`, `TasksApiNoReplicasAvailable`, `PodStuckCreateContainerError`, `CertificateExpiringSoon` ([TLS](#tls)) e os três de backup ([Backup agendado](#backup-agendado)), visíveis em Alerting no Grafana e no Prometheus e roteados pelo Alertmanager ([Roteamento de alertas](#roteamento-de-alertas)) |
 | Logs | Alloy lê os logs de todos os pods pela API do Kubernetes e envia ao Loki com os labels `namespace`, `pod`, `container` e `app` |
 
 Consultas úteis no Explore:
@@ -552,6 +552,24 @@ sum by (url_rule, method) (rate(flask_http_request_duration_seconds_count{namesp
 
 ```logql
 {namespace="tasks-dev", app="tasks-api"} |= "POST /tasks"
+```
+
+### Roteamento de alertas
+
+O Alertmanager do kube-prometheus-stack agrupa por `alertname` e `namespace`, aplica os `inhibit_rules` padrão do chart (um `critical` cala o `warning` do mesmo alerta) e entrega tudo a um único receiver, `sink`: um webhook em Python da biblioteca padrão (`infra/terraform/files/alert-sink.py`) que grava cada alerta como uma linha JSON no próprio log. O Loki coleta esse log como o de qualquer pod. `Watchdog` e `InfoInhibitor` vão para o receiver `null`. O receiver é um log dentro do cluster: ninguém recebe mensagem e, se o Prometheus ou o Alertmanager pararem, nada de fora percebe.
+
+O CI valida a configuração com `amtool check-config` e testa as rotas com `amtool config routes test`: os alertas de backup e de API caem no `sink` e o `Watchdog` no `null`.
+
+Medido em 14/12/2026 no dev, com a API escalada a zero às 10:35:38 UTC:
+
+| Evento | Horário (UTC) | Depois do passo anterior |
+| --- | --- | --- |
+| `TasksApiNoReplicasAvailable` chega ao sink como `firing` | 10:38:40 | 182 s: o `for: 2m` da regra, mais a coleta e a avaliação a cada 30 s e o `group_wait` de 30 s |
+| API de volta com 1 réplica | 10:38:43 | 3 s |
+| O mesmo alerta chega como `resolved` | 10:43:39 | 296 s, preso no `group_interval` de 5 min |
+
+```bash
+kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab
 ```
 
 ## Segurança

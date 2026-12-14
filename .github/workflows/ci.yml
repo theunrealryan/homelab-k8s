@@ -79,7 +79,16 @@ jobs:
       - name: Alertmanager config passes amtool
         run: |
           yq '.alertmanager.config' infra/terraform/values/kube-prometheus-stack.yaml > "$RUNNER_TEMP/am.yml"
-          docker run --rm -v "$RUNNER_TEMP/am.yml:/am.yml:ro" --entrypoint amtool quay.io/prometheus/alertmanager:v0.35.1@sha256:03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09 check-config /am.yml
+          amtool() { docker run --rm -v "$RUNNER_TEMP/am.yml:/am.yml:ro" --entrypoint amtool quay.io/prometheus/alertmanager:v0.35.1@sha256:03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09 "$@"; }
+          amtool check-config /am.yml
+          amtool config routes test --config.file=/am.yml --verify.receivers=sink alertname=PostgresBackupTooOld severity=warning namespace=tasks-prod
+          amtool config routes test --config.file=/am.yml --verify.receivers=sink alertname=TasksApiNoReplicasAvailable severity=critical namespace=tasks-prod
+          amtool config routes test --config.file=/am.yml --verify.receivers=null alertname=Watchdog severity=none
+      - name: Alert sink runs on the same Python base image as the API
+        run: |
+          imgs=$(grep -ho 'python:[^ "]*@sha256:[0-9a-f]*' app/Dockerfile infra/terraform/variables.tf | sort -u)
+          echo "$imgs"
+          test "$(echo "$imgs" | wc -l)" -eq 1
       - name: Prod namespace opts into image verification
         run: yq -e '.metadata.labels."policy.sigstore.dev/include" == "true"' k8s/overlays/prod/namespace.yaml
       - name: Argo CD health Lua returns the expected status for each fixture
