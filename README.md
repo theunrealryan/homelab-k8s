@@ -495,6 +495,7 @@ mkdir -p dr
 age -d -i ~/.config/homelab-k8s/age-identity.txt -o dr/dev.dump ~/OneDrive/homelab-backups/tasks-dev/<ARQUIVO>.dump.age
 img=$(grep -ho 'postgres:[^ ]*@sha256:[0-9a-f]*' k8s/base/postgres-statefulset.yaml)
 docker run -d --name dr-test -e POSTGRES_HOST_AUTH_METHOD=trust -v "$(cygpath -w "$PWD/dr"):/dr:ro" "$img"
+until docker exec dr-test pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
 docker exec dr-test createdb -U postgres tasks
 MSYS_NO_PATHCONV=1 docker exec dr-test pg_restore -U postgres -d tasks --no-owner --no-acl --exit-on-error /dr/dev.dump
 docker rm -f dr-test
@@ -671,7 +672,9 @@ Limites conhecidos: a API não tem autenticação, e o Grafana continua em HTTP.
 | `e2e` | Cria o cluster com o mesmo `cluster/k3d.yaml`, importa a imagem, aplica o overlay dev sem o component de TLS (o e2e fica em HTTP, sem cert-manager), roda o `smoke.sh` e depois 30 s de carga a 50 req/s com k6 (`loadtest/ci.js`), tudo pelo Traefik. O job falha se mais de 1% das requisições der erro ou se o k6 descartar iterações; a latência sai no log só como informação |
 | `bootstrap` (workflow separado) | Toda segunda-feira, sob demanda e em PR que muda `scripts/bootstrap.sh`, `cluster/k3d.yaml` ou `infra/terraform/`: sobe tudo do zero num runner vazio com o `bootstrap.sh` e falha se o sync do prod ou um dos smokes falhar. Em falha, imprime pods, o Application e os eventos |
 | `image` | Só na `main`: build e push no GHCR com a tag `sha-<SHA>` e SBOM, depois scan com Trivy do digest que foi publicado. Sem permissão de OIDC |
-| `attest` | Só depois do `image` passar: atestado de proveniência do digest escaneado e `gh attestation verify` com o mesmo repositório e workflow que a promoção confere. Uma imagem reprovada no scan fica no GHCR sem atestado, e o policy-controller do prod a recusa |
+| `attest` | Só depois do `image` passar: atestado de proveniência do digest escaneado e `gh attestation verify` com o mesmo repositório e workflow que a promoção confere. Uma imagem reprovada no scan fica no GHCR sem atestado, e o policy-controller do prod a recusa. O SBOM chega como artefato do job `sbom` e é atestado aqui. Só `actions/attest` e o `gh` rodam com `id-token: write` |
+| `sbom` | Gera o SBOM SPDX do digest publicado com o `anchore/sbom-action`, só com `packages: read`. Fica fora do `attest`, porque a identidade OIDC desse job é a que o policy-controller aceita |
+| `rescan` (workflow separado) | Toda segunda-feira e sob demanda: Trivy em cada imagem que o overlay do prod fixa. Achado HIGH ou CRITICAL com correção falha o job se a imagem for deste repositório; numa imagem de terceiros, vira aviso para trocar o digest quando o upstream reconstruir. Na primeira rodada local, a API saiu limpa e o `postgres:18.7` fixado teve 12 HIGH corrigidos no Debian (glibc, OpenSSL, zstd), com o mesmo digest ainda publicado em `postgres:18` |
 
 Os binários baixados no CI (k3d e kubeconform) são conferidos por sha256.
 
