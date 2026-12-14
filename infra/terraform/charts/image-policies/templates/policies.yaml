@@ -1,0 +1,32 @@
+apiVersion: policy.sigstore.dev/v1beta1
+kind: ClusterImagePolicy
+metadata:
+  name: tasks-api-provenance
+spec:
+  images:
+    - glob: ghcr.io/{{ .Values.repository }}/tasks-api@sha256:*
+  authorities:
+    - name: github-actions
+      signatureFormat: bundle
+      keyless:
+        url: https://fulcio.sigstore.dev
+        identities:
+          - issuer: https://token.actions.githubusercontent.com
+            subject: https://github.com/{{ .Values.repository }}/.github/workflows/ci.yml@refs/heads/main
+      ctlog:
+        url: https://rekor.sigstore.dev
+      attestations:
+        - name: slsa-provenance
+          predicateType: https://slsa.dev/provenance/v1
+---
+apiVersion: policy.sigstore.dev/v1beta1
+kind: ClusterImagePolicy
+metadata:
+  name: postgres-official
+spec:
+  images:
+    - glob: index.docker.io/library/postgres@sha256:*
+  authorities:
+    - name: pinned-by-digest
+      static:
+        action: pass

@@ -17,6 +17,7 @@ O devops-api-flask foi o sandbox que montei durante o estágio de DevOps na Defe
 - [Promover de dev para prod](#promover-de-dev-para-prod)
 - [Argo CD](#argo-cd)
 - [TLS](#tls)
+- [Verificação de imagem](#verificação-de-imagem)
 - [Backup e restore](#backup-e-restore)
 - [Senhas do Postgres](#senhas-do-postgres)
 - [Observabilidade](#observabilidade)
@@ -159,6 +160,8 @@ flowchart TB
 | `argocd` | Argo CD (controller, server, repo-server, redis), AppProjects e o Application `tasks-prod`; Roles do Argo no `tasks-prod` | Terraform (`argocd.tf`) |
 | Secret `postgres` | Senhas dos papéis `tasks` e `postgres`, em campo *write-only* | Terraform (`app-secrets.tf`) |
 | `monitoring` | Prometheus, Grafana, Loki, Alloy, alertas, NetworkPolicies e o dashboard | Terraform (`main.tf`) |
+| `cert-manager` | cert-manager, a CA local e os ClusterIssuers | Terraform (`tls.tf`) |
+| `cosign-system` | policy-controller do Sigstore e as ClusterImagePolicies | Terraform (`policy.tf`) |
 | Fora do cluster | CI no GitHub Actions e a imagem no GHCR | `.github/workflows/ci.yml` |
 
 ## Escolhas
@@ -322,6 +325,45 @@ Medido no dev:
 - O alerta `CertificateExpiringSoon` (menos de 20 dias de validade) entrou em `pending` com o certificado de teste de 24 h. O ServiceMonitor do cert-manager usa `honorLabels`; sem isso, o label `namespace` da métrica vinha como `cert-manager` em vez do namespace do certificado.
 - Abrir a porta com `k3d node edit --port-add` recria o load balancer: 15 de 169 requisições ao prod ficaram sem resposta, por cerca de 7 s.
 
+## Verificação de imagem
+
+No `tasks-prod`, só sobe pod com imagem que o CI deste repositório construiu e atestou ([ADR 0010](docs/adr/0010-verificacao-de-imagem-no-prod.md)). O policy-controller do Sigstore (chart 0.10.8 com a imagem v0.15.1 fixada por digest, em `policy.tf`) vale só para namespaces com o label `policy.sigstore.dev/include: "true"`, e o `namespace.yaml` do prod é o único que tem. O job `manifests` do CI falha se o label sumir.
+
+| Imagem | Política |
+| --- | --- |
+| `ghcr.io/<OWNER>/homelab-k8s/tasks-api` | Atestado SLSA de proveniência em formato *bundle*, com certificado do Fulcio emitido para `.github/workflows/ci.yml@refs/heads/main` deste repositório e entrada no Rekor |
+| `index.docker.io/library/postgres` | Passa com qualquer digest; uma referência só por tag é resolvida para digest pelo webhook de mutação antes da validação |
+| Qualquer outra | Negada (`no-match-policy: deny`) |
+
+O `actions/attest` publica o bundle no GHCR com `push-to-registry: true`. O GHCR não tem a API de *referrers* do OCI 1.1, então o bundle fica na tag `sha256-<digest>`, e o policy-controller só o encontra com `enable-oci11: "true"`.
+
+Medido com pods em `--dry-run=server`, que passam pela admissão sem criar nada:
+
+- A imagem que roda no prod foi admitida. Trocando a identidade exigida para `@refs/heads/nope`, a mesma imagem foi negada com `no matching CertificateIdentity found`.
+- `sha-9484d6d`, uma imagem antiga do próprio CI sem bundle no registry, foi negada com `no valid bundles exist in registry`. `busybox` foi negada por não ter política.
+- Um `rollout restart` da API no prod com a política ligada: 231 requisições pela sonda, nenhuma falha.
+- O webhook roda com 2 réplicas, de cerca de 52 MiB cada. O PDB do chart exige 1 disponível, e com uma réplica só o drain do nó dela travaria.
+- A CRD do chart (0.10.8, app 0.13.1) e a da v0.15.1 têm os mesmos 94 campos em `v1alpha1` e `v1beta1`, então rodar a imagem nova sobre ela não descarta nenhum campo das políticas.
+
+### Quebra de vidro
+
+O webhook tem `failurePolicy: Fail`. Sem ele, nenhum pod novo sobe no prod. Os pods que já rodam continuam, mas HPA, troca de nó e rollout ficam travados.
+
+| Situação | O que acontece | Medido |
+| --- | --- | --- |
+| Webhook fora (0 réplicas) | Criação de pod no prod falha com `no endpoints available for service "webhook"` | sim |
+| Rollback para imagem sem bundle no registry | Negado, como no teste com `sha-9484d6d` | sim |
+| Sem internet | O webhook sobe, mas a verificação falha com `Get "https://ghcr.io/v2/": ... connection refused`, inclusive para a imagem que já roda. Conexões abertas antes da queda seguem funcionando até fecharem | sim, com NetworkPolicy de saída no `cosign-system` e restart do webhook |
+
+Se o release do policy-controller for recriado, as políticas somem junto com as CRDs; rode `terraform -chdir=infra/terraform apply -replace=helm_release.image_policies`. Para liberar o prod, tire o label do namespace. Depois do incidente, devolva o label com `kubectl apply -f`:
+
+```bash
+kubectl label namespace tasks-prod policy.sigstore.dev/include- --context k3d-homelab
+kubectl apply -f k8s/overlays/prod/namespace.yaml --context k3d-homelab
+```
+
+Sem o label, um pod de teste no prod passou pelo webhook e foi barrado só pelo Pod Security, que continua valendo.
+
 ## Backup e restore
 
 `backup.sh` gera um `pg_dump` em formato custom dentro de `backups/`, que fica fora do Git. `restore.sh` aplica o dump com `pg_restore --clean --if-exists` e mostra quantas tarefas ficaram:
@@ -396,7 +438,7 @@ sum by (url_rule, method) (rate(flask_http_request_duration_seconds_count{namesp
 | Banco | A API conecta com o papel `tasks`, sem superuser e dono apenas do banco `tasks` |
 | Aplicação | SQL parametrizado, validação de entrada, limite de 16 KiB por requisição, erros de banco viram 503 sem detalhe interno, métricas fora do Ingress |
 | Segredos | Nenhuma senha no Git nem no state do Terraform (campos *write-only*); Secrets cifrados no datastore do K3s (`--secrets-encryption`) |
-| Imagem | Base fixada por digest, sem pip no runtime, Trivy bloqueia o push com vulnerabilidade HIGH ou CRITICAL que tenha correção, SBOM e proveniência SLSA assinada via Sigstore |
+| Imagem | No prod, só entra imagem com proveniência do CI deste repositório ([Verificação de imagem](#verificação-de-imagem)). Base fixada por digest, sem pip no runtime, Trivy bloqueia o push com vulnerabilidade HIGH ou CRITICAL que tenha correção, SBOM e proveniência SLSA assinada via Sigstore |
 | Repositório | Actions fixadas por SHA, `GITHUB_TOKEN` só leitura fora do job de imagem, Dependabot, CodeQL, secret scanning com push protection e `main` protegida |
 
 Para verificar a origem de uma imagem publicada:
@@ -414,7 +456,7 @@ Limites conhecidos: a API não tem autenticação, e o Grafana continua em HTTP.
 | Job | O que faz |
 | --- | --- |
 | `app` | pytest com Postgres 18 como *service container*; falha abaixo de 90% de cobertura de linhas |
-| `manifests` | Renderiza os dois overlays e valida com kubeconform (inclui o schema do `ServiceMonitor`) |
+| `manifests` | Renderiza os dois overlays e valida com kubeconform (inclui o schema do `ServiceMonitor`); confere o label de verificação de imagem no namespace do prod |
 | `terraform` | `fmt -check`, `init -backend=false` e `validate` |
 | `e2e` | Cria o cluster com o mesmo `cluster/k3d.yaml`, importa a imagem, aplica o overlay dev sem o component de TLS (o e2e fica em HTTP, sem cert-manager), roda o `smoke.sh` e depois 30 s de carga a 50 req/s com k6 (`loadtest/ci.js`), tudo pelo Traefik. O job falha se mais de 1% das requisições der erro ou se o k6 descartar iterações; a latência sai no log só como informação |
 | `image` | Só na `main`: build, scan com Trivy, push no GHCR com a tag `sha-<SHA>`, SBOM e atestado de proveniência |
@@ -509,6 +551,7 @@ Coisas que quebraram durante a montagem e como ficaram resolvidas:
 | [0007](docs/adr/0007-senhas-do-postgres-pelo-terraform-write-only.md) | Senhas do Postgres pelo Terraform em campo *write-only* |
 | [0008](docs/adr/0008-argo-cd-so-no-prod-com-sync-manual.md) | Argo CD só no prod, com sync manual da `main` |
 | [0009](docs/adr/0009-tls-com-ca-local-na-porta-8443.md) | TLS com CA local do cert-manager na porta 8443 |
+| [0010](docs/adr/0010-verificacao-de-imagem-no-prod.md) | Verificação de proveniência da imagem no prod com o policy-controller |
 
 ## Próximos passos
 

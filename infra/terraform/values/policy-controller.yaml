@@ -1,0 +1,7 @@
+webhook:
+  replicaCount: 2
+  image:
+    version: sha256:0492bb264fb1d9bdc8e3f343ef542cc85b7dd7c7fd8d9524b453c2bd31a1d128
+  configData:
+    no-match-policy: deny
+    enable-oci11: "true"
