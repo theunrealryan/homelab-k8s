@@ -11,6 +11,7 @@ resource "kubernetes_manifest" "traefik_config" {
         metrics = {
           prometheus = {
             addRoutersLabels = true
+            buckets          = "0.1,0.3,1.2,5.0"
           }
         }
       })
