@@ -308,7 +308,7 @@ O Terraform ocupa 347 dos 552 s. O dump do prod tinha 0 tarefas, então o restor
 
 ## Promover de dev para prod
 
-Os dois ambientes vivem no mesmo cluster, em namespaces separados ([ADR 0003](docs/adr/0003-dev-e-prod-no-mesmo-cluster.md)). A mudança passa pelo `dev` primeiro, e a `main` só aceita PR com os checks `app`, `manifests`, `terraform` e `e2e` passando:
+Os dois ambientes vivem no mesmo cluster, em namespaces separados ([ADR 0003](docs/adr/0003-dev-e-prod-no-mesmo-cluster.md)). O `tasks-dev` tem `LimitRange` e `ResourceQuota` (4 CPUs e 3 GiB de limites somados), para um teste de carga no dev não tomar a CPU do prod. A mudança passa pelo `dev` primeiro, e a `main` só aceita PR com os checks `app`, `manifests`, `terraform` e `e2e` passando:
 
 1. Aplicar e validar no `tasks-dev` (`smoke.sh` e o dashboard).
 2. Abrir PR. O CI roda testes com Postgres real, valida os manifests, sobe um K3s descartável, faz o smoke test e um teste de carga curto.

@@ -3,6 +3,7 @@ kind: Kustomization
 namespace: tasks-dev
 resources:
   - namespace.yaml
+  - quota.yaml
   - ../../base
 components:
   - ../../components/monitoring
