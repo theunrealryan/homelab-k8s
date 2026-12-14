@@ -27,6 +27,11 @@ projects:
         kind: Role
       - group: rbac.authorization.k8s.io
         kind: RoleBinding
+    orphanedResources:
+      warn: true
+      ignore:
+        - kind: ConfigMap
+          name: kube-root-ca.crt
 
 applications:
   tasks-prod:
