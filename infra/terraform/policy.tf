@@ -3,7 +3,7 @@ resource "kubernetes_namespace_v1" "cosign_system" {
     name = "cosign-system"
     labels = {
       "app.kubernetes.io/managed-by"       = "terraform"
-      "pod-security.kubernetes.io/enforce" = "baseline"
+      "pod-security.kubernetes.io/enforce" = "restricted"
       "pod-security.kubernetes.io/warn"    = "restricted"
       "pod-security.kubernetes.io/audit"   = "restricted"
     }
