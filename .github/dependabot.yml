@@ -4,6 +4,8 @@ updates:
     directory: /app
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3
     groups:
       python-dependencies:
         patterns:
@@ -13,6 +15,8 @@ updates:
     directory: /app
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3
     groups:
       docker-base-images:
         patterns:
@@ -22,6 +26,8 @@ updates:
     directory: /k8s/base
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3
     ignore:
       - dependency-name: postgres
         update-types: ["version-update:semver-major"]
@@ -34,6 +40,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3
     groups:
       github-actions:
         patterns:
@@ -43,6 +51,8 @@ updates:
     directory: /infra/terraform
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3
     groups:
       terraform-providers:
         patterns:
