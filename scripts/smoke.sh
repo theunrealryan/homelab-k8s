@@ -36,7 +36,7 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 if [ "$ready" != true ]; then
-  echo "smoke falhou: $host/ready não respondeu em 60 s" >&2
+  echo "smoke falhou: $host/ready não respondeu após 30 tentativas" >&2
   exit 1
 fi
 

@@ -7,6 +7,8 @@ dir="${BACKUP_DIR:-backups}"
 out="$dir/$ns-$(date +%Y%m%d-%H%M%S).dump"
 
 mkdir -p "$dir"
-kubectl exec -n "$ns" postgres-0 --context "$ctx" -- pg_dump -U postgres -d tasks --format=custom > "$out"
-test -s "$out"
+trap 'rm -f "$out.partial"' EXIT
+kubectl exec -n "$ns" postgres-0 --context "$ctx" -- pg_dump -U postgres -d tasks --format=custom > "$out.partial"
+test -s "$out.partial"
+mv "$out.partial" "$out"
 echo "$out"

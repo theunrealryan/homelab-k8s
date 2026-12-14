@@ -3,9 +3,14 @@ import { Counter } from "k6/metrics";
 
 const non2xx = new Counter("non_2xx");
 
-const rate = Number(__ENV.RATE || 150);
+const rate = Number(__ENV.RATE || 300);
+
+const host = __ENV.HOST || "tasks.localhost";
+const base = __ENV.BASE || `https://${host}:8443`;
 
 export const options = {
+  hosts: { [host]: "127.0.0.1" },
+  insecureSkipTLSVerify: true,
   scenarios: {
     warmup: {
       executor: "constant-arrival-rate",
@@ -35,9 +40,6 @@ export const options = {
   },
   summaryTrendStats: ["med", "p(95)", "p(99)", "max"],
 };
-
-const base = __ENV.BASE || "http://127.0.0.1:8080";
-const host = __ENV.HOST || "tasks.localhost";
 
 export default function () {
   const res = http.get(`${base}/tasks`, { headers: { Host: host }, timeout: "10s" });

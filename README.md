@@ -170,7 +170,7 @@ flowchart TB
 | --- | --- | --- |
 | Cluster | K3s via [k3d](https://k3d.io) (K3s em containers Docker) | Sobe em cerca de um minuto e roda igual no CI. Já traz Traefik, metrics-server, local-path e controlador de NetworkPolicy |
 | Ingress | Traefik embutido no K3s | Mesmo proxy da fase Swarm; as *labels* viraram objetos `Ingress` |
-| Manifests | Kustomize com `base`, `overlays/dev`, `overlays/prod` e um *component* de monitoramento | Sem template engine; o `kubectl` já aplica com `-k` |
+| Manifests | Kustomize com `base`, `overlays/dev`, `overlays/prod` e *components* de monitoramento e TLS | Sem template engine; o `kubectl` já aplica com `-k` |
 | Deploy do prod | Argo CD lendo `k8s/overlays/prod` da `main`, sync manual | O sync parte da `main`, que só recebe PR com CI verde; o dev segue com `kubectl apply` antes do PR ([ADR 0008](docs/adr/0008-argo-cd-so-no-prod-com-sync-manual.md)) |
 | Add-ons | Terraform com os providers `helm` e `kubernetes` | Versões de chart fixadas e `plan` antes de mudar ([ADR 0001](docs/adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)) |
 | Métricas | kube-prometheus-stack | Prometheus Operator descobre a API por `ServiceMonitor` |
@@ -186,12 +186,14 @@ flowchart TB
 ├─ app/                     # API Flask, testes (pytest) e Dockerfile multi-stage, usuário não root
 ├─ cluster/k3d.yaml         # Definição do cluster local
 ├─ docs/adr/                # Decisões de arquitetura
-├─ infra/terraform/         # kube-prometheus-stack, Loki, Alloy, Argo CD, alertas, Secrets, NetworkPolicies do monitoring e dashboard
+├─ infra/terraform/         # kube-prometheus-stack, Loki, Alloy, Argo CD, cert-manager, policy-controller, alertas, Secrets, NetworkPolicies do monitoring e dashboard
+│  ├─ charts/               # Charts locais: CA do cert-manager (homelab-ca) e políticas de imagem (image-policies)
 │  ├─ values/               # Values dos charts
 │  └─ dashboards/           # Dashboard do Grafana (JSON)
 ├─ k8s/
-│  ├─ base/                 # Deployment, Service, Ingress, StatefulSet, initdb do Postgres, NetworkPolicies
+│  ├─ base/                 # Deployment, Service, Ingress, StatefulSet, initdb do Postgres, CronJob de backup, NetworkPolicies
 │  ├─ components/monitoring # ServiceMonitor (precisa das CRDs do Prometheus Operator)
+│  ├─ components/tls        # Certificate, Ingress no websecure e redirect de HTTP (precisa do cert-manager)
 │  └─ overlays/{dev,prod}   # Namespace, imagem, HPA e PDB (prod)
 ├─ loadtest/                # Scripts do k6
 ├─ scripts/                 # smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, backup-role.sh e post-reboot.sh
@@ -223,10 +225,10 @@ O schema vem de migrations SQL numeradas em `app/tasks_api/migrations/`, aplicad
 | k3d | 5.9.0 |
 | kubectl | 1.34 (com Kustomize embutido) |
 | Terraform | 1.17 |
-| curl, jq e openssl | para o `smoke.sh` e para gerar senhas |
+| curl e jq | para o `smoke.sh` |
 | k6 | 2.4, só para os testes de carga |
 
-O cluster usa as portas 8080, 8443 e 6550 do `127.0.0.1` e cerca de 3,5 GiB de memória (ver [Consumo medido](#consumo-medido)). O Terraform baixa os charts da internet. No Windows os comandos abaixo rodam no Git Bash.
+O cluster usa as portas 8080, 8443 e 6550 do `127.0.0.1` e cerca de 5 GiB de memória (ver [Consumo medido](#consumo-medido)). O Terraform baixa os charts da internet. No Windows os comandos abaixo rodam no Git Bash.
 
 ## Subir do zero
 
@@ -245,6 +247,8 @@ k3d image import tasks-api:dev -c homelab
 
 kubectl apply -k k8s/overlays/dev --context k3d-homelab
 kubectl -n tasks-dev rollout status deployment/tasks-api --context k3d-homelab
+kubectl -n tasks-dev rollout status statefulset/postgres --context k3d-homelab
+bash scripts/backup-role.sh tasks-dev
 
 kubectl get secret homelab-ca -n cert-manager --context k3d-homelab -o jsonpath='{.data.ca\.crt}' | base64 -d > homelab-ca.crt
 bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost homelab-ca.crt
@@ -381,7 +385,7 @@ Teste no `tasks-dev`: 3 tarefas criadas, dump de 2,5 KB, as 3 apagadas pela API,
 
 O CronJob `postgres-backup` roda todo dia às 21h (`America/Belem`) nos dois ambientes ([ADR 0011](docs/adr/0011-backup-agendado-com-restore-verificado.md)). Ele grava o dump como `.partial` no PVC `postgres-backups`, restaura esse arquivo numa instância efêmera do Postgres dentro do próprio pod e conta as linhas de `tasks`. Só depois do restore o arquivo ganha o nome final. Se o restore falhar, o job falha e o `.partial` é apagado. Ficam os 7 dumps mais recentes.
 
-O job conecta com o papel `backup`, que só tem `pg_read_all_data`. A senha fica no Secret `postgres-backup`, gerado pelo Terraform por campo *write-only*, separado do Secret `postgres` para que trocar uma senha não mexa nas outras. O papel não vem do initdb, porque o initdb só roda num volume vazio. Ele é criado por um script idempotente, que lê a senha do Secret por stdin. Num ambiente novo, a ordem é `terraform apply` (cria o Secret), `backup-role.sh` e só então o sync dos manifestos:
+O job conecta com o papel `backup`, que só tem `pg_read_all_data`. A senha fica no Secret `postgres-backup`, gerado pelo Terraform por campo *write-only*, separado do Secret `postgres` para que trocar uma senha não mexa nas outras. O papel não vem do initdb, porque o initdb só roda num volume vazio. Ele é criado por um script idempotente, que lê a senha do Secret por stdin e roda `psql` dentro do `postgres-0`. Num ambiente novo, a ordem é `terraform apply` (cria o Secret), apply do overlay ou sync do Argo, esperar o `postgres-0` ficar pronto, `backup-role.sh` e um job manual:
 
 ```bash
 bash scripts/backup-role.sh tasks-dev
@@ -390,6 +394,22 @@ kubectl logs job/backup-manual -n tasks-dev --context k3d-homelab
 ```
 
 Alertas: último sucesso há mais de 26 h, CronJob há 26 h sem nenhum sucesso, e job do CronJob falhado nas últimas 26 h. O CronJob não roda com o notebook desligado. Se o cluster voltar até 1 h depois das 21h, o `startingDeadlineSeconds` ainda dispara a rodada; depois disso ela é descartada e o alerta de 26 h avisa. Job criado à mão com `--from=cronjob` não atualiza o `lastSuccessfulTime` do CronJob, então não silencia esses alertas.
+
+O PVC `postgres-backups` usa o local-path, que só cria o volume quando um pod o monta (`WaitForFirstConsumer`). Até o primeiro job, ele fica `Pending`, e o Argo CD considera o recurso `Progressing`: no prod, o primeiro sync só terminou depois do job manual.
+
+Os dumps ficam no disco do nó do k3d que hospeda o volume. Para restaurar um deles, copie com `docker cp` e use o `restore.sh` (no Git Bash, `MSYS_NO_PATHCONV=1` evita que o caminho do container vire caminho do Windows):
+
+```bash
+ns=tasks-dev
+pv=$(kubectl get pvc postgres-backups -n $ns --context k3d-homelab -o jsonpath='{.spec.volumeName}')
+node=$(kubectl get pv $pv --context k3d-homelab -o jsonpath='{.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0]}')
+dir=$(kubectl get pv $pv --context k3d-homelab -o jsonpath='{.spec.local.path}')
+f=$(MSYS_NO_PATHCONV=1 docker exec $node sh -c "ls -1r $dir/tasks-*.dump | head -1")
+mkdir -p backups && MSYS_NO_PATHCONV=1 docker cp "$node:$f" backups/
+bash scripts/restore.sh $ns "backups/$(basename $f)"
+```
+
+No `tasks-dev`, o dump mais recente do PVC, copiado assim, voltou com as 6 tarefas, e o smoke passou em seguida.
 
 Medido:
 
@@ -445,7 +465,7 @@ kubectl get secret postgres -n "$ns" --context k3d-homelab -o go-template='{{ind
 | Dashboard da API | Grafana, "Tasks API": req/s por rota, % de 5xx, latência p95, pods prontos e logs, com seletor de ambiente |
 | Métricas da API | `prometheus-flask-exporter` na porta 9100, agrupadas por rota (`url_rule`) para não criar uma série por id |
 | Métricas do Ingress | Traefik, por `PodMonitor` |
-| Alertas | `TasksApiHighErrorRate` (5xx acima de 1%), `TasksApiIngress5xx`, `TasksApiTargetDown`, `TasksApiNoReplicasAvailable` e `PodStuckCreateContainerError`, visíveis em Alerting no Grafana e no Prometheus. Não há Alertmanager, então ninguém é notificado |
+| Alertas | `TasksApiHighErrorRate` (5xx acima de 1%), `TasksApiIngress5xx`, `TasksApiTargetDown`, `TasksApiNoReplicasAvailable`, `PodStuckCreateContainerError`, `CertificateExpiringSoon` ([TLS](#tls)) e os três de backup ([Backup agendado](#backup-agendado)), visíveis em Alerting no Grafana e no Prometheus. Não há Alertmanager, então ninguém é notificado |
 | Logs | Alloy lê os logs de todos os pods pela API do Kubernetes e envia ao Loki com os labels `namespace`, `pod`, `container` e `app` |
 
 Consultas úteis no Explore:
@@ -465,7 +485,7 @@ sum by (url_rule, method) (rate(flask_http_request_duration_seconds_count{namesp
 | Rede do host | O load balancer do k3d e a API do Kubernetes escutam só em `127.0.0.1` |
 | Transporte | HTTPS na API com certificado de 90 dias de uma CA local restrita a `localhost` e `127.0.0.0/8`; HTTP redireciona para HTTPS ([TLS](#tls)) |
 | Pods | Pod Security Standard `restricted` nos dois namespaces; containers sem root, sem capabilities, com `seccomp` `RuntimeDefault` e sistema de arquivos raiz somente leitura (API e Postgres); sem token de ServiceAccount montado |
-| Rede do cluster | Entrada e saída bloqueadas por padrão nos namespaces da aplicação. A API recebe do Traefik e do Prometheus e só sai para o Postgres e o DNS; o Postgres só recebe da API. No `monitoring`, Loki, Prometheus e Grafana só aceitam os pods que precisam deles |
+| Rede do cluster | Entrada e saída bloqueadas por padrão nos namespaces da aplicação. A API recebe do Traefik e do Prometheus e só sai para o Postgres e o DNS; o Postgres só recebe da API e do job de backup, que só sai para o Postgres e o DNS. No `monitoring`, Loki, Prometheus e Grafana só aceitam os pods que precisam deles |
 | Entrada | *Rate limit* no Traefik (`Middleware` `tasks-api-ratelimit`): média de 400 req/s com *burst* de 200 por host; o excedente recebe 429. O load balancer do k3d repassa a conexão em L4 e esconde o IP do cliente, então o limite vale para o tráfego somado de cada ambiente e não segura um cliente que varie o `Host` (maiúsculas ou porta abrem outro balde). Em 3 rodadas de 10 s a 800 req/s no dev, passaram 4.197, 4.201 e 4.193 requisições (400 × 10 + 200) e o resto voltou 429; a 300 req/s, a taxa do teste de HPA, nenhum 429 em 3 rodadas |
 | Banco | A API conecta com o papel `tasks`, sem superuser e dono apenas do banco `tasks` |
 | Aplicação | SQL parametrizado, validação de entrada, limite de 16 KiB por requisição, erros de banco viram 503 sem detalhe interno, métricas fora do Ingress |
@@ -512,18 +532,30 @@ Os binários baixados no CI (k3d e kubeconform) são conferidos por sha256.
 
 ## Consumo medido
 
-`docker stats` com a stack de observabilidade e o ambiente dev rodando, cluster ocioso, no Docker Desktop (WSL2, 8 vCPUs e 16 GB para o Docker). Não inclui a memória da própria VM do WSL2.
+Medido em 14/12/2026 com todos os add-ons, dev e prod rodando, cluster ocioso, no Docker Desktop (WSL2, 8 vCPUs e 16 GB para o Docker). Não inclui a memória da própria VM do WSL2.
+
+`docker stats`, por container do k3d:
 
 | Container k3d | Memória |
 | --- | --- |
-| server-0 (control plane) | 1,7 GiB |
-| agent-0 | 664 MiB |
-| agent-1 | 1.021 MiB |
-| load balancer | 11 MiB |
+| server-0 (control plane) | 2,8 GiB |
+| agent-0 | 932 MiB |
+| agent-1 | 1,2 GiB |
+| load balancer | 10 MiB |
 
-Por pod, os maiores são Grafana (438 MiB), Prometheus (401 MiB) e Loki (158 MiB); API e Postgres ficam abaixo de 60 MiB cada.
+`kubectl top`, soma dos pods por namespace (2.125 MiB no total):
 
-Os pods do Argo CD somaram cerca de 200 MiB logo depois de subir (`kubectl top`): application-controller 126 MiB, server 43, repo-server 27 e redis 5. O chart não define limite de memória para nenhum deles.
+| Namespace | Memória | Maiores |
+| --- | --- | --- |
+| monitoring | 1.409 MiB | Prometheus 681, Grafana 459, Loki 142 |
+| cosign-system | 162 MiB | 2 réplicas do webhook, ~80 cada |
+| argocd | 154 MiB | application-controller 110 |
+| tasks-prod | 138 MiB | 2 réplicas da API (53 cada) e Postgres (32) |
+| kube-system | 90 MiB | Traefik, CoreDNS, metrics-server |
+| tasks-dev | 87 MiB | API (53) e Postgres (34) |
+| cert-manager | 85 MiB | cainjector 42 |
+
+A diferença entre os containers e os pods é do próprio K3s (API server, etcd/kine, kubelet) e do cache de páginas. Os pods do Argo CD somaram cerca de 200 MiB logo depois de subir; o chart não define limite de memória para nenhum deles.
 
 ## Rollout sob carga
 
@@ -535,6 +567,8 @@ Os pods do Argo CD somaram cerca de 200 MiB logo depois de subir (`kubectl top`)
 | `preStop` de 10 s, `terminationGracePeriodSeconds: 40` e `--keep-alive 95` no gunicorn | 3 | 11.252 | 0 |
 
 O k6 não descartou nenhuma iteração em nenhuma rodada.
+
+As rodadas desta seção e da seguinte foram por HTTP na porta 8080, antes do TLS. Hoje os scripts vão por padrão para `https://<host>:8443`, com o host apontado para `127.0.0.1` pelo próprio k6 e sem verificar o certificado da CA local; `BASE` e `HOST` mudam o destino. Conferido com 10 s de cada um: `rollout.js` no dev, 500 de 500 respostas 2xx; `hpa.js` no prod, 3.301 requisições, nenhuma fora de 2xx.
 
 ## HPA sob carga
 

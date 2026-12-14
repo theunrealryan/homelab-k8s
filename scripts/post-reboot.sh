@@ -4,10 +4,10 @@ set -euo pipefail
 ctx="${1:-k3d-homelab}"
 
 pods=$(kubectl get pods -A --context "$ctx" --no-headers \
-  -o custom-columns='NS:.metadata.namespace,POD:.metadata.name,PHASE:.status.phase,WAITING:.status.containerStatuses[*].state.waiting.reason')
+  -o custom-columns='NS:.metadata.namespace,POD:.metadata.name,PHASE:.status.phase,WAITING:.status.containerStatuses[*].state.waiting.reason,INIT:.status.initContainerStatuses[*].state.waiting.reason')
 
-stuck=$(echo "$pods" | awk '$4 ~ /CreateContainerError/ {print $1" "$2}')
-other=$(echo "$pods" | awk '$4 !~ /CreateContainerError/ { r=$4; gsub(/<none>|,/, "", r); if (r != "" || ($3 != "Running" && $3 != "Succeeded")) print $1"/"$2" "$3" "r }')
+stuck=$(echo "$pods" | awk '$4 $5 ~ /CreateContainerError/ {print $1" "$2}')
+other=$(echo "$pods" | awk '$4 $5 !~ /CreateContainerError/ { r=$4" "$5; gsub(/<none>|,/, " ", r); gsub(/^ +| +$/, "", r); if (r != "" || ($3 != "Running" && $3 != "Succeeded")) print $1"/"$2" "$3" "r }')
 
 if [ -n "$other" ]; then
   echo "Pods ainda se recuperando (esperar mais um pouco):"
