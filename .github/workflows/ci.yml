@@ -242,8 +242,6 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           sbom: true
           provenance: mode=max
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
       - name: Scan the pushed digest
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
