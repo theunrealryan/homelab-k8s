@@ -2,6 +2,17 @@ resource "kubernetes_namespace_v1" "monitoring" {
   metadata {
     name = var.namespace
     labels = {
+      "pod-security.kubernetes.io/enforce" = "restricted"
+      "pod-security.kubernetes.io/warn"    = "restricted"
+      "pod-security.kubernetes.io/audit"   = "restricted"
+    }
+  }
+}
+
+resource "kubernetes_namespace_v1" "node_exporter" {
+  metadata {
+    name = "node-exporter"
+    labels = {
       "pod-security.kubernetes.io/enforce" = "privileged"
       "pod-security.kubernetes.io/warn"    = "baseline"
       "pod-security.kubernetes.io/audit"   = "baseline"
@@ -39,6 +50,7 @@ resource "helm_release" "kube_prometheus_stack" {
     grafana_host         = var.grafana_host
     grafana_admin_secret = kubernetes_secret_v1.grafana_admin.metadata[0].name
     loki_url             = "http://loki.${var.namespace}.svc:3100"
+    node_exporter_ns     = kubernetes_namespace_v1.node_exporter.metadata[0].name
   })]
 }
 
@@ -83,10 +95,11 @@ resource "kubernetes_config_map_v1" "tasks_api_dashboard" {
 
 locals {
   monitoring_policies = {
-    loki         = ["alloy", "grafana", "prometheus", "loki"]
-    prometheus   = ["grafana", "prometheus"]
-    alertmanager = ["grafana", "prometheus", "alertmanager"]
-    alert-sink   = ["alertmanager"]
+    loki               = ["alloy", "grafana", "prometheus", "loki"]
+    prometheus         = ["grafana", "prometheus"]
+    alertmanager       = ["grafana", "prometheus", "alertmanager"]
+    alert-sink         = ["alertmanager"]
+    kube-state-metrics = ["prometheus"]
   }
 }
 

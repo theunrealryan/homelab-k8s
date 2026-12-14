@@ -124,6 +124,9 @@ grafana:
       url: ${loki_url}
       access: proxy
 
+prometheus-node-exporter:
+  namespaceOverride: ${node_exporter_ns}
+
 additionalPrometheusRulesMap:
   homelab:
     groups:
