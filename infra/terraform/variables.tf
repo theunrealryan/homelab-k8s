@@ -30,6 +30,7 @@ variable "chart_versions" {
     alloy                 = string
     argo_cd               = string
     argocd_apps           = string
+    cert_manager          = string
   })
   default = {
     kube_prometheus_stack = "94.5.0"
@@ -37,6 +38,7 @@ variable "chart_versions" {
     alloy                 = "1.16.0"
     argo_cd               = "10.20.9"
     argocd_apps           = "2.0.10"
+    cert_manager          = "v1.21.3"
   }
 }
 

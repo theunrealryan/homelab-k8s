@@ -1,0 +1,30 @@
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: tasks-api-redirect
+  labels:
+    app.kubernetes.io/name: tasks-api
+spec:
+  redirectScheme:
+    scheme: https
+    port: "8443"
+    permanent: false
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: tasks-api-http
+  labels:
+    app.kubernetes.io/name: tasks-api
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`tasks.localhost`)
+      kind: Rule
+      middlewares:
+        - name: tasks-api-ratelimit
+        - name: tasks-api-redirect
+      services:
+        - name: tasks-api
+          port: http

@@ -117,6 +117,10 @@ jobs:
         run: |
           docker build -t tasks-api:dev app
           k3d image import tasks-api:dev -c homelab
+      - name: Keep e2e on HTTP without cert-manager
+        run: |
+          sed -i '/^  - tls$/d' k8s/overlays/dev/kustomization.yaml
+          ! grep -qE '^[[:space:]]*- \.?/?tls$' k8s/overlays/dev/kustomization.yaml
       - name: Deploy dev overlay
         run: |
           crd="$(mktemp)"
