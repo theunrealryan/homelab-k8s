@@ -253,8 +253,9 @@ bash scripts/backup-role.sh tasks-dev
 kubectl get secret homelab-ca -n cert-manager --context k3d-homelab -o jsonpath='{.data.ca\.crt}' | base64 -d > homelab-ca.crt
 bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost homelab-ca.crt
 
+sha=$(git rev-parse origin/main)
 kubectl patch application tasks-prod -n argocd --context k3d-homelab --type merge \
-  -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"main","syncOptions":["ServerSideApply=true"]}}}'
+  -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"'"$sha"'","syncOptions":["ServerSideApply=true"]}}}'
 kubectl -n tasks-prod rollout status statefulset/postgres --context k3d-homelab
 bash scripts/backup-role.sh tasks-prod
 bash scripts/smoke.sh https://127.0.0.1:8443 tasks.localhost homelab-ca.crt
@@ -329,13 +330,16 @@ terraform -chdir=infra/terraform output -raw argocd_admin_password_command
 O sync manual também sai pelo `kubectl`, sem a CLI do Argo. Primeiro em dry-run, depois de verdade:
 
 ```bash
+git fetch origin && sha=$(git rev-parse origin/main)
 kubectl patch application tasks-prod -n argocd --context k3d-homelab --type merge \
-  -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"main","dryRun":true,"syncOptions":["ServerSideApply=true"]}}}'
+  -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"'"$sha"'","dryRun":true,"syncOptions":["ServerSideApply=true"]}}}'
 kubectl get application tasks-prod -n argocd --context k3d-homelab \
   -o jsonpath='{.status.operationState.phase} {.status.operationState.message}{"\n"}'
 ```
 
-Antes do sync, `kubectl diff -k k8s/overlays/prod --context k3d-homelab` mostra o que vai mudar. Se o prod passar a usar um tipo de CRD instalado depois que o controller subiu, reinicie o `argocd-application-controller` antes: o *server-side diff* não conhece o schema e a sync falha com `unable to resolve parseableType`. Para o sync real, o mesmo `patch` sem `"dryRun":true`, sempre com `"revision":"main"`. O prod não recebe mais `kubectl apply`: o Argo aplica com *server-side apply* e a anotação `last-applied-configuration` do `kubectl` fica desatualizada. Sem prune, um recurso removido do Git continua no cluster até ser apagado à mão. A senha do `admin` segue o padrão do Grafana: gerada no apply, fora do state, trocada subindo o default de `argocd_admin_password_revision` em `variables.tf`. Com `-var`, o `plan` seguinte sem o `-var` volta à revisão anterior e troca a senha de novo.
+Antes do sync, `kubectl diff -k k8s/overlays/prod --context k3d-homelab` mostra o que vai mudar. Se o prod passar a usar um tipo de CRD instalado depois que o controller subiu, reinicie o `argocd-application-controller` antes: o *server-side diff* não conhece o schema e a sync falha com `unable to resolve parseableType`. Para o sync real, o mesmo `patch` sem `"dryRun":true`, com o mesmo SHA. O sync vai pelo SHA do merge, não por `main`, para que o dry-run, o sync real e o registro em `status.operationState.syncResult.revision` apontem para o mesmo commit mesmo que outro PR entre no meio.
+
+O Prometheus coleta as métricas do controller do Argo. `ArgoAppOutOfSync` avisa quando o Application fica diferente da `main` por mais de 1 h, seja por falta do sync manual depois de um merge, seja por alguém ter mudado o cluster à mão; `ArgoAppUnhealthy` avisa saúde fora de `Healthy` e `Progressing` por 10 min; `ArgoMetricsAbsent` avisa quando as métricas somem. O AppProject tem `orphanedResources.warn`, então um recurso no `tasks-prod` que não está no Git (um ConfigMap antigo que o prune desligado deixou para trás, por exemplo) aparece como condição no Application. O prod não recebe mais `kubectl apply`: o Argo aplica com *server-side apply* e a anotação `last-applied-configuration` do `kubectl` fica desatualizada. Sem prune, um recurso removido do Git continua no cluster até ser apagado à mão. A senha do `admin` segue o padrão do Grafana: gerada no apply, fora do state, trocada subindo o default de `argocd_admin_password_revision` em `variables.tf`. Com `-var`, o `plan` seguinte sem o `-var` volta à revisão anterior e troca a senha de novo.
 
 ## TLS
 
