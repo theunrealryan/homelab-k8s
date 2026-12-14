@@ -16,6 +16,7 @@ O devops-api-flask foi o sandbox que montei durante o estágio de DevOps na Defe
 - [Subir do zero](#subir-do-zero)
 - [Promover de dev para prod](#promover-de-dev-para-prod)
 - [Argo CD](#argo-cd)
+- [TLS](#tls)
 - [Backup e restore](#backup-e-restore)
 - [Senhas do Postgres](#senhas-do-postgres)
 - [Observabilidade](#observabilidade)
@@ -33,7 +34,7 @@ O devops-api-flask foi o sandbox que montei durante o estágio de DevOps na Defe
 
 ```mermaid
 flowchart LR
-  U[curl / navegador] -->|127.0.0.1:8080| LB[k3d load balancer]
+  U[curl / navegador] -->|127.0.0.1:8443 HTTPS<br/>8080 redireciona| LB[k3d load balancer]
   LB --> T[Traefik]
 
   subgraph cluster[K3s: 1 server + 2 agents]
@@ -82,7 +83,7 @@ flowchart TB
   ghcr[("GHCR<br/>tasks-api:sha-SHA do commit")]
 
   subgraph host["Docker no host"]
-    lb["Load balancer do k3d<br/>127.0.0.1:8080 → :80"]
+    lb["Load balancer do k3d<br/>127.0.0.1:8080 → :80<br/>127.0.0.1:8443 → :443"]
     kapi["API do Kubernetes<br/>127.0.0.1:6550"]
 
     subgraph k3s["K3s 'homelab': server-0 + agent-0 + agent-1 · Secrets cifrados no datastore"]
@@ -151,7 +152,7 @@ flowchart TB
 
 | Camada | O que roda ali | Quem cria |
 | --- | --- | --- |
-| Host | Containers do k3d (1 server, 2 agents, load balancer); portas 8080 e 6550 só em `127.0.0.1` | `k3d cluster create --config cluster/k3d.yaml` |
+| Host | Containers do k3d (1 server, 2 agents, load balancer); portas 8080, 8443 e 6550 só em `127.0.0.1` | `k3d cluster create --config cluster/k3d.yaml` |
 | `kube-system` | Traefik, CoreDNS e o provisionador local-path, que já vêm no K3s | K3s |
 | `tasks-dev` | API, Postgres, Ingress, Middleware, NetworkPolicies, ServiceMonitor | `kubectl apply -k k8s/overlays/dev` |
 | `tasks-prod` | O mesmo do dev, mais HPA e PDB | Namespace por `kubectl apply -f`; o resto pelo Argo CD, sync manual da `main` |
@@ -222,7 +223,7 @@ O schema vem de migrations SQL numeradas em `app/tasks_api/migrations/`, aplicad
 | curl, jq e openssl | para o `smoke.sh` e para gerar senhas |
 | k6 | 2.4, só para os testes de carga |
 
-O cluster usa as portas 8080 e 6550 do `127.0.0.1` e cerca de 3,5 GiB de memória (ver [Consumo medido](#consumo-medido)). O Terraform baixa os charts da internet. No Windows os comandos abaixo rodam no Git Bash.
+O cluster usa as portas 8080, 8443 e 6550 do `127.0.0.1` e cerca de 3,5 GiB de memória (ver [Consumo medido](#consumo-medido)). O Terraform baixa os charts da internet. No Windows os comandos abaixo rodam no Git Bash.
 
 ## Subir do zero
 
@@ -242,18 +243,20 @@ k3d image import tasks-api:dev -c homelab
 kubectl apply -k k8s/overlays/dev --context k3d-homelab
 kubectl -n tasks-dev rollout status deployment/tasks-api --context k3d-homelab
 
-bash scripts/smoke.sh http://127.0.0.1:8080 tasks.dev.localhost
+kubectl get secret homelab-ca -n cert-manager --context k3d-homelab -o jsonpath='{.data.ca\.crt}' | base64 -d > homelab-ca.crt
+bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost homelab-ca.crt
 ```
 
 Os namespaces da aplicação vêm antes do Terraform porque ele grava o Secret `postgres` dentro deles e cria as Roles do Argo CD no `tasks-prod`. O Terraform também instala o Argo CD com o Application `tasks-prod`, sem sync automático: o prod só sobe no primeiro sync (ver [Argo CD](#argo-cd)). O Terraform vem antes do overlay porque o overlay inclui um `ServiceMonitor`, que depende das CRDs do Prometheus Operator.
 
-Os hosts `*.localhost` resolvem para `127.0.0.1` em navegadores e no curl. Se algum cliente não resolver, mande o host no cabeçalho: `curl -H 'Host: tasks.dev.localhost' http://127.0.0.1:8080/tasks`.
+Os hosts `*.localhost` resolvem para `127.0.0.1` em navegadores e no curl. O `smoke.sh` não depende disso: com o certificado da CA ele usa `--resolve`, e sem ele manda o host no cabeçalho `Host`.
 
 Para destruir tudo:
 
 ```bash
 k3d cluster delete homelab
 rm -f infra/terraform/terraform.tfstate*
+certutil -user -delstore Root "homelab local CA"
 ```
 
 ## Promover de dev para prod
@@ -268,7 +271,7 @@ Os dois ambientes vivem no mesmo cluster, em namespaces separados ([ADR 0003](do
 
 ```bash
 kubectl -n tasks-prod rollout status deployment/tasks-api --context k3d-homelab
-bash scripts/smoke.sh http://127.0.0.1:8080 tasks.localhost
+bash scripts/smoke.sh https://127.0.0.1:8443 tasks.localhost homelab-ca.crt
 ```
 
 O prod tem HPA de 2 a 4 réplicas por CPU ([ADR 0004](docs/adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)), `PodDisruptionBudget` e mais memória. Para voltar uma versão, reverter o PR de promoção (tag e digest) e sincronizar de novo; um `kubectl rollout undo` seria desfeito no próximo sync.
@@ -294,6 +297,30 @@ kubectl get application tasks-prod -n argocd --context k3d-homelab \
 ```
 
 Antes do sync, `kubectl diff -k k8s/overlays/prod --context k3d-homelab` mostra o que vai mudar. Para o sync real, o mesmo `patch` sem `"dryRun":true`, sempre com `"revision":"main"`. O prod não recebe mais `kubectl apply`: o Argo aplica com *server-side apply* e a anotação `last-applied-configuration` do `kubectl` fica desatualizada. Sem prune, um recurso removido do Git continua no cluster até ser apagado à mão. A senha do `admin` segue o padrão do Grafana: gerada no apply, fora do state, trocada com `argocd_admin_password_revision`.
+
+## TLS
+
+O cert-manager (v1.21.3, instalado pelo Terraform em `tls.tf`) emite os certificados do Ingress a partir de uma CA local ([ADR 0009](docs/adr/0009-tls-com-ca-local-na-porta-8443.md)). A CA raiz é autoassinada, vale 10 anos e mantém a mesma chave na renovação (`rotationPolicy: Never`). Ela tem *name constraints* críticas: só vale para `localhost` e seus subdomínios, `127.0.0.0/8` e `::1`. Cada ambiente tem um Certificate de 90 dias para o próprio host, renovado 30 dias antes do fim.
+
+A API responde em HTTPS em `127.0.0.1:8443`. Em HTTP, na `8080`, um `IngressRoute` com o Middleware `redirectScheme` devolve 302 para `https://<host>:8443`, com o mesmo caminho e a mesma query, sem HSTS. O Grafana continua em HTTP. O TLS mora no component `k8s/components/tls`; no dev, o component `k8s/overlays/dev/tls` troca o host, e o e2e do CI tira essa linha do overlay para continuar em HTTP sem cert-manager.
+
+Do cluster sai só o certificado da CA, nunca a chave. Para o curl, passe o arquivo ao `smoke.sh`. Para o Edge e o Chrome, instale no repositório do usuário no Windows:
+
+```bash
+kubectl get secret homelab-ca -n cert-manager --context k3d-homelab -o jsonpath='{.data.ca\.crt}' | base64 -d > homelab-ca.crt
+bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost homelab-ca.crt
+certutil -user -addstore Root homelab-ca.crt
+```
+
+O Firefox usa o próprio repositório de certificados e não lê o do Windows. O curl do Git Bash usa Schannel, que exige checagem de revogação e recusa uma CA sem CRL com `CERT_TRUST_REVOCATION_STATUS_UNKNOWN`. Por isso o `smoke.sh` passa `--ssl-revoke-best-effort`, que não tem efeito nos outros backends.
+
+Medido no dev:
+
+- Com a CA, o handshake passa e o smoke também; sem ela, o curl recusa a conexão.
+- A mesma CA emitiu um certificado para `nc-test.example.com`. O cert-manager não confere a constraint, mas o `openssl verify` recusou com `permitted subtree violation`. O de `tasks.dev.localhost` validou.
+- Renovação forçada pela condição `Issuing` no status (é o que o `cmctl renew` faz): a revisão foi de 1 para 2, e em menos de 15 s o Traefik já servia o serial novo, com o smoke passando.
+- O alerta `CertificateExpiringSoon` (menos de 20 dias de validade) entrou em `pending` com o certificado de teste de 24 h. O ServiceMonitor do cert-manager usa `honorLabels`; sem isso, o label `namespace` da métrica vinha como `cert-manager` em vez do namespace do certificado.
+- Abrir a porta com `k3d node edit --port-add` recria o load balancer: 15 de 169 requisições ao prod ficaram sem resposta, por cerca de 7 s.
 
 ## Backup e restore
 
@@ -362,6 +389,7 @@ sum by (url_rule, method) (rate(flask_http_request_duration_seconds_count{namesp
 | Camada | Controle |
 | --- | --- |
 | Rede do host | O load balancer do k3d e a API do Kubernetes escutam só em `127.0.0.1` |
+| Transporte | HTTPS na API com certificado de 90 dias de uma CA local restrita a `localhost` e `127.0.0.0/8`; HTTP redireciona para HTTPS ([TLS](#tls)) |
 | Pods | Pod Security Standard `restricted` nos dois namespaces; containers sem root, sem capabilities, com `seccomp` `RuntimeDefault` e sistema de arquivos raiz somente leitura (API e Postgres); sem token de ServiceAccount montado |
 | Rede do cluster | Entrada e saída bloqueadas por padrão nos namespaces da aplicação. A API recebe do Traefik e do Prometheus e só sai para o Postgres e o DNS; o Postgres só recebe da API. No `monitoring`, Loki, Prometheus e Grafana só aceitam os pods que precisam deles |
 | Entrada | *Rate limit* no Traefik (`Middleware` `tasks-api-ratelimit`): média de 400 req/s com *burst* de 200 por host; o excedente recebe 429. O load balancer do k3d repassa a conexão em L4 e esconde o IP do cliente, então o limite vale para o tráfego somado de cada ambiente e não segura um cliente que varie o `Host` (maiúsculas ou porta abrem outro balde). Em 3 rodadas de 10 s a 800 req/s no dev, passaram 4.197, 4.201 e 4.193 requisições (400 × 10 + 200) e o resto voltou 429; a 300 req/s, a taxa do teste de HPA, nenhum 429 em 3 rodadas |
@@ -377,7 +405,7 @@ Para verificar a origem de uma imagem publicada:
 gh attestation verify oci://ghcr.io/theunrealryan/homelab-k8s/tasks-api:sha-<SHA> -R theunrealryan/homelab-k8s
 ```
 
-Limites conhecidos: o Ingress não tem TLS (os hosts são `*.localhost`) e a API não tem autenticação. Como reportar uma vulnerabilidade está em [SECURITY.md](SECURITY.md).
+Limites conhecidos: a API não tem autenticação, e o Grafana continua em HTTP. Como reportar uma vulnerabilidade está em [SECURITY.md](SECURITY.md).
 
 ## CI
 
@@ -388,7 +416,7 @@ Limites conhecidos: o Ingress não tem TLS (os hosts são `*.localhost`) e a API
 | `app` | pytest com Postgres 18 como *service container*; falha abaixo de 90% de cobertura de linhas |
 | `manifests` | Renderiza os dois overlays e valida com kubeconform (inclui o schema do `ServiceMonitor`) |
 | `terraform` | `fmt -check`, `init -backend=false` e `validate` |
-| `e2e` | Cria o cluster com o mesmo `cluster/k3d.yaml`, importa a imagem, aplica o overlay dev, roda o `smoke.sh` e depois 30 s de carga a 50 req/s com k6 (`loadtest/ci.js`), tudo pelo Traefik. O job falha se mais de 1% das requisições der erro ou se o k6 descartar iterações; a latência sai no log só como informação |
+| `e2e` | Cria o cluster com o mesmo `cluster/k3d.yaml`, importa a imagem, aplica o overlay dev sem o component de TLS (o e2e fica em HTTP, sem cert-manager), roda o `smoke.sh` e depois 30 s de carga a 50 req/s com k6 (`loadtest/ci.js`), tudo pelo Traefik. O job falha se mais de 1% das requisições der erro ou se o k6 descartar iterações; a latência sai no log só como informação |
 | `image` | Só na `main`: build, scan com Trivy, push no GHCR com a tag `sha-<SHA>`, SBOM e atestado de proveniência |
 
 Os binários baixados no CI (k3d e kubeconform) são conferidos por sha256.
@@ -480,11 +508,11 @@ Coisas que quebraram durante a montagem e como ficaram resolvidas:
 | [0006](docs/adr/0006-rate-limit-global-por-host.md) | Rate limit global por host no Traefik |
 | [0007](docs/adr/0007-senhas-do-postgres-pelo-terraform-write-only.md) | Senhas do Postgres pelo Terraform em campo *write-only* |
 | [0008](docs/adr/0008-argo-cd-so-no-prod-com-sync-manual.md) | Argo CD só no prod, com sync manual da `main` |
+| [0009](docs/adr/0009-tls-com-ca-local-na-porta-8443.md) | TLS com CA local do cert-manager na porta 8443 |
 
 ## Próximos passos
 
 - Backup agendado (CronJob) com cópia fora do cluster.
-- TLS com cert-manager.
 - Um cluster instalado com kubeadm, para praticar o *bootstrap* do control plane.
 
 ## Licença
