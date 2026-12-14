@@ -22,7 +22,8 @@ configs:
       elseif obj.status ~= nil and obj.status.phase == "Lost" then
         hs.status = "Degraded"
         hs.message = "Lost"
-      elseif obj.spec.storageClassName == "local-path" then
+      elseif obj.spec ~= nil and obj.spec.storageClassName == "local-path"
+        and (obj.metadata.annotations == nil or obj.metadata.annotations["volume.kubernetes.io/selected-node"] == nil) then
         hs.status = "Healthy"
         hs.message = "Pending until the first pod mounts it (WaitForFirstConsumer)"
       else

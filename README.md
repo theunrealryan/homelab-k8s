@@ -281,7 +281,7 @@ A primeira tentativa travou no sync do prod, por três motivos que só aparecem 
 | Problema | Correção |
 | --- | --- |
 | O Argo CD subiu antes das CRDs do cert-manager e falhou com `unable to resolve parseableType` para o `Certificate` | `helm_release.argocd` passa a depender do cert-manager e do kube-prometheus-stack |
-| O PVC `postgres-backups` (local-path, `WaitForFirstConsumer`) fica `Pending` até o primeiro job; o Argo trata PVC `Pending` como `Progressing` e não sai da wave 0 | Health check em Lua no `argocd-cm`: PVC do `local-path` em `Pending` conta como saudável |
+| O PVC `postgres-backups` (local-path, `WaitForFirstConsumer`) fica `Pending` até o primeiro job; o Argo trata PVC `Pending` como `Progressing` e não sai da wave 0 | Health check em Lua no `argocd-cm`: PVC do `local-path` em `Pending` e ainda sem nó escolhido conta como saudável; depois que o scheduler escolhe o nó, volta a ser `Progressing` até o bind |
 | O HPA, na wave 0, apontava para o Deployment da wave 2 e ficou `Degraded`, o que derrubou o sync | PDB na wave 2, junto com o Deployment, e HPA na wave 3 |
 
 Com as correções, do `k3d cluster create` ao backup do prod verificado, sem passo manual fora do bloco acima:
@@ -427,7 +427,7 @@ kubectl logs job/backup-manual -n tasks-dev --context k3d-homelab
 
 Alertas: último sucesso há mais de 26 h, CronJob há 26 h sem nenhum sucesso, e job do CronJob falhado nas últimas 26 h. O CronJob não roda com o notebook desligado. Se o cluster voltar até 1 h depois das 21h, o `startingDeadlineSeconds` ainda dispara a rodada; depois disso ela é descartada e o alerta de 26 h avisa. Job criado à mão com `--from=cronjob` não atualiza o `lastSuccessfulTime` do CronJob, então não silencia esses alertas.
 
-O PVC `postgres-backups` usa o local-path, que só cria o volume quando um pod o monta (`WaitForFirstConsumer`). Até o primeiro job, ele fica `Pending`. A saúde padrão do Argo CD trata isso como `Progressing` e prendia o sync; um health check em Lua no `argocd-cm` conta PVC do `local-path` em `Pending` como saudável ([Ensaio de recuperação do zero](#ensaio-de-recuperação-do-zero)).
+O PVC `postgres-backups` usa o local-path, que só cria o volume quando um pod o monta (`WaitForFirstConsumer`). Até o primeiro job, ele fica `Pending`. A saúde padrão do Argo CD trata isso como `Progressing` e prendia o sync; um health check em Lua no `argocd-cm` conta como saudável o PVC do `local-path` em `Pending` que ainda não tem nó escolhido ([Ensaio de recuperação do zero](#ensaio-de-recuperação-do-zero)).
 
 Os dumps ficam no disco do nó do k3d que hospeda o volume. Para restaurar um deles, copie com `docker cp` e use o `restore.sh` (no Git Bash, `MSYS_NO_PATHCONV=1` evita que o caminho do container vire caminho do Windows):
 
