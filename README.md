@@ -199,7 +199,7 @@ flowchart TB
 | Métricas | kube-prometheus-stack | Prometheus Operator descobre a API por `ServiceMonitor` |
 | Logs | Loki monolítico + Grafana Alloy | O Promtail chegou ao fim de vida em mar/2026; o Alloy lê os logs pela API do Kubernetes |
 | Banco | Postgres 18 em `StatefulSet` com PVC | Resolve o estado em memória da versão Swarm ([ADR 0002](docs/adr/0002-postgres-em-statefulset-sem-operador.md)) |
-| Imagem | GHCR, tag pelo SHA do commit, com SBOM e proveniência assinada | Rollback aponta para uma versão exata e verificável |
+| Imagem | GHCR, tag pelo SHA do commit, com SBOM e proveniência assinada pelo CI | Rollback aponta para uma versão exata e verificável |
 | Segredos | Senhas do Postgres e do Grafana geradas pelo Terraform como valor efêmero e gravadas em Secrets por campo *write-only*; Secrets cifrados no datastore do K3s | Nenhuma senha no Git nem no state do Terraform ([ADR 0007](docs/adr/0007-senhas-do-postgres-pelo-terraform-write-only.md)) |
 
 ## Estrutura
@@ -374,7 +374,7 @@ No `tasks-prod`, só sobe pod com imagem que o CI deste repositório construiu e
 | Imagem | Política |
 | --- | --- |
 | `ghcr.io/<OWNER>/homelab-k8s/tasks-api` | Atestado SLSA de proveniência em formato *bundle*, com certificado do Fulcio emitido para `.github/workflows/ci.yml@refs/heads/main` deste repositório e entrada no Rekor |
-| `index.docker.io/library/postgres` | Passa com qualquer digest; uma referência só por tag é resolvida para digest pelo webhook de mutação antes da validação |
+| `index.docker.io/library/postgres` | Passa só o digest fixado no StatefulSet e no job de backup; o CI falha se o digest da política for outro. Uma referência só por tag é resolvida para digest pelo webhook de mutação antes da validação e só passa se cair nesse mesmo digest |
 | Qualquer outra | Negada (`no-match-policy: deny`) |
 
 O `actions/attest` publica o bundle no GHCR com `push-to-registry: true`. O GHCR não tem a API de *referrers* do OCI 1.1, então o bundle fica na tag `sha256-<digest>`, e o policy-controller só o encontra com `enable-oci11: "true"`.
@@ -622,7 +622,7 @@ kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab
 | Banco | A API conecta com o papel `tasks`, sem superuser e dono apenas do banco `tasks` |
 | Aplicação | SQL parametrizado, validação de entrada, limite de 16 KiB por requisição, erros de banco viram 503 sem detalhe interno, métricas fora do Ingress |
 | Segredos | Nenhuma senha no Git nem no state do Terraform (campos *write-only*); Secrets cifrados no datastore do K3s (`--secrets-encryption`) |
-| Imagem | No prod, só entra imagem com proveniência do CI deste repositório ([Verificação de imagem](#verificação-de-imagem)). Base fixada por digest, sem pip no runtime, Trivy bloqueia o push com vulnerabilidade HIGH ou CRITICAL que tenha correção, SBOM e proveniência SLSA assinada via Sigstore |
+| Imagem | No `tasks-prod`, a API só entra com a proveniência do CI deste repositório e o Postgres só com o digest dos manifestos ([Verificação de imagem](#verificação-de-imagem)). Base fixada por digest, sem pip no runtime. O Trivy escaneia o digest depois do push; com vulnerabilidade HIGH ou CRITICAL que tenha correção, a imagem fica no GHCR sem atestado e o prod a recusa. A proveniência SLSA é assinada via Sigstore; o SBOM do BuildKit vai sem assinatura |
 | Repositório | Actions fixadas por SHA, `GITHUB_TOKEN` só leitura fora do job de imagem, Dependabot, CodeQL, secret scanning com push protection e `main` protegida |
 
 Para verificar a origem de uma imagem publicada:
