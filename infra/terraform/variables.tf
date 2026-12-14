@@ -56,7 +56,7 @@ variable "chart_versions" {
 }
 
 variable "grafana_admin_password_revision" {
-  description = "Bump to generate and store a new Grafana admin password."
+  description = "Bump this default in a PR to generate and store a new Grafana admin password. A -var override is lost on the next plan, which then rotates the password again."
   type        = number
   default     = 1
 }

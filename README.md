@@ -303,7 +303,7 @@ kubectl get application tasks-prod -n argocd --context k3d-homelab \
   -o jsonpath='{.status.operationState.phase} {.status.operationState.message}{"\n"}'
 ```
 
-Antes do sync, `kubectl diff -k k8s/overlays/prod --context k3d-homelab` mostra o que vai mudar. Se o prod passar a usar um tipo de CRD instalado depois que o controller subiu, reinicie o `argocd-application-controller` antes: o *server-side diff* não conhece o schema e a sync falha com `unable to resolve parseableType`. Para o sync real, o mesmo `patch` sem `"dryRun":true`, sempre com `"revision":"main"`. O prod não recebe mais `kubectl apply`: o Argo aplica com *server-side apply* e a anotação `last-applied-configuration` do `kubectl` fica desatualizada. Sem prune, um recurso removido do Git continua no cluster até ser apagado à mão. A senha do `admin` segue o padrão do Grafana: gerada no apply, fora do state, trocada com `argocd_admin_password_revision`.
+Antes do sync, `kubectl diff -k k8s/overlays/prod --context k3d-homelab` mostra o que vai mudar. Se o prod passar a usar um tipo de CRD instalado depois que o controller subiu, reinicie o `argocd-application-controller` antes: o *server-side diff* não conhece o schema e a sync falha com `unable to resolve parseableType`. Para o sync real, o mesmo `patch` sem `"dryRun":true`, sempre com `"revision":"main"`. O prod não recebe mais `kubectl apply`: o Argo aplica com *server-side apply* e a anotação `last-applied-configuration` do `kubectl` fica desatualizada. Sem prune, um recurso removido do Git continua no cluster até ser apagado à mão. A senha do `admin` segue o padrão do Grafana: gerada no apply, fora do state, trocada subindo o default de `argocd_admin_password_revision` em `variables.tf`. Com `-var`, o `plan` seguinte sem o `-var` volta à revisão anterior e troca a senha de novo.
 
 ## TLS
 
@@ -461,7 +461,7 @@ kubectl get secret postgres -n "$ns" --context k3d-homelab -o go-template='{{ind
 
 | O quê | Onde |
 | --- | --- |
-| Grafana | http://grafana.localhost:8080, usuário `admin`, senha no Secret `grafana-admin` (o comando sai em `terraform -chdir=infra/terraform output -raw grafana_admin_password_command`). Para trocar a senha, rode o apply com `-var grafana_admin_password_revision=2` (ou o próximo número) e depois `kubectl rollout restart deploy/kube-prometheus-stack-grafana -n monitoring --context k3d-homelab`, porque o Grafana só lê a senha ao iniciar |
+| Grafana | http://grafana.localhost:8080, usuário `admin`, senha no Secret `grafana-admin` (o comando sai em `terraform -chdir=infra/terraform output -raw grafana_admin_password_command`). Para trocar a senha, suba o default de `grafana_admin_password_revision` em `infra/terraform/variables.tf` num PR, rode o apply depois do merge e em seguida `kubectl rollout restart deploy/kube-prometheus-stack-grafana -n monitoring --context k3d-homelab`, porque o Grafana só lê a senha ao iniciar |
 | Dashboard da API | Grafana, "Tasks API": req/s por rota, % de 5xx, latência p95, pods prontos e logs, com seletor de ambiente |
 | Métricas da API | `prometheus-flask-exporter` na porta 9100, agrupadas por rota (`url_rule`) para não criar uma série por id |
 | Métricas do Ingress | Traefik, por `PodMonitor` |
