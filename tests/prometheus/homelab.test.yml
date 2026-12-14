@@ -1,0 +1,160 @@
+rule_files:
+  - homelab.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: sem métricas do Argo e do cert-manager, os alertas de ausência disparam aos 15 min
+    interval: 1m
+    input_series:
+      - series: 'up{job="unrelated"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: ArgoMetricsAbsent
+      - eval_time: 16m
+        alertname: ArgoMetricsAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Prometheus sem métricas do Argo CD; os alertas de sync e saúde do prod não conseguem disparar"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#argometricsabsent"
+      - eval_time: 16m
+        alertname: CertManagerMetricsAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Prometheus sem métricas de certificado do cert-manager; o CertificateExpiringSoon não consegue disparar"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#certmanagermetricsabsent"
+
+  - name: Application fora de sync por 1 h ou degradada por 10 min alerta; Progressing não
+    interval: 1m
+    input_series:
+      - series: 'argocd_app_info{name="tasks-prod", sync_status="OutOfSync", health_status="Healthy"}'
+        values: '1x70'
+      - series: 'argocd_app_info{name="tasks-dev", sync_status="Synced", health_status="Degraded"}'
+        values: '1x70'
+      - series: 'argocd_app_info{name="other", sync_status="Synced", health_status="Progressing"}'
+        values: '1x70'
+    alert_rule_test:
+      - eval_time: 59m
+        alertname: ArgoAppOutOfSync
+      - eval_time: 61m
+        alertname: ArgoAppOutOfSync
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              name: tasks-prod
+            exp_annotations:
+              summary: "Application tasks-prod diferente da main há mais de 1 h; falta o sync manual ou alguém mudou o cluster à mão"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#argoappoutofsync"
+      - eval_time: 11m
+        alertname: ArgoAppUnhealthy
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              name: tasks-dev
+              health_status: Degraded
+            exp_annotations:
+              summary: "Application tasks-dev com saúde Degraded há 10 min"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#argoappunhealthy"
+      - eval_time: 16m
+        alertname: ArgoMetricsAbsent
+
+  - name: certificado com 19 dias de validade alerta depois de 1 h; com 25 dias não
+    interval: 1m
+    input_series:
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="tasks-prod", name="tasks-api-tls"}'
+        values: '1641600x70'
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="tasks-dev", name="tasks-api-tls"}'
+        values: '2160000x70'
+    alert_rule_test:
+      - eval_time: 61m
+        alertname: CertificateExpiringSoon
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: tasks-prod
+              name: tasks-api-tls
+            exp_annotations:
+              summary: "Certificado tasks-prod/tasks-api-tls vence em menos de 20 dias; o cert-manager deveria ter renovado aos 30"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#certificateexpiringsoon"
+      - eval_time: 61m
+        alertname: CertManagerMetricsAbsent
+
+  - name: backup sem sucesso há 26 h alerta no namespace certo, com e sem sucesso anterior
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="tasks-prod", cronjob="postgres-backup"}'
+        values: '0x1600'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="tasks-prod", cronjob="postgres-backup"}'
+        values: '0x1600'
+      - series: 'kube_cronjob_created{namespace="tasks-dev", cronjob="postgres-backup"}'
+        values: '0x1600'
+      - series: 'kube_cronjob_created{namespace="other", cronjob="postgres-backup"}'
+        values: '0x1600'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="other", cronjob="postgres-backup"}'
+        values: '0+60x1600'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: PostgresBackupTooOld
+      - eval_time: 26h12m
+        alertname: PostgresBackupTooOld
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: tasks-prod
+            exp_annotations:
+              summary: "Último backup bem-sucedido de tasks-prod tem mais de 26 h"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#postgresbackuptooold"
+      - eval_time: 26h12m
+        alertname: PostgresBackupNeverSucceeded
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: tasks-dev
+            exp_annotations:
+              summary: "O CronJob postgres-backup de tasks-dev existe há 26 h sem nenhum sucesso"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#postgresbackupneversucceeded"
+
+  - name: job de backup falhado alerta só enquanto começou há menos de 26 h
+    interval: 1m
+    input_series:
+      - series: 'kube_job_failed{namespace="tasks-prod", job_name="postgres-backup-29000", condition="true"}'
+        values: '1x1700'
+      - series: 'kube_job_status_start_time{namespace="tasks-prod", job_name="postgres-backup-29000"}'
+        values: '0x1700'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: PostgresBackupJobFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: tasks-prod
+              job_name: postgres-backup-29000
+            exp_annotations:
+              summary: "Job de backup tasks-prod/postgres-backup-29000 falhou"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#postgresbackupjobfailed"
+      - eval_time: 27h
+        alertname: PostgresBackupJobFailed
+
+  - name: pod preso em CreateContainerError por 10 min alerta
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_waiting_reason{namespace="tasks-prod", pod="postgres-0", container="postgres", reason="CreateContainerError"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: PodStuckCreateContainerError
+      - eval_time: 11m
+        alertname: PodStuckCreateContainerError
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: tasks-prod
+              pod: postgres-0
+            exp_annotations:
+              summary: "tasks-prod/postgres-0 preso em CreateContainerError; rodar scripts/post-reboot.sh"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#podstuckcreatecontainererror"
