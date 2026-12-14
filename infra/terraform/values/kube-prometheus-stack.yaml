@@ -113,10 +113,17 @@ grafana:
     ingressClassName: traefik
     hosts:
       - ${grafana_host}
+  rbac:
+    namespaced: true
+    useExistingRole: ${grafana_sidecar_role}
   sidecar:
     dashboards:
       enabled: true
       label: grafana_dashboard
+      searchNamespace: null
+      resource: configmap
+    datasources:
+      resource: configmap
   additionalDataSources:
     - name: Loki
       type: loki
