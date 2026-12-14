@@ -28,11 +28,15 @@ variable "chart_versions" {
     kube_prometheus_stack = string
     loki                  = string
     alloy                 = string
+    argo_cd               = string
+    argocd_apps           = string
   })
   default = {
     kube_prometheus_stack = "94.5.0"
     loki                  = "21.6.6"
     alloy                 = "1.16.0"
+    argo_cd               = "10.20.9"
+    argocd_apps           = "2.0.10"
   }
 }
 
@@ -49,4 +53,16 @@ variable "postgres_password_revisions" {
     tasks-dev  = 1
     tasks-prod = 1
   }
+}
+
+variable "argocd_admin_password_revision" {
+  description = "Bump to generate a new Argo CD admin password and server key."
+  type        = number
+  default     = 1
+}
+
+variable "argocd_repo_url" {
+  description = "Git repository Argo CD reads the prod overlay from."
+  type        = string
+  default     = "https://github.com/theunrealryan/homelab-k8s.git"
 }

@@ -1,0 +1,18 @@
+dex:
+  enabled: false
+
+notifications:
+  enabled: false
+
+applicationSet:
+  replicas: 0
+
+configs:
+  cm:
+    admin.enabled: true
+    users.anonymous.enabled: false
+    exec.enabled: false
+  rbac:
+    policy.default: ""
+  secret:
+    createSecret: false
