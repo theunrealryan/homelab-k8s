@@ -11,7 +11,7 @@ O devops-api-flask foi o sandbox que montei durante o estágio de DevOps na Defe
 | O quê | Resultado medido | Onde |
 | --- | --- | --- |
 | Rollout sem erro sob carga | Sem `preStop`, 989 de 11.252 requisições falharam em três rodadas de `rollout restart`; com `preStop` e keep-alive do gunicorn ajustado, 0 | [Rollout sob carga](#rollout-sob-carga) |
-| Liveness que não mata pod saturado | A 300 req/s, uma das três rodadas com o liveness anterior teve 27% das respostas fora de 2xx e 6 restarts; com timeout e limite de falhas maiores, as três rodadas tiveram 0 restarts e 0 erros | [HPA sob carga](#hpa-sob-carga) |
+| Liveness que não mata pod saturado | Três rodadas a 300 req/s com cada configuração: com o liveness anterior, uma teve 6 restarts e 27% das respostas fora de 2xx; com timeout e limite de falhas maiores, nenhuma das três teve restart ou erro | [HPA sob carga](#hpa-sob-carga) |
 | Recuperação do cluster do zero | Cluster apagado, recriado e com backup restaurado em 552 s; o ensaio achou três problemas de ordem, corrigidos e testados no CI | [Ensaio de recuperação do zero](#ensaio-de-recuperação-do-zero) |
 | Só imagem do CI no prod | O policy-controller nega no `tasks-prod` imagem da API sem a atestação de proveniência do CI; uma imagem sem atestação e o busybox foram negados | [Verificação de imagem](#verificação-de-imagem) |
 | Backup que se prova | O job restaura o próprio dump numa instância efêmera e compara a contagem com a origem antes de manter o arquivo; uma cópia cifrada com age sai do cluster todo dia | [Backup e restore](#backup-e-restore) |
@@ -287,7 +287,7 @@ A primeira tentativa travou no sync do prod, por três motivos que só aparecem 
 | O PVC `postgres-backups` (local-path, `WaitForFirstConsumer`) fica `Pending` até o primeiro job; o Argo trata PVC `Pending` como `Progressing` e não sai da wave 0 | Health check em Lua no `argocd-cm`: PVC do `local-path` em `Pending` e ainda sem nó escolhido conta como saudável; depois que o scheduler escolhe o nó, volta a ser `Progressing` até o bind |
 | O HPA, na wave 0, apontava para o Deployment da wave 2 e ficou `Degraded`, o que derrubou o sync | PDB na wave 2, junto com o Deployment, e HPA na wave 3 |
 
-Com as correções, do `k3d cluster create` ao backup do prod verificado, sem passo manual fora do bloco acima:
+Com as correções, do `k3d cluster create` ao backup do prod verificado. Fora do bloco acima, os passos manuais foram decifrar os dumps com age e rodar o `restore.sh` em cada namespace:
 
 | Etapa | Tempo acumulado |
 | --- | --- |
@@ -299,7 +299,12 @@ Com as correções, do `k3d cluster create` ao backup do prod verificado, sem pa
 | Dumps do OneDrive restaurados (dev com 6 tarefas, prod com 0) | 541 s |
 | Job de backup do prod com restore verificado | 552 s |
 
-O Terraform ocupa 347 dos 552 s.
+O Terraform ocupa 347 dos 552 s. O dump do prod tinha 0 tarefas, então o restore do prod conferiu o caminho e o esquema, não dados. Sem o restore, o mesmo caminho roda toda semana no workflow `bootstrap.yml`, num runner do GitHub, em cerca de 4 min.
+
+| | Valor |
+| --- | --- |
+| Perda máxima de dados (RPO) | 24 h: o CronJob roda uma vez por dia, às 21h, e a cópia cifrada sai do notebook às 21h30 |
+| Tempo medido para reconstruir tudo com restore | 552 s, com os passos manuais acima |
 
 ## Promover de dev para prod
 
@@ -719,7 +724,7 @@ As rodadas desta seção e da seguinte foram por HTTP na porta 8080, antes do TL
 
 O HPA chegou a 4 réplicas, o máximo, em todas as rodadas. O p95 no servidor vem do histograma do Flask no Prometheus e mede só o tempo dentro da aplicação; o restante da latência vista pelo k6 é espera antes de a requisição chegar ao Flask.
 
-O k6 e o cluster dividem o mesmo notebook, e por isso as rodadas variam. Na rodada 2 do liveness atual, a mesma carga gastou cerca de 50% mais CPU por réplica que nas outras duas, e a latência subiu sem nenhuma falha. Com o liveness anterior, a saturação virou restart: na rodada 2, o kubelet matou pods que só estavam lentos, a capacidade caiu no pico e 27% das requisições falharam.
+O k6 e o cluster dividem o mesmo notebook, e por isso as rodadas variam. Na rodada 2 do liveness atual, a mesma carga gastou cerca de 50% mais CPU por réplica que nas outras duas, e a latência subiu sem nenhuma falha. Com o liveness anterior, a saturação virou restart: na rodada 2, o kubelet matou pods que só estavam lentos, a capacidade caiu no pico e 27% das requisições falharam. Três rodadas por configuração mostram que esse restart acontece, mas não com que frequência. A rodada 2 do liveness atual também ficou acima do limite de latência do k6 (`p(99)<300`) e descartou 949 iterações: sem restart, mas fora do SLO de latência.
 
 ## Problemas encontrados
 
