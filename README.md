@@ -308,7 +308,7 @@ O Terraform ocupa 347 dos 552 s. O dump do prod tinha 0 tarefas, então o restor
 
 ## Promover de dev para prod
 
-Os dois ambientes vivem no mesmo cluster, em namespaces separados ([ADR 0003](docs/adr/0003-dev-e-prod-no-mesmo-cluster.md)). A mudança passa pelo `dev` primeiro, e a `main` só aceita PR com os checks `app`, `manifests`, `terraform` e `e2e` passando:
+Os dois ambientes vivem no mesmo cluster, em namespaces separados ([ADR 0003](docs/adr/0003-dev-e-prod-no-mesmo-cluster.md)). O `tasks-dev` tem `LimitRange` e `ResourceQuota` (4 CPUs e 3 GiB de limites somados), para um teste de carga no dev não tomar a CPU do prod. A mudança passa pelo `dev` primeiro, e a `main` só aceita PR com os checks `app`, `manifests`, `terraform` e `e2e` passando:
 
 1. Aplicar e validar no `tasks-dev` (`smoke.sh` e o dashboard).
 2. Abrir PR. O CI roda testes com Postgres real, valida os manifests, sobe um K3s descartável, faz o smoke test e um teste de carga curto.
@@ -400,6 +400,7 @@ O webhook tem `failurePolicy: Fail`. Sem ele, nenhum pod novo sobe no prod. Os p
 | --- | --- | --- |
 | Webhook fora (0 réplicas) | Criação de pod no prod falha com `no endpoints available for service "webhook"` | sim |
 | Rollback para imagem sem bundle no registry | Negado, como no teste com `sha-9484d6d` | sim |
+| Verificação acima do timeout | Com o SBOM assinado também no GHCR, o webhook levou 6,5 s por imagem, contra 3,4 s só com a proveniência. O Deployment tem duas referências à imagem (`api` e o init container `migrate`) e passou dos 10 s padrão: `failed calling webhook "policy.sigstore.dev" ... context deadline exceeded`. O mesmo erro já tinha aparecido no runner do workflow do zero. O timeout dos dois webhooks foi para 25 s (`cosign.webhookTimeoutSeconds`) e o atestado do SBOM fica só no armazenamento de atestados do GitHub | sim, com dry-run da promoção antes e depois |
 | Sem internet | O webhook sobe, mas a verificação falha com `Get "https://ghcr.io/v2/": ... connection refused`, inclusive para a imagem que já roda. Conexões abertas antes da queda seguem funcionando até fecharem | sim, com NetworkPolicy de saída no `cosign-system` e restart do webhook |
 
 Se o release do policy-controller for recriado, as políticas somem junto com as CRDs; rode `terraform -chdir=infra/terraform apply -replace=helm_release.image_policies`. Para liberar o prod, tire o label do namespace. Depois do incidente, devolva o label com `kubectl apply -f`:
@@ -426,7 +427,7 @@ Teste no `tasks-dev`: 3 tarefas criadas, dump de 2,5 KB, as 3 apagadas pela API,
 
 ### Backup agendado
 
-O CronJob `postgres-backup` roda todo dia às 21h (`America/Belem`) nos dois ambientes ([ADR 0011](docs/adr/0011-backup-agendado-com-restore-verificado.md)). Ele grava o dump como `.partial` no PVC `postgres-backups`, restaura esse arquivo numa instância efêmera do Postgres dentro do próprio pod e conta as linhas de `tasks`. A contagem é comparada com a do banco de origem, lida antes e depois do `pg_dump`: se as duas leituras da origem batem e o restore tem outro número, o job falha. Se a origem mudou durante o dump, o log mostra o intervalo (`source=6..7`) e o job segue. Só depois do restore o arquivo ganha o nome final. Se o restore falhar, o job falha e o `.partial` é apagado. Ficam os 7 dumps mais recentes.
+O CronJob `postgres-backup` roda todo dia às 21h (`America/Belem`) nos dois ambientes ([ADR 0011](docs/adr/0011-backup-agendado-com-restore-verificado.md)). Ele grava o dump como `.partial` no PVC `postgres-backups`, restaura esse arquivo numa instância efêmera do Postgres dentro do próprio pod e conta as linhas de `tasks`. A contagem é comparada com a da origem no mesmo snapshot: uma sessão do `psql` abre uma transação `REPEATABLE READ`, exporta o snapshot com `pg_export_snapshot()` e conta as linhas, e o `pg_dump --snapshot` lê exatamente esse estado. Se o restore tem outro número, o job falha, mesmo com escritas durante o dump. No dev, com 300 mil linhas e 400 inserts rodando durante o job, o snapshot tinha 300.043 linhas e o restore também; os inserts que chegaram depois do snapshot ficaram para o próximo dump. Só depois do restore o arquivo ganha o nome final. Se o restore falhar, o job falha e o `.partial` é apagado. Ficam os 7 dumps mais recentes.
 
 O job conecta com o papel `backup`, que só tem `pg_read_all_data`. A senha fica no Secret `postgres-backup`, gerado pelo Terraform por campo *write-only*, separado do Secret `postgres` para que trocar uma senha não mexa nas outras. O papel não vem do initdb, porque o initdb só roda num volume vazio. Ele é criado por um script idempotente, que lê a senha do Secret por stdin e roda `psql` dentro do `postgres-0`. Num ambiente novo, a ordem é `terraform apply` (cria o Secret), apply do overlay ou sync do Argo, esperar o `postgres-0` ficar pronto, `backup-role.sh` e um job manual:
 
@@ -627,7 +628,7 @@ kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab
 | Banco | A API conecta com o papel `tasks`, sem superuser e dono apenas do banco `tasks` |
 | Aplicação | SQL parametrizado, validação de entrada, limite de 16 KiB por requisição, erros de banco viram 503 sem detalhe interno, métricas fora do Ingress |
 | Segredos | Nenhuma senha no Git nem no state do Terraform (campos *write-only*); Secrets cifrados no datastore do K3s (`--secrets-encryption`) |
-| Imagem | No `tasks-prod`, a API só entra com a proveniência do CI deste repositório e o Postgres só com o digest dos manifestos ([Verificação de imagem](#verificação-de-imagem)). Base fixada por digest, sem pip no runtime. O Trivy escaneia o digest depois do push; com vulnerabilidade HIGH ou CRITICAL que tenha correção, a imagem fica no GHCR sem atestado e o prod a recusa. A proveniência SLSA é assinada via Sigstore; o SBOM do BuildKit vai sem assinatura |
+| Imagem | No `tasks-prod`, a API só entra com a proveniência do CI deste repositório e o Postgres só com o digest dos manifestos ([Verificação de imagem](#verificação-de-imagem)). Base fixada por digest, sem pip no runtime. O Trivy escaneia o digest depois do push; com vulnerabilidade HIGH ou CRITICAL que tenha correção, a imagem fica no GHCR sem atestado e o prod a recusa. A proveniência SLSA e um SBOM SPDX gerado pelo syft a partir do digest publicado são atestados e assinados via Sigstore pelo mesmo workflow, e o CI confere os dois com `gh attestation verify`. A proveniência vai para o GHCR, onde o policy-controller a lê; o SBOM fica no armazenamento de atestados do GitHub; o SBOM do BuildKit também fica no registry, sem assinatura |
 | Repositório | Actions fixadas por SHA, `GITHUB_TOKEN` só leitura fora do job de imagem, Dependabot, CodeQL, secret scanning com push protection e `main` protegida |
 
 Para verificar a origem de uma imagem publicada:

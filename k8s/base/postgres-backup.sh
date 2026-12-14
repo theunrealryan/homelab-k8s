@@ -4,9 +4,14 @@ set -eu
 keep="${KEEP:-7}"
 out="/backups/tasks-$(date -u +%Y%m%dT%H%M%SZ).dump"
 PGDATA=""
+snap_pid=""
 
 cleanup() {
   status=$?
+  if [ -n "$snap_pid" ]; then
+    exec 3>&- || true
+    kill "$snap_pid" 2>/dev/null || true
+  fi
   if [ -n "$PGDATA" ] && [ -d "$PGDATA" ]; then
     if [ "$status" -ne 0 ] && [ -f /tmp/pg.log ]; then
       cat /tmp/pg.log >&2
@@ -14,7 +19,7 @@ cleanup() {
     pg_ctl --wait --mode=immediate stop >/dev/null 2>&1 || true
     rm -rf "$PGDATA"
   fi
-  rm -f "$out.partial"
+  rm -f "$out.partial" /tmp/snap.in /tmp/snap.out
 }
 trap cleanup EXIT
 
@@ -29,10 +34,28 @@ until pg_isready --quiet; do
 done
 echo "postgres pronto após $tries tentativas"
 
-count_source() { psql -XAtq -c 'SELECT count(*) FROM tasks'; }
-before=$(count_source)
-pg_dump --format=custom --file="$out.partial"
-after=$(count_source)
+rm -f /tmp/snap.in /tmp/snap.out
+mkfifo /tmp/snap.in
+psql -XAtq -v ON_ERROR_STOP=1 </tmp/snap.in >/tmp/snap.out &
+snap_pid=$!
+exec 3>/tmp/snap.in
+printf '%s\n' 'BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY;' 'SELECT pg_export_snapshot();' 'SELECT count(*) FROM tasks;' >&3
+tries=0
+until [ "$(wc -l </tmp/snap.out)" -ge 2 ]; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 50 ] || ! kill -0 "$snap_pid" 2>/dev/null; then
+    echo "não foi possível exportar o snapshot" >&2
+    exit 1
+  fi
+  sleep 0.2
+done
+snapshot=$(sed -n 1p /tmp/snap.out)
+source_rows=$(sed -n 2p /tmp/snap.out)
+pg_dump --format=custom --snapshot="$snapshot" --file="$out.partial"
+printf '%s\n' 'COMMIT;' >&3
+exec 3>&-
+wait "$snap_pid"
+snap_pid=""
 
 PGDATA=$(mktemp -d /tmp/verify.XXXXXX)
 export PGDATA
@@ -47,11 +70,11 @@ pg_ctl --wait --mode=fast stop >/dev/null
 rm -rf "$PGDATA"
 PGDATA=""
 
-if [ "$before" = "$after" ] && [ "$rows" != "$before" ]; then
-  echo "restore com $rows tarefas, a origem tem $before" >&2
+if [ "$rows" != "$source_rows" ]; then
+  echo "restore com $rows tarefas, o snapshot do dump tem $source_rows" >&2
   exit 1
 fi
 
 mv "$out.partial" "$out"
-echo "backup $out $(wc -c <"$out") bytes, restore verified, tasks=$rows source=$before..$after"
+echo "backup $out $(wc -c <"$out") bytes, restore verified, tasks=$rows source=$source_rows snapshot=$snapshot"
 ls -1r /backups/tasks-*.dump | tail -n +"$((keep + 1))" | xargs -r rm -f --
