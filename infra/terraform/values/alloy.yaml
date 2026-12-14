@@ -3,6 +3,7 @@ controller:
   replicas: 1
 
 alloy:
+  enableReporting: false
   securityContext:
     allowPrivilegeEscalation: false
     capabilities:
