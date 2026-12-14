@@ -4,7 +4,7 @@ Alertas do grupo `backups` em `infra/terraform/values/kube-prometheus-stack.yaml
 
 ## PostgresBackupJobFailed
 
-Um job `postgres-backup-*` das últimas 26 h falhou. O job só dá o nome final ao dump depois de restaurá-lo numa instância efêmera e conferir a contagem de linhas com o snapshot da origem; um job falho não deixa arquivo novo.
+Um job do CronJob `postgres-backup`, agendado ou criado com `--from=cronjob`, falhou nas últimas 26 h e nenhum job iniciado depois dele terminou com sucesso. O job só dá o nome final ao dump depois de restaurá-lo numa instância efêmera e conferir a contagem de linhas com o snapshot da origem; um job falho não deixa arquivo novo.
 
 ```bash
 kubectl get jobs -n <NS> --context k3d-homelab -l app.kubernetes.io/name=postgres-backup
@@ -25,7 +25,7 @@ kubectl create job --from=cronjob/postgres-backup backup-manual-<N> -n <NS> --co
 
 ## PostgresBackupTooOld
 
-O último job com sucesso tem mais de 26 h. Ou o CronJob não rodou (cluster desligado às 21h, `suspend: true`) ou os jobs estão falhando; veja o runbook acima. Com o notebook desligado no horário, o primeiro job manual resolve.
+O último job com sucesso tem mais de 26 h. Ou o CronJob não rodou (cluster desligado às 21h, `suspend: true`) ou os jobs estão falhando; veja o runbook acima. Com o notebook desligado no horário, o primeiro job manual resolve: o job criado com `--from=cronjob` pertence ao CronJob e atualiza o `lastSuccessfulTime` quando termina com sucesso.
 
 ## PostgresBackupNeverSucceeded
 

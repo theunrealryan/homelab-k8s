@@ -119,15 +119,48 @@ tests:
               summary: "O CronJob postgres-backup de tasks-dev existe há 26 h sem nenhum sucesso"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#postgresbackupneversucceeded"
 
-  - name: job de backup falhado alerta só enquanto começou há menos de 26 h
+  - name: job de backup falhado alerta, manual ou agendado, até um sucesso posterior ou 26 h depois do início
     interval: 1m
     input_series:
       - series: 'kube_job_failed{namespace="tasks-prod", job_name="postgres-backup-29000", condition="true"}'
         values: '1x1700'
       - series: 'kube_job_status_start_time{namespace="tasks-prod", job_name="postgres-backup-29000"}'
         values: '0x1700'
+      - series: 'kube_job_owner{namespace="tasks-prod", job_name="postgres-backup-29000", owner_kind="CronJob", owner_name="postgres-backup"}'
+        values: '1x1700'
+      - series: 'kube_job_failed{namespace="tasks-dev", job_name="backup-manual-1", condition="true"}'
+        values: '1x1700'
+      - series: 'kube_job_status_start_time{namespace="tasks-dev", job_name="backup-manual-1"}'
+        values: '0x1700'
+      - series: 'kube_job_owner{namespace="tasks-dev", job_name="backup-manual-1", owner_kind="CronJob", owner_name="postgres-backup"}'
+        values: '1x1700'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="tasks-dev", cronjob="postgres-backup"}'
+        values: '_x10 600x1690'
+      - series: 'kube_job_failed{namespace="tasks-prod", job_name="postgres-backup-restore-drill", condition="true"}'
+        values: '1x1700'
+      - series: 'kube_job_status_start_time{namespace="tasks-prod", job_name="postgres-backup-restore-drill"}'
+        values: '0x1700'
+      - series: 'kube_job_owner{namespace="tasks-prod", job_name="postgres-backup-restore-drill", owner_kind="<none>", owner_name="<none>"}'
+        values: '1x1700'
     alert_rule_test:
       - eval_time: 5m
+        alertname: PostgresBackupJobFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: tasks-prod
+              job_name: postgres-backup-29000
+            exp_annotations:
+              summary: "Job de backup tasks-prod/postgres-backup-29000 falhou"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#postgresbackupjobfailed"
+          - exp_labels:
+              severity: warning
+              namespace: tasks-dev
+              job_name: backup-manual-1
+            exp_annotations:
+              summary: "Job de backup tasks-dev/backup-manual-1 falhou"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#postgresbackupjobfailed"
+      - eval_time: 20m
         alertname: PostgresBackupJobFailed
         exp_alerts:
           - exp_labels:

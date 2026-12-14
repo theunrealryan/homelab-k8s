@@ -156,7 +156,11 @@ additionalPrometheusRulesMap:
               summary: "O CronJob postgres-backup de {{ $labels.namespace }} existe há 26 h sem nenhum sucesso"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#postgresbackupneversucceeded"
           - alert: PostgresBackupJobFailed
-            expr: max by (namespace, job_name) (kube_job_failed{condition="true", job_name=~"postgres-backup-.*"}) > 0 and on (namespace, job_name) (time() - kube_job_status_start_time < 26 * 3600)
+            expr: >-
+              max by (namespace, job_name) (kube_job_failed{condition="true"} > 0)
+              and on (namespace, job_name) kube_job_owner{owner_kind="CronJob", owner_name="postgres-backup"}
+              and on (namespace, job_name) (time() - kube_job_status_start_time < 26 * 3600)
+              unless on (namespace, job_name) (kube_job_status_start_time < on (namespace) group_left () max by (namespace) (kube_cronjob_status_last_successful_time{cronjob="postgres-backup"}))
             labels:
               severity: warning
             annotations:
