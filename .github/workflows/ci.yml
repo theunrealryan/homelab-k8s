@@ -289,4 +289,8 @@ jobs:
           gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$GITHUB_REPOSITORY" \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml" \
             --predicate-type "https://spdx.dev/Document/v${version#SPDX-}" --format json \
-            | jq -r '.[].verificationResult.statement | "\(.predicateType) \(.predicate.packages | length) pacotes"'
+            > sbom-verify.json
+          jq -e --arg t "https://spdx.dev/Document/v${version#SPDX-}" \
+            'length > 0 and all(.[]; .verificationResult.statement.predicateType == $t and (.verificationResult.statement.predicate.packages | length) > 0)' \
+            sbom-verify.json
+          jq -r '.[0].verificationResult.statement | "\(.predicateType) \(.predicate.packages | length) pacotes"' sbom-verify.json
