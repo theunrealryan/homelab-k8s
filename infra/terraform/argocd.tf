@@ -98,6 +98,18 @@ locals {
     "policy"                = ["poddisruptionbudgets"]
     "traefik.io"            = ["ingressroutes", "middlewares"]
   }
+  argocd_observed_resources = {
+    ""                 = ["endpoints", "pods"]
+    "apps"             = ["controllerrevisions", "replicasets"]
+    "batch"            = ["jobs"]
+    "cert-manager.io"  = ["certificaterequests"]
+    "discovery.k8s.io" = ["endpointslices"]
+  }
+  argocd_applied_resources = {
+    for group, resources in local.argocd_managed_resources :
+    group => sort(setsubtract(resources, lookup(local.argocd_observed_resources, group, [])))
+    if length(setsubtract(resources, lookup(local.argocd_observed_resources, group, []))) > 0
+  }
 }
 
 resource "kubernetes_role_v1" "argocd_controller" {
@@ -108,11 +120,20 @@ resource "kubernetes_role_v1" "argocd_controller" {
   }
 
   dynamic "rule" {
-    for_each = local.argocd_managed_resources
+    for_each = local.argocd_applied_resources
     content {
       api_groups = [rule.key]
       resources  = rule.value
       verbs      = ["get", "list", "watch", "create", "update", "patch", "delete"]
+    }
+  }
+
+  dynamic "rule" {
+    for_each = local.argocd_observed_resources
+    content {
+      api_groups = [rule.key]
+      resources  = rule.value
+      verbs      = ["get", "list", "watch"]
     }
   }
 }
