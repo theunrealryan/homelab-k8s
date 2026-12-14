@@ -21,6 +21,8 @@ cosign:
     validating: 25
     mutating: 25
 leasescleanup:
+  image:
+    version: sha256:c174a23536e69b71fd10836e9692161f7bd6f5caba5a334cb268345607354c11
   podSecurityContext:
     enabled: true
     allowPrivilegeEscalation: false
