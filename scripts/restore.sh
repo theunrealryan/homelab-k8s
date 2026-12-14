@@ -6,5 +6,25 @@ file="${2:?uso: restore.sh <namespace> <arquivo.dump> [contexto]}"
 ctx="${3:-k3d-homelab}"
 
 test -s "$file"
-kubectl exec -i -n "$ns" postgres-0 --context "$ctx" -- pg_restore -U postgres -d tasks --clean --if-exists --exit-on-error < "$file"
-kubectl exec -n "$ns" postgres-0 --context "$ctx" -- psql -U postgres -d tasks -tAc "select count(*) from tasks"
+
+if [ "$ns" = "tasks-prod" ] && [ "${CONFIRM:-}" != "tasks-prod" ]; then
+  read -r -p "restore com --clean apaga as tabelas do $ns; digite o namespace para seguir: " answer </dev/tty
+  [ "$answer" = "$ns" ] || { echo "cancelado" >&2; exit 1; }
+fi
+
+k() { kubectl --context "$ctx" -n "$ns" "$@"; }
+
+replicas=$(k get deploy tasks-api -o jsonpath='{.spec.replicas}')
+bring_back() {
+  k scale deploy/tasks-api --replicas="$replicas" >/dev/null
+  k rollout status deploy/tasks-api --timeout=180s >/dev/null
+  echo "tasks-api de volta com $replicas réplica(s)"
+}
+trap bring_back EXIT
+
+k scale deploy/tasks-api --replicas=0 >/dev/null
+k wait --for=delete pod -l app.kubernetes.io/name=tasks-api --timeout=90s >/dev/null 2>&1 || true
+echo "tasks-api parada durante o restore"
+
+k exec -i postgres-0 -- pg_restore -U postgres -d tasks --clean --if-exists --exit-on-error <"$file"
+k exec postgres-0 -- psql -U postgres -d tasks -tAc "select count(*) from tasks"

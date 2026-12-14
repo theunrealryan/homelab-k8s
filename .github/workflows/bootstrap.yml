@@ -1,0 +1,52 @@
+name: bootstrap
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/bootstrap.yml
+      - scripts/bootstrap.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bootstrap-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  K3D_VERSION: v5.9.0
+  TERRAFORM_VERSION: 1.17.3
+
+jobs:
+  from-scratch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - name: Install k3d
+        run: |
+          base="https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}"
+          dir="$(mktemp -d)"
+          curl -fsSL -o "$dir/k3d-linux-amd64" "$base/k3d-linux-amd64"
+          curl -fsSL -o "$dir/checksums.txt" "$base/checksums.txt"
+          (cd "$dir" && grep ' _dist/k3d-linux-amd64$' checksums.txt | sed 's# _dist/# #' | sha256sum -c -)
+          sudo install -m 0755 "$dir/k3d-linux-amd64" /usr/local/bin/k3d
+      - name: Bring everything up from an empty runner
+        env:
+          SYNC_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash scripts/bootstrap.sh
+      - name: Cluster state on failure
+        if: failure()
+        run: |
+          kubectl get pods -A --context k3d-homelab -o wide || true
+          kubectl get application tasks-prod -n argocd --context k3d-homelab -o yaml | tail -60 || true
+          kubectl get events -A --context k3d-homelab --sort-by=.lastTimestamp | tail -40 || true

@@ -33,10 +33,8 @@ export const options = {
     },
   },
   thresholds: {
-    "http_req_duration{phase:load}": ["p(95)>=0"],
-    "http_req_failed{phase:load}": ["rate>=0"],
-    "dropped_iterations{scenario:load}": ["count>=0"],
-    "non_2xx{phase:load}": ["count>=0"],
+    "http_req_duration{phase:load}": ["p(99)<300"],
+    "http_req_failed{phase:load}": ["rate<0.005"],
   },
   summaryTrendStats: ["med", "p(95)", "p(99)", "max"],
 };
