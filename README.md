@@ -480,10 +480,15 @@ Restore sem o cluster, num Postgres avulso (no Linux, `-v "$PWD/dr:/dr:ro"` no l
 ```bash
 mkdir -p dr
 age -d -i ~/.config/homelab-k8s/age-identity.txt -o dr/dev.dump ~/OneDrive/homelab-backups/tasks-dev/<ARQUIVO>.dump.age
-docker run -d --name dr-test -e POSTGRES_HOST_AUTH_METHOD=trust -v "$(cygpath -w "$PWD/dr"):/dr:ro" postgres:18.7
+img=$(grep -ho 'postgres:[^ ]*@sha256:[0-9a-f]*' k8s/base/postgres-statefulset.yaml)
+docker run -d --name dr-test -e POSTGRES_HOST_AUTH_METHOD=trust -v "$(cygpath -w "$PWD/dr"):/dr:ro" "$img"
 docker exec dr-test createdb -U postgres tasks
 MSYS_NO_PATHCONV=1 docker exec dr-test pg_restore -U postgres -d tasks --no-owner --no-acl --exit-on-error /dr/dev.dump
+docker rm -f dr-test
+rm -f dr/dev.dump && rmdir dr
 ```
+
+O `.gitignore` ignora `dr/`, `*.dump`, `*.age` e `homelab-ca.crt`, para um dump decifrado ou o certificado da CA não entrarem num commit por engano.
 
 Medido:
 

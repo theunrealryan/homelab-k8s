@@ -19,3 +19,7 @@ crash.log
 .vscode/
 .idea/
 backups/
+dr/
+*.dump
+*.age
+homelab-ca.crt
