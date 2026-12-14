@@ -19,8 +19,9 @@ Terraform com `ephemeral "random_password"` para as senhas dos papéis `tasks` e
 
 ## Consequências
 
-- O `kubectl apply -k` não remove o que saiu do overlay, então os Secrets `postgres-<hash>` ficaram no cluster até serem apagados à mão.
+- O `kubectl apply -k` não remove o que saiu do overlay, então os Secrets `postgres-<hash>` ficaram no cluster e a remoção é manual.
 - A troca de `postgres-<hash>` para `postgres` mudou o spec do StatefulSet e do Deployment e reiniciou Postgres e API. No dev, o `ALTER ROLE` dos dois papéis rodou antes do apply, com o valor lido do Secret novo por stdin. Depois do rollout o smoke passou, as senhas novas entraram e as antigas foram recusadas.
+- No prod, com backup antes, o mesmo procedimento rodou em sequência. Um `GET /ready` pelo Ingress a cada 200 ms ficou 27 s seguidos sem resposta 200 (39 respostas 503 e 6 timeouts de 2 s), começando 4 s depois do `ALTER ROLE`. O rollout de Postgres e API terminou 34 s depois do `ALTER ROLE`. Nas rotações seguintes o Secret não muda de nome e só a API reinicia.
 - O `pg_hba.conf` da imagem oficial aceita conexões por socket local e por `127.0.0.1` sem senha. Um teste de senha só vale conectando pelo IP do pod, que cai na regra `scram-sha-256`.
 - Sem hash no nome do Secret, a API não reinicia quando a senha muda. A rotação termina com `kubectl rollout restart`, e entre o `ALTER ROLE` e o restart as conexões novas da API falham.
 - O e2e do CI cria o Secret `postgres` com `kubectl create secret` e `openssl rand`.
