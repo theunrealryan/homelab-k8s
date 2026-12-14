@@ -61,6 +61,15 @@ variable "grafana_admin_password_revision" {
   default     = 1
 }
 
+variable "postgres_backup_password_revisions" {
+  description = "Revision of the backup role password per application namespace. Bumping one generates a new password, which then needs scripts/backup-role.sh in that namespace."
+  type        = map(number)
+  default = {
+    tasks-dev  = 1
+    tasks-prod = 1
+  }
+}
+
 variable "postgres_password_revisions" {
   description = "Postgres password revision per application namespace. The namespaces must exist before apply. Bumping one generates new passwords there, which then need ALTER ROLE and an API restart (see README)."
   type        = map(number)

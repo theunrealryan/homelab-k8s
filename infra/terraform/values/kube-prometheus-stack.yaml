@@ -71,6 +71,28 @@ additionalPrometheusRulesMap:
               severity: warning
             annotations:
               summary: "{{ $labels.namespace }}/{{ $labels.pod }} preso em CreateContainerError; rodar scripts/post-reboot.sh"
+      - name: backups
+        rules:
+          - alert: PostgresBackupTooOld
+            expr: time() - max by (namespace) (kube_cronjob_status_last_successful_time{cronjob="postgres-backup"}) > 26 * 3600
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Último backup bem-sucedido de {{ $labels.namespace }} tem mais de 26 h"
+          - alert: PostgresBackupNeverSucceeded
+            expr: max by (namespace) (time() - kube_cronjob_created{cronjob="postgres-backup"} > 26 * 3600) unless max by (namespace) (kube_cronjob_status_last_successful_time{cronjob="postgres-backup"})
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "O CronJob postgres-backup de {{ $labels.namespace }} existe há 26 h sem nenhum sucesso"
+          - alert: PostgresBackupJobFailed
+            expr: max by (namespace, job_name) (kube_job_failed{condition="true", job_name=~"postgres-backup-.*"}) > 0 and on (namespace, job_name) (time() - kube_job_status_start_time < 26 * 3600)
+            labels:
+              severity: warning
+            annotations:
+              summary: "Job de backup {{ $labels.namespace }}/{{ $labels.job_name }} falhou"
       - name: certificates
         rules:
           - alert: CertificateExpiringSoon
