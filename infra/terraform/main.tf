@@ -51,7 +51,21 @@ resource "helm_release" "kube_prometheus_stack" {
     grafana_admin_secret = kubernetes_secret_v1.grafana_admin.metadata[0].name
     loki_url             = "http://loki.${var.namespace}.svc:3100"
     node_exporter_ns     = kubernetes_namespace_v1.node_exporter.metadata[0].name
+    grafana_sidecar_role = kubernetes_role_v1.grafana_sidecar.metadata[0].name
   })]
+}
+
+resource "kubernetes_role_v1" "grafana_sidecar" {
+  metadata {
+    name      = "grafana-sidecar"
+    namespace = kubernetes_namespace_v1.monitoring.metadata[0].name
+  }
+
+  rule {
+    api_groups = [""]
+    resources  = ["configmaps"]
+    verbs      = ["get", "list", "watch"]
+  }
 }
 
 resource "helm_release" "loki" {
