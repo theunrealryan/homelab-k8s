@@ -233,32 +233,12 @@ O cluster usa as portas 8080, 8443 e 6550 do `127.0.0.1` e cerca de 5 GiB de mem
 ## Subir do zero
 
 ```bash
-k3d cluster create --config cluster/k3d.yaml
-kubectl apply -f k8s/overlays/dev/namespace.yaml -f k8s/overlays/prod/namespace.yaml --context k3d-homelab
-
-cd infra/terraform
-terraform init
-terraform plan -out=tfplan
-terraform apply tfplan
-cd ../..
-
-docker build -t tasks-api:dev app
-k3d image import tasks-api:dev -c homelab
-
-kubectl apply -k k8s/overlays/dev --context k3d-homelab
-kubectl -n tasks-dev rollout status deployment/tasks-api --context k3d-homelab
-kubectl -n tasks-dev rollout status statefulset/postgres --context k3d-homelab
-bash scripts/backup-role.sh tasks-dev
-
-kubectl get secret homelab-ca -n cert-manager --context k3d-homelab -o jsonpath='{.data.ca\.crt}' | base64 -d > homelab-ca.crt
-bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost homelab-ca.crt
-
-kubectl patch application tasks-prod -n argocd --context k3d-homelab --type merge \
-  -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"main","syncOptions":["ServerSideApply=true"]}}}'
-kubectl -n tasks-prod rollout status statefulset/postgres --context k3d-homelab
-bash scripts/backup-role.sh tasks-prod
-bash scripts/smoke.sh https://127.0.0.1:8443 tasks.localhost homelab-ca.crt
+bash scripts/bootstrap.sh
 ```
+
+O script faz, em ordem: cria o cluster com `cluster/k3d.yaml`, aplica os namespaces `tasks-dev` e `tasks-prod`, roda `terraform init`, `plan` e `apply`, constrói a imagem `tasks-api:dev` e importa no k3d, aplica o overlay dev, cria o papel de backup, roda o smoke do dev em HTTPS, sincroniza o prod pelo Argo CD no SHA de `origin/main` (ou `SYNC_REVISION`), espera o sync terminar, cria o papel de backup do prod e roda o smoke do prod. O certificado da CA usado pelo smoke fica num diretório temporário.
+
+O workflow `bootstrap` roda esse script num runner vazio do GitHub toda segunda-feira, a cada PR que muda o script ou o workflow, e sob demanda. Na primeira execução, o script terminou em 232 s: 31 s para o cluster, 123 s de Terraform (33 recursos), 37 s do dev e 41 s do sync e do smoke do prod.
 
 Os namespaces da aplicação vêm antes do Terraform porque ele grava o Secret `postgres` dentro deles e cria as Roles do Argo CD no `tasks-prod`. O Terraform também instala o Argo CD com o Application `tasks-prod`, sem sync automático: o prod só sobe no primeiro sync (ver [Argo CD](#argo-cd)). O Terraform vem antes do overlay porque o overlay inclui um `ServiceMonitor`, que depende das CRDs do Prometheus Operator.
 
@@ -636,6 +616,7 @@ Limites conhecidos: a API não tem autenticação, e o Grafana continua em HTTP.
 | `manifests` | Renderiza os dois overlays e valida com kubeconform (inclui o schema do `ServiceMonitor`); confere o label de verificação de imagem no namespace do prod e que o StatefulSet, o CronJob de backup e o serviço do CI usam a mesma imagem do Postgres. Também roda `promtool check rules` e os testes de regras de `tests/prometheus/` ([SLOs](#slos)), e o health check em Lua do PVC no CLI do Argo CD contra os manifestos de `tests/argocd-health/` e compara o status com o prefixo de cada arquivo. O Dependabot atualiza os manifests, mas não o `services` do workflow; quando ele sobe a imagem do `k8s/base`, este passo falha até o `ci.yml` acompanhar |
 | `terraform` | `fmt -check`, `init -backend=false` e `validate` |
 | `e2e` | Cria o cluster com o mesmo `cluster/k3d.yaml`, importa a imagem, aplica o overlay dev sem o component de TLS (o e2e fica em HTTP, sem cert-manager), roda o `smoke.sh` e depois 30 s de carga a 50 req/s com k6 (`loadtest/ci.js`), tudo pelo Traefik. O job falha se mais de 1% das requisições der erro ou se o k6 descartar iterações; a latência sai no log só como informação |
+| `bootstrap` (workflow separado) | Toda segunda-feira, sob demanda e em PR que muda `scripts/bootstrap.sh`: sobe tudo do zero num runner vazio com o `bootstrap.sh` e falha se o sync do prod ou um dos smokes falhar. Em falha, imprime pods, o Application e os eventos |
 | `image` | Só na `main`: build e push no GHCR com a tag `sha-<SHA>` e SBOM, depois scan com Trivy do digest que foi publicado. Sem permissão de OIDC |
 | `attest` | Só depois do `image` passar: atestado de proveniência do digest escaneado e `gh attestation verify` com o mesmo repositório e workflow que a promoção confere. Uma imagem reprovada no scan fica no GHCR sem atestado, e o policy-controller do prod a recusa |
 
