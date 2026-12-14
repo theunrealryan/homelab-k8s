@@ -44,3 +44,9 @@ configs:
       config:
         tlsClientConfig:
           insecure: false
+
+controller:
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true

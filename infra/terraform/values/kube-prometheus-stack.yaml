@@ -158,6 +158,36 @@ additionalPrometheusRulesMap:
               severity: warning
             annotations:
               summary: "Certificado {{ $labels.namespace }}/{{ $labels.name }} vence em menos de 20 dias; o cert-manager deveria ter renovado aos 30"
+          - alert: CertManagerMetricsAbsent
+            expr: absent(certmanager_certificate_expiration_timestamp_seconds)
+            for: 15m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Prometheus sem métricas de certificado do cert-manager; o CertificateExpiringSoon não consegue disparar"
+      - name: argocd
+        rules:
+          - alert: ArgoAppOutOfSync
+            expr: max by (name) (argocd_app_info{sync_status!="Synced"}) == 1
+            for: 1h
+            labels:
+              severity: warning
+            annotations:
+              summary: "Application {{ $labels.name }} diferente da main há mais de 1 h; falta o sync manual ou alguém mudou o cluster à mão"
+          - alert: ArgoAppUnhealthy
+            expr: max by (name, health_status) (argocd_app_info{health_status!~"Healthy|Progressing"}) == 1
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Application {{ $labels.name }} com saúde {{ $labels.health_status }} há 10 min"
+          - alert: ArgoMetricsAbsent
+            expr: absent(argocd_app_info)
+            for: 15m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Prometheus sem métricas do Argo CD; os alertas de sync e saúde do prod não conseguem disparar"
   tasks-api:
     groups:
       - name: tasks-api
