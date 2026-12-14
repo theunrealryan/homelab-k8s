@@ -61,6 +61,92 @@ flowchart LR
   GHCR -.->|pull| APROD
 ```
 
+### Diagrama de arquitetura
+
+O fluxograma acima segue uma requisição e a imagem até o cluster. O diagrama abaixo mostra onde cada peça roda: os containers do k3d, os namespaces, os objetos de cada um, os volumes e quem cria cada parte (Terraform ou Kustomize). `tasks-dev` e `tasks-prod` saem da mesma `base`; as diferenças estão marcadas no próprio bloco.
+
+```mermaid
+flowchart TB
+  user["curl / navegador<br/>*.localhost"]
+  ops["Você no host<br/>kubectl apply -k · terraform apply"]
+
+  subgraph gha["GitHub Actions (ci.yml)"]
+    ci["app · manifests · terraform · e2e<br/>image: Trivy, SBOM e atestado"]
+  end
+  ghcr[("GHCR<br/>tasks-api:sha-SHA do commit")]
+
+  subgraph host["Docker no host"]
+    lb["Load balancer do k3d<br/>127.0.0.1:8080 → :80"]
+    kapi["API do Kubernetes<br/>127.0.0.1:6550"]
+
+    subgraph k3s["K3s 'homelab': server-0 + agent-0 + agent-1 · Secrets cifrados no datastore"]
+
+      subgraph kube["kube-system (embutido no K3s)"]
+        traefik["Traefik<br/>Ingress controller"]
+        coredns["CoreDNS"]
+        lp["local-path<br/>provisioner"]
+      end
+
+      subgraph app["tasks-dev / tasks-prod · PSS restricted · NetworkPolicy default-deny"]
+        ing["Ingress tasks-api<br/>tasks.dev.localhost / tasks.localhost<br/>+ Middleware rate limit 400 req/s"]
+        svcapi["Service tasks-api<br/>:80 http · :9100 metrics"]
+        dep["Deployment tasks-api<br/>initContainer migrate + gunicorn :5000<br/>dev: 1 réplica · prod: HPA 2 a 4 + PDB"]
+        cm["ConfigMap tasks-api<br/>PGHOST, PGUSER, PGDATABASE"]
+        sec["Secret postgres<br/>password · superuser-password"]
+        svcpg["Service postgres<br/>headless :5432"]
+        pg["StatefulSet postgres<br/>Postgres 18 · initdb cria o papel tasks"]
+        pvc[("PVC data<br/>dev 1 Gi · prod 2 Gi")]
+        sm["ServiceMonitor tasks-api"]
+      end
+
+      subgraph mon["monitoring (Terraform + Helm)"]
+        prom["Prometheus<br/>kube-prometheus-stack · retenção 3 d"]
+        prompvc[("PVC 5 Gi")]
+        graf["Grafana<br/>grafana.localhost · dashboard Tasks API"]
+        loki["Loki monolítico<br/>filesystem · retenção 72 h"]
+        lokipvc[("PVC 5 Gi")]
+        alloy["Grafana Alloy<br/>Deployment, 1 réplica"]
+      end
+    end
+  end
+
+  user --> lb --> traefik
+  traefik -->|"Host: tasks.*"| ing --> svcapi --> dep
+  traefik -->|"Host: grafana.localhost"| graf
+  dep -->|"SQL :5432, papel tasks"| svcpg --> pg --> pvc
+  dep -.->|"DNS :53"| coredns
+  cm -.-> dep
+  sec -.-> dep
+  sec -.-> pg
+  lp -.->|"provisiona"| pvc
+  lp -.-> prompvc
+  lp -.-> lokipvc
+
+  sm -.->|"descoberta"| prom
+  prom -->|"scrape :9100"| svcapi
+  prom -->|"PodMonitor :metrics"| traefik
+  prom --> prompvc
+  alloy -->|"lê logs dos pods"| kapi
+  alloy -->|"push"| loki --> lokipvc
+  graf --> prom
+  graf --> loki
+
+  ops -->|"kubectl apply -k overlays/dev ou prod"| kapi
+  ops -->|"terraform: charts, NetworkPolicies do monitoring,<br/>Secrets do Grafana e do Postgres"| kapi
+  ops -.->|"dev: docker build + k3d image import"| dep
+  ci -->|"push na main"| ghcr
+  ghcr -.->|"prod: pull por tag@digest"| dep
+```
+
+| Camada | O que roda ali | Quem cria |
+| --- | --- | --- |
+| Host | Containers do k3d (1 server, 2 agents, load balancer); portas 8080 e 6550 só em `127.0.0.1` | `k3d cluster create --config cluster/k3d.yaml` |
+| `kube-system` | Traefik, CoreDNS e o provisionador local-path, que já vêm no K3s | K3s |
+| `tasks-dev` e `tasks-prod` | API, Postgres, Ingress, Middleware, NetworkPolicies, ServiceMonitor; no prod, HPA e PDB | `kubectl apply -k k8s/overlays/<ambiente>` |
+| Secret `postgres` | Senhas dos papéis `tasks` e `postgres`, em campo *write-only* | Terraform (`app-secrets.tf`) |
+| `monitoring` | Prometheus, Grafana, Loki, Alloy, alertas, NetworkPolicies e o dashboard | Terraform (`main.tf`) |
+| Fora do cluster | CI no GitHub Actions e a imagem no GHCR | `.github/workflows/ci.yml` |
+
 ## Escolhas
 
 | Componente | Escolha | Por quê |
