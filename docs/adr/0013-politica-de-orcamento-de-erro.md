@@ -33,6 +33,7 @@ O Prometheus guarda 3 dias, então o orçamento restante do mês não é calcula
 ## Consequências
 
 - O congelamento é uma regra de operação, não um bloqueio técnico. O sync do prod já é manual ([ADR 0008](0008-argo-cd-so-no-prod-com-sync-manual.md)), e nenhum alerta impede o sync.
+- A meta de latência tinha sido conferida contra uma rodada só. Nas cinco rodadas seguintes a 300 req/s, o p99 do k6 passou de 300 ms em três, e o `BurnSlow` de latência disparou. Daqui em diante, a conferência de uma meta usa a mediana de cinco rodadas ([HPA sob carga](../../README.md#cinco-rodadas-com-o-liveness-atual)).
 - A queda simulada de 14/12/2026 (API do prod em zero réplicas a 20 req/s) é o tipo de teste que fica fora do congelamento: ela está registrada no README com horário e resultado.
 
 Reversão: retirar esta ADR. Os alertas e as regras de gravação continuam iguais.
