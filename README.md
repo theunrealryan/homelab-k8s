@@ -196,7 +196,7 @@ flowchart TB
 │  ├─ components/tls        # Certificate, Ingress no websecure e redirect de HTTP (precisa do cert-manager)
 │  └─ overlays/{dev,prod}   # Namespace, imagem, HPA e PDB (prod)
 ├─ loadtest/                # Scripts do k6
-├─ scripts/                 # smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, backup-role.sh e post-reboot.sh
+├─ scripts/                 # smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, backup-role.sh, offsite-backup.sh e post-reboot.sh
 └─ .github/                 # CI e Dependabot
 ```
 
@@ -411,6 +411,41 @@ bash scripts/restore.sh $ns "backups/$(basename $f)"
 
 No `tasks-dev`, o dump mais recente do PVC, copiado assim, voltou com as 6 tarefas, e o smoke passou em seguida.
 
+### Cópia fora do cluster
+
+O PVC fica no disco do notebook, junto com o banco. `scripts/offsite-backup.sh` roda no host, fora do cluster ([ADR 0012](docs/adr/0012-copia-do-backup-fora-do-cluster-com-age.md)). Ele copia por `docker cp` os dumps que ainda não estão no destino, cifra cada um com [age](https://age-encryption.org) para uma chave pública e grava em `OFFSITE_DIR`. O `terraform.tfstate` vai junto, também cifrado, só quando o hash muda. Ficam os 14 mais recentes de cada tipo. Nenhuma credencial entra no cluster: o destino é uma pasta local que o cliente do OneDrive sincroniza.
+
+```bash
+age-keygen -o ~/.config/homelab-k8s/age-identity.txt
+age-keygen -y ~/.config/homelab-k8s/age-identity.txt > ~/.config/homelab-k8s/age-recipient.txt
+OFFSITE_DIR=~/OneDrive/homelab-backups bash scripts/offsite-backup.sh
+```
+
+A chave privada fica fora do repositório e da pasta sincronizada, com ACL só para o usuário. Sem uma cópia dela fora do notebook, os arquivos do OneDrive não servem para nada se o notebook se perder.
+
+No Windows, uma tarefa agendada roda o script todo dia às 21h30, meia hora depois do CronJob, e só com o usuário logado e o Docker de pé. A tarefa chama um wrapper local que exporta `OFFSITE_DIR` e o caminho do `age` e manda a saída para `task-output.log`:
+
+```bash
+MSYS_NO_PATHCONV=1 schtasks /Create /TN homelab-offsite-backup /SC DAILY /ST 21:30 /TR "\"C:\Program Files\Git\bin\bash.exe\" -l \"<WRAPPER>\"" /F
+```
+
+Restore sem o cluster, num Postgres avulso (no Linux, `-v "$PWD/dr:/dr:ro"` no lugar do `cygpath`):
+
+```bash
+mkdir -p dr
+age -d -i ~/.config/homelab-k8s/age-identity.txt -o dr/dev.dump ~/OneDrive/homelab-backups/tasks-dev/<ARQUIVO>.dump.age
+docker run -d --name dr-test -e POSTGRES_HOST_AUTH_METHOD=trust -v "$(cygpath -w "$PWD/dr"):/dr:ro" postgres:18.7
+docker exec dr-test createdb -U postgres tasks
+MSYS_NO_PATHCONV=1 docker exec dr-test pg_restore -U postgres -d tasks --no-owner --no-acl --exit-on-error /dr/dev.dump
+```
+
+Medido:
+
+- A primeira execução cifrou 3 dumps (2 do dev, 1 do prod), de 3,5 KB cada, em arquivos `.age` de cerca de 5,2 KB. A segunda não copiou nada.
+- A tarefa agendada, disparada com `schtasks /Run`, terminou com resultado 0.
+- O dump do dev, decifrado do OneDrive, foi restaurado num container avulso em 6 s, contando a subida do Postgres. Voltou com 6 tarefas e id máximo 13, os mesmos números do banco vivo.
+- O state decifrado teve o mesmo sha256 do original.
+
 Medido:
 
 - No dev, os dois primeiros jobs falharam com `Connection refused`. A NetworkPolicy libera o pod do backup, mas o kube-router ainda não tinha o IP do pod novo quando a primeira conexão saiu. O script agora tenta o `pg_isready` até 30 vezes, com 1 s entre as tentativas; no job seguinte, bastou 1 nova tentativa.
@@ -619,10 +654,10 @@ Coisas que quebraram durante a montagem e como ficaram resolvidas:
 | [0009](docs/adr/0009-tls-com-ca-local-na-porta-8443.md) | TLS com CA local do cert-manager na porta 8443 |
 | [0010](docs/adr/0010-verificacao-de-imagem-no-prod.md) | Verificação de proveniência da imagem no prod com o policy-controller |
 | [0011](docs/adr/0011-backup-agendado-com-restore-verificado.md) | Backup agendado com restore verificado no próprio job |
+| [0012](docs/adr/0012-copia-do-backup-fora-do-cluster-com-age.md) | Cópia do backup fora do cluster, cifrada com age, por tarefa do Windows |
 
 ## Próximos passos
 
-- Cópia do backup fora do cluster.
 - Um cluster instalado com kubeadm, para praticar o *bootstrap* do control plane.
 
 ## Licença
