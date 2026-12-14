@@ -6,10 +6,6 @@ resources:
   - ../../base
 components:
   - ../../components/monitoring
-secretGenerator:
-  - name: postgres
-    envs:
-      - postgres.env
 images:
   - name: tasks-api
     newName: tasks-api

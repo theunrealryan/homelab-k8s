@@ -73,7 +73,7 @@ flowchart LR
 | Logs | Loki monolítico + Grafana Alloy | O Promtail chegou ao fim de vida em mar/2026; o Alloy lê os logs pela API do Kubernetes |
 | Banco | Postgres 18 em `StatefulSet` com PVC | Resolve o estado em memória da versão Swarm ([ADR 0002](docs/adr/0002-postgres-em-statefulset-sem-operador.md)) |
 | Imagem | GHCR, tag pelo SHA do commit, com SBOM e proveniência assinada | Rollback aponta para uma versão exata e verificável |
-| Segredos | `secretGenerator` lendo `postgres.env`, que fica fora do Git; Secrets cifrados no datastore do K3s | Nenhuma senha versionada; a senha do Grafana é gerada pelo Terraform como valor efêmero e gravada num Secret por um campo *write-only*, então não fica no state |
+| Segredos | Senhas do Postgres e do Grafana geradas pelo Terraform como valor efêmero e gravadas em Secrets por campo *write-only*; Secrets cifrados no datastore do K3s | Nenhuma senha no Git nem no state do Terraform ([ADR 0007](docs/adr/0007-senhas-do-postgres-pelo-terraform-write-only.md)) |
 
 ## Estrutura
 
@@ -128,6 +128,7 @@ O cluster usa as portas 8080 e 6550 do `127.0.0.1` e cerca de 3,5 GiB de memóri
 
 ```bash
 k3d cluster create --config cluster/k3d.yaml
+kubectl apply -f k8s/overlays/dev/namespace.yaml -f k8s/overlays/prod/namespace.yaml --context k3d-homelab
 
 cd infra/terraform
 terraform init
@@ -138,17 +139,13 @@ cd ../..
 docker build -t tasks-api:dev app
 k3d image import tasks-api:dev -c homelab
 
-env_file=k8s/overlays/dev/postgres.env
-[ -f "$env_file" ] || printf 'password=%s\nsuperuser-password=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 16)" > "$env_file"
 kubectl apply -k k8s/overlays/dev --context k3d-homelab
 kubectl -n tasks-dev rollout status deployment/tasks-api --context k3d-homelab
 
 bash scripts/smoke.sh http://127.0.0.1:8080 tasks.dev.localhost
 ```
 
-O Terraform vem antes da aplicação porque o overlay inclui um `ServiceMonitor`, que depende das CRDs do Prometheus Operator.
-
-O `postgres.env` só é criado se ainda não existir. O Postgres grava a senha na primeira inicialização do volume; gerar outra depois deixa o Secret diferente do banco e a API sem acesso.
+Os namespaces da aplicação vêm antes do Terraform porque ele grava o Secret `postgres` dentro deles. O Terraform vem antes do overlay porque o overlay inclui um `ServiceMonitor`, que depende das CRDs do Prometheus Operator.
 
 Os hosts `*.localhost` resolvem para `127.0.0.1` em navegadores e no curl. Se algum cliente não resolver, mande o host no cabeçalho: `curl -H 'Host: tasks.dev.localhost' http://127.0.0.1:8080/tasks`.
 
@@ -170,8 +167,6 @@ Os dois ambientes vivem no mesmo cluster, em namespaces separados ([ADR 0003](do
 5. Aplicar o prod:
 
 ```bash
-env_file=k8s/overlays/prod/postgres.env
-[ -f "$env_file" ] || printf 'password=%s\nsuperuser-password=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 16)" > "$env_file"
 kubectl apply -k k8s/overlays/prod --context k3d-homelab
 kubectl -n tasks-prod rollout status deployment/tasks-api --context k3d-homelab
 bash scripts/smoke.sh http://127.0.0.1:8080 tasks.localhost
@@ -191,6 +186,34 @@ bash scripts/restore.sh tasks-prod backups/tasks-prod-<DATA>.dump
 O dump preserva o dono das tabelas, então o papel `tasks` precisa existir no destino. Num volume novo, o initdb do Postgres cria esse papel antes do restore.
 
 Teste no `tasks-dev`: 3 tarefas criadas, dump de 2,5 KB, as 3 apagadas pela API, restore. As 3 voltaram com os mesmos ids, a tabela continuou com dono `tasks` e a tarefa criada em seguida recebeu o id 5, o que mostra que a sequência também foi restaurada.
+
+## Senhas do Postgres
+
+O Terraform gera as senhas dos papéis `tasks` e `postgres` de cada ambiente e grava no Secret `postgres` do namespace por campo *write-only* ([ADR 0007](docs/adr/0007-senhas-do-postgres-pelo-terraform-write-only.md)). O initdb usa as senhas só na primeira inicialização do volume, então trocar a senha exige mudar os papéis no banco.
+
+Para trocar as senhas de um ambiente:
+
+1. Subir o número do ambiente em `postgres_password_revisions` (`infra/terraform/variables.tf`), abrir PR e, depois do merge, rodar `terraform apply`.
+2. Aplicar as senhas novas nos papéis e reiniciar a API no mesmo bloco. O valor sai do Secret e entra no `psql` por stdin, sem aparecer na tela. O `SET log_min_error_statement` evita que um `ALTER ROLE` com erro grave a senha no log do Postgres. Entre o `ALTER ROLE` e o fim do rollout, as conexões novas da API falham e o `/ready` responde 503.
+
+```bash
+ns=tasks-dev
+{ printf '%s\n' "SET log_min_error_statement = panic;"
+  kubectl get secret postgres -n "$ns" --context k3d-homelab -o go-template='\set app {{index .data "password" | base64decode}}{{"\n"}}\set su {{index .data "superuser-password" | base64decode}}{{"\n"}}'
+  printf '%s\n' "ALTER ROLE tasks PASSWORD :'app';" "ALTER ROLE postgres PASSWORD :'su';"
+} | kubectl exec -i -n "$ns" postgres-0 --context k3d-homelab -- psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres >/dev/null &&
+kubectl rollout restart deployment/tasks-api -n "$ns" --context k3d-homelab &&
+kubectl rollout status deployment/tasks-api -n "$ns" --context k3d-homelab
+```
+
+3. Rodar o `smoke.sh` do ambiente.
+
+O `pg_hba.conf` da imagem aceita conexões locais e por `127.0.0.1` sem senha. Para conferir a senha do Secret, conecte pelo IP do pod:
+
+```bash
+kubectl get secret postgres -n "$ns" --context k3d-homelab -o go-template='{{index .data "password" | base64decode}}' |
+  kubectl exec -i -n "$ns" postgres-0 --context k3d-homelab -- sh -c 'read -r p || true; PGPASSWORD="$p" psql -X -h "$(hostname -i)" -U tasks -d tasks -tAc "select current_user"'
+```
 
 ## Observabilidade
 
@@ -223,7 +246,7 @@ sum by (url_rule, method) (rate(flask_http_request_duration_seconds_count{namesp
 | Entrada | *Rate limit* no Traefik (`Middleware` `tasks-api-ratelimit`): média de 400 req/s com *burst* de 200 por host; o excedente recebe 429. O load balancer do k3d repassa a conexão em L4 e esconde o IP do cliente, então o limite vale para o tráfego somado de cada ambiente e não segura um cliente que varie o `Host` (maiúsculas ou porta abrem outro balde). Em 3 rodadas de 10 s a 800 req/s no dev, passaram 4.197, 4.201 e 4.193 requisições (400 × 10 + 200) e o resto voltou 429; a 300 req/s, a taxa do teste de HPA, nenhum 429 em 3 rodadas |
 | Banco | A API conecta com o papel `tasks`, sem superuser e dono apenas do banco `tasks` |
 | Aplicação | SQL parametrizado, validação de entrada, limite de 16 KiB por requisição, erros de banco viram 503 sem detalhe interno, métricas fora do Ingress |
-| Segredos | Nenhuma senha no Git (`postgres.env` e state do Terraform no `.gitignore`); Secrets cifrados no datastore do K3s (`--secrets-encryption`) |
+| Segredos | Nenhuma senha no Git nem no state do Terraform (campos *write-only*); Secrets cifrados no datastore do K3s (`--secrets-encryption`) |
 | Imagem | Base fixada por digest, sem pip no runtime, Trivy bloqueia o push com vulnerabilidade HIGH ou CRITICAL que tenha correção, SBOM e proveniência SLSA assinada via Sigstore |
 | Repositório | Actions fixadas por SHA, `GITHUB_TOKEN` só leitura fora do job de imagem, Dependabot, CodeQL, secret scanning com push protection e `main` protegida |
 
@@ -257,7 +280,7 @@ Os binários baixados no CI (k3d e kubeconform) são conferidos por sha256.
 | `deploy.labels` do Traefik | `Ingress` com `ingressClassName: traefik` |
 | *Overlay network* compartilhada | DNS de `Service` e NetworkPolicies com bloqueio de entrada e saída por padrão |
 | `healthcheck` | `livenessProbe` em `/health` e `readinessProbe` em `/ready` |
-| Docker secrets | `Secret` gerado pelo Kustomize a partir de arquivo fora do Git |
+| Docker secrets | `Secret` gravado pelo Terraform com senha gerada no apply |
 | `docker stack deploy` por SSH | `kubectl apply -k` por ambiente |
 | Tarefas em memória | Postgres com volume persistente |
 | Tag `latest` | Tag pelo SHA do commit |
@@ -332,12 +355,12 @@ Coisas que quebraram durante a montagem e como ficaram resolvidas:
 | [0004](docs/adr/0004-hpa-por-cpu-sem-limite-de-cpu.md) | HPA por CPU, sem limite de CPU |
 | [0005](docs/adr/0005-migrations-em-initcontainer.md) | Migrations em initContainer |
 | [0006](docs/adr/0006-rate-limit-global-por-host.md) | Rate limit global por host no Traefik |
+| [0007](docs/adr/0007-senhas-do-postgres-pelo-terraform-write-only.md) | Senhas do Postgres pelo Terraform em campo *write-only* |
 
 ## Próximos passos
 
 - GitOps com Argo CD no lugar do `kubectl apply` manual.
 - Backup agendado (CronJob) com cópia fora do cluster.
-- Segredos cifrados no Git (SOPS ou Sealed Secrets).
 - TLS com cert-manager.
 - Um cluster instalado com kubeadm, para praticar o *bootstrap* do control plane.
 

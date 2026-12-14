@@ -8,10 +8,6 @@ resources:
   - pdb.yaml
 components:
   - ../../components/monitoring
-secretGenerator:
-  - name: postgres
-    envs:
-      - postgres.env
 images:
   - name: tasks-api
     newName: ghcr.io/theunrealryan/homelab-k8s/tasks-api

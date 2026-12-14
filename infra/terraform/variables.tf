@@ -41,3 +41,12 @@ variable "grafana_admin_password_revision" {
   type        = number
   default     = 1
 }
+
+variable "postgres_password_revisions" {
+  description = "Postgres password revision per application namespace. The namespaces must exist before apply. Bumping one generates new passwords there, which then need ALTER ROLE and an API restart (see README)."
+  type        = map(number)
+  default = {
+    tasks-dev  = 1
+    tasks-prod = 1
+  }
+}
