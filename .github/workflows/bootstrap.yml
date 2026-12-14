@@ -17,8 +17,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # renovate: datasource=github-releases depName=k3d-io/k3d
   K3D_VERSION: v5.9.0
   K3D_SHA256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
+  # renovate: datasource=github-releases depName=hashicorp/terraform
   TERRAFORM_VERSION: 1.17.3
 
 jobs:
