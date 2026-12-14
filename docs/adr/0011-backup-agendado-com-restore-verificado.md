@@ -28,6 +28,7 @@ O backup era manual (`scripts/backup.sh`), e o restore só tinha sido testado um
 - O kube-router demora para incluir o IP de um pod novo nas regras da NetworkPolicy. As duas primeiras execuções falharam com `Connection refused`, e o script passou a esperar o `pg_isready`.
 - O papel `backup` não escreve nem cria objetos (testado com `INSERT` e `CREATE TABLE`).
 - 500 mil linhas: dump de 14,6 MB e restore verificado em 4 s.
+- O Postgres efêmero do restore roda num `emptyDir` de 512 MiB, com limite de memória de 512 MiB no container. O banco restaurado precisa caber nesse volume, que é menor que o PVC de 2 GiB do prod; quando o banco crescer perto disso, o `sizeLimit` sobe junto.
 - O dump fica no mesmo cluster e no mesmo disco do banco. O backup protege contra erro lógico e contra perder o volume do Postgres, mas não contra perder o notebook. A cópia externa ficou para quando houvesse destino fora dele e foi feita na [ADR 0012](0012-copia-do-backup-fora-do-cluster-com-age.md).
 - Com o notebook desligado às 21h, a rodada do dia se perde, e o alerta de 26 h avisa.
 
