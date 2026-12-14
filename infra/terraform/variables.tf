@@ -90,3 +90,9 @@ variable "argocd_repo_url" {
   type        = string
   default     = "https://github.com/theunrealryan/homelab-k8s.git"
 }
+
+variable "alert_sink_image" {
+  description = "Image of the webhook receiver that logs Alertmanager notifications. Same Python base as the API, pinned by digest."
+  type        = string
+  default     = "python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"
+}

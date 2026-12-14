@@ -78,8 +78,10 @@ resource "kubernetes_config_map_v1" "tasks_api_dashboard" {
 
 locals {
   monitoring_policies = {
-    loki       = ["alloy", "grafana", "prometheus", "loki"]
-    prometheus = ["grafana", "prometheus"]
+    loki         = ["alloy", "grafana", "prometheus", "loki"]
+    prometheus   = ["grafana", "prometheus"]
+    alertmanager = ["grafana", "prometheus", "alertmanager"]
+    alert-sink   = ["alertmanager"]
   }
 }
 
