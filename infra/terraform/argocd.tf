@@ -81,6 +81,18 @@ resource "helm_release" "argocd_apps" {
 
 locals {
   argocd_managed_namespace = "tasks-prod"
+  argocd_managed_resources = {
+    ""                      = ["configmaps", "endpoints", "persistentvolumeclaims", "pods", "services"]
+    "apps"                  = ["controllerrevisions", "deployments", "replicasets", "statefulsets"]
+    "autoscaling"           = ["horizontalpodautoscalers"]
+    "batch"                 = ["cronjobs", "jobs"]
+    "cert-manager.io"       = ["certificaterequests", "certificates"]
+    "discovery.k8s.io"      = ["endpointslices"]
+    "monitoring.coreos.com" = ["servicemonitors"]
+    "networking.k8s.io"     = ["ingresses", "networkpolicies"]
+    "policy"                = ["poddisruptionbudgets"]
+    "traefik.io"            = ["ingressroutes", "middlewares"]
+  }
 }
 
 resource "kubernetes_role_v1" "argocd_controller" {
@@ -90,10 +102,13 @@ resource "kubernetes_role_v1" "argocd_controller" {
     labels    = { "app.kubernetes.io/managed-by" = "terraform" }
   }
 
-  rule {
-    api_groups = ["*"]
-    resources  = ["*"]
-    verbs      = ["*"]
+  dynamic "rule" {
+    for_each = local.argocd_managed_resources
+    content {
+      api_groups = [rule.key]
+      resources  = rule.value
+      verbs      = ["get", "list", "watch", "create", "update", "patch", "delete"]
+    }
   }
 }
 
@@ -125,18 +140,7 @@ resource "kubernetes_role_v1" "argocd_server" {
   }
 
   dynamic "rule" {
-    for_each = {
-      ""                      = ["configmaps", "endpoints", "persistentvolumeclaims", "pods", "services"]
-      "apps"                  = ["controllerrevisions", "deployments", "replicasets", "statefulsets"]
-      "autoscaling"           = ["horizontalpodautoscalers"]
-      "batch"                 = ["cronjobs", "jobs"]
-      "cert-manager.io"       = ["certificaterequests", "certificates"]
-      "discovery.k8s.io"      = ["endpointslices"]
-      "monitoring.coreos.com" = ["servicemonitors"]
-      "networking.k8s.io"     = ["ingresses", "networkpolicies"]
-      "policy"                = ["poddisruptionbudgets"]
-      "traefik.io"            = ["ingressroutes", "middlewares"]
-    }
+    for_each = local.argocd_managed_resources
     content {
       api_groups = [rule.key]
       resources  = rule.value

@@ -14,6 +14,7 @@ configs:
     admin.enabled: true
     users.anonymous.enabled: false
     exec.enabled: false
+    resource.respectRBAC: normal
     resource.customizations.health.PersistentVolumeClaim: |
       hs = {}
       if obj.status ~= nil and obj.status.phase == "Bound" then
