@@ -76,6 +76,10 @@ jobs:
           imgs=$(grep -ho 'postgres:[^ ]*@sha256:[0-9a-f]*' k8s/base/*.yaml .github/workflows/ci.yml | sort -u)
           echo "$imgs"
           test "$(echo "$imgs" | wc -l)" -eq 1
+      - name: Alertmanager config passes amtool
+        run: |
+          yq '.alertmanager.config' infra/terraform/values/kube-prometheus-stack.yaml > "$RUNNER_TEMP/am.yml"
+          docker run --rm -v "$RUNNER_TEMP/am.yml:/am.yml:ro" --entrypoint amtool quay.io/prometheus/alertmanager:v0.35.1@sha256:03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09 check-config /am.yml
       - name: Prod namespace opts into image verification
         run: yq -e '.metadata.labels."policy.sigstore.dev/include" == "true"' k8s/overlays/prod/namespace.yaml
       - name: Argo CD health Lua returns the expected status for each fixture
