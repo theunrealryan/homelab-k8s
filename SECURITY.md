@@ -16,3 +16,4 @@ Este é um homelab de portfólio, mantido por uma pessoa. Não há SLA de respos
 - O atestado de proveniência SLSA e um SBOM SPDX gerado pelo syft são assinados via Sigstore pelo workflow de CI e conferidos com `gh attestation verify`. O SBOM assinado fica no armazenamento de atestados do GitHub, fora do registry, para não pesar na verificação de admissão do prod. O SBOM do BuildKit também fica no registry, sem assinatura.
 - No `tasks-prod`, a imagem da API só entra com esse atestado; o Postgres só entra com o digest fixado nos manifestos.
 - Actions do CI fixadas por SHA e dependências atualizadas pelo Dependabot.
+- As dependências Python da API, diretas e transitivas, ficam fixadas com hash em `app/requirements.txt` (gerado a partir de `app/requirements.in`); o build usa `--require-hashes --no-deps`.
