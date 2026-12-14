@@ -304,7 +304,7 @@ O Terraform ocupa 347 dos 552 s. O dump do prod tinha 0 tarefas, então o restor
 
 | | Valor |
 | --- | --- |
-| Perda máxima de dados (RPO) | Meta de 24 h, quando as duas rodadas diárias acontecem: o CronJob às 21h e a cópia cifrada às 21h30, que só roda com o usuário logado e o Docker de pé. O cluster alerta quando o último dump tem mais de 26 h ([Backup agendado](#backup-agendado)). A cópia fora do notebook não tem alerta; a idade dela está no `last-success` da pasta sincronizada |
+| Perda máxima de dados (RPO) | Meta de 24 h, quando as duas rodadas diárias acontecem: o CronJob às 21h e a cópia cifrada às 21h30, que só roda com o usuário logado e o Docker de pé. O cluster alerta quando o último dump tem mais de 26 h ([Backup agendado](#backup-agendado)). A cópia fora do notebook tem o mesmo limite de 26 h, por uma métrica que o script grava no node-exporter ([Cópia fora do cluster](#cópia-fora-do-cluster)) |
 | Tempo medido para reconstruir tudo com restore | 552 s, com os passos manuais acima |
 
 ## Promover de dev para prod
@@ -482,6 +482,8 @@ Sem uma cópia da chave fora do notebook, os arquivos do OneDrive não servem pa
 
 Uma falha num namespace (PVC ausente, container do nó parado) não impede os outros nem o state: o script registra `falha em <ns>` no log, termina com código 1 e não atualiza o `last-success`. Arquivos `.partial` de uma rodada interrompida são apagados na seguinte.
 
+Ao fim de uma rodada sem falhas, o script grava o horário em `/var/lib/node-exporter/textfile/offsite_backup.prom`, dentro do container do nó (`METRICS_NODE`, padrão `k3d-homelab-server-0`). A escrita vai para um arquivo temporário e termina num `mv`, para o coletor nunca ler um arquivo pela metade. O node-exporter lê o diretório pelo coletor textfile, montado por `hostPath` só de leitura. Duas regras do grupo `backups` usam a série: `OffsiteBackupTooOld`, quando o último sucesso passa de 26 h, e `OffsiteBackupMetricAbsent`, quando a série some por 1 h ([runbook](docs/runbooks/backup.md#offsitebackuptooold)). O arquivo vive no container do nó e some quando o cluster é recriado; rodar a tarefa à mão logo depois evita o segundo alerta. Se a cópia terminar e só a escrita da métrica falhar, o script registra isso no log, deixa o `last-success` no horário antigo e termina com código 1.
+
 No Windows, uma tarefa agendada roda o script todo dia às 21h30, meia hora depois do CronJob, e só com o usuário logado e o Docker de pé. A tarefa chama um wrapper local que exporta `OFFSITE_DIR` e o caminho do `age` e manda a saída para `task-output.log`:
 
 ```bash
@@ -511,6 +513,7 @@ Medido:
 - O dump do dev, decifrado do OneDrive, foi restaurado num container avulso em 6 s, contando a subida do Postgres. Voltou com 6 tarefas e id máximo 13, os mesmos números do banco vivo.
 - O state decifrado teve o mesmo sha256 do original.
 - Com `default` (sem PVC) e `tasks-dev` na mesma rodada, num destino com espaço no nome e `KEEP=1`: o `tasks-dev` e o state foram copiados, a retenção deixou só o dump mais novo, o `.partial` deixado de propósito sumiu e o script terminou com código 1.
+- Logo depois do apply que ligou o coletor, sem a série, o `OffsiteBackupMetricAbsent` ficou pending. A tarefa disparada com `schtasks /Run` copiou o state e 6 dumps, terminou com resultado 0 e gravou o mesmo horário do `last-success`. O Prometheus leu a série com 27 s de idade, e o alerta pendente saiu 1 min 25 s depois da gravação, sem disparar.
 
 ### Upgrade de versão major
 

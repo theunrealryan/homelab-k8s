@@ -191,3 +191,73 @@ tests:
             exp_annotations:
               summary: "tasks-prod/postgres-0 preso em CreateContainerError; rodar scripts/post-reboot.sh"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#podstuckcreatecontainererror"
+
+  - name: cópia fora do notebook com 26 h não alerta; com mais de 26 h por 10 min alerta
+    interval: 1m
+    input_series:
+      - series: 'homelab_offsite_backup_last_success_timestamp_seconds{instance="172.20.0.3:9100", job="node-exporter"}'
+        values: '0x1600'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: OffsiteBackupTooOld
+      - eval_time: 26h10m
+        alertname: OffsiteBackupTooOld
+      - eval_time: 26h12m
+        alertname: OffsiteBackupTooOld
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "A última cópia cifrada fora do notebook tem mais de 26 h"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#offsitebackuptooold"
+      - eval_time: 26h12m
+        alertname: OffsiteBackupMetricAbsent
+
+  - name: sem o horário da cópia fora do notebook por 1 h, o alerta de ausência dispara
+    interval: 1m
+    input_series:
+      - series: 'up{job="unrelated"}'
+        values: '1x90'
+    alert_rule_test:
+      - eval_time: 59m
+        alertname: OffsiteBackupMetricAbsent
+      - eval_time: 61m
+        alertname: OffsiteBackupMetricAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Prometheus sem o horário da cópia fora do notebook; o OffsiteBackupTooOld não consegue disparar"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#offsitebackupmetricabsent"
+      - eval_time: 61m
+        alertname: OffsiteBackupTooOld
+
+  - name: com dois nós exportando o horário da cópia, vale o mais novo
+    interval: 1m
+    input_series:
+      - series: 'homelab_offsite_backup_last_success_timestamp_seconds{instance="172.20.0.3:9100", job="node-exporter"}'
+        values: '0x1600'
+      - series: 'homelab_offsite_backup_last_success_timestamp_seconds{instance="172.20.0.2:9100", job="node-exporter"}'
+        values: '90000x1600'
+    alert_rule_test:
+      - eval_time: 26h12m
+        alertname: OffsiteBackupTooOld
+
+  - name: o horário da cópia volta depois de sumir e o alerta de ausência resolve
+    interval: 1m
+    input_series:
+      - series: 'homelab_offsite_backup_last_success_timestamp_seconds{instance="172.20.0.3:9100", job="node-exporter"}'
+        values: '_x70 4200x30'
+    alert_rule_test:
+      - eval_time: 61m
+        alertname: OffsiteBackupMetricAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Prometheus sem o horário da cópia fora do notebook; o OffsiteBackupTooOld não consegue disparar"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#offsitebackupmetricabsent"
+      - eval_time: 80m
+        alertname: OffsiteBackupMetricAbsent
+      - eval_time: 80m
+        alertname: OffsiteBackupTooOld
