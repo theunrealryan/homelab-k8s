@@ -7,12 +7,14 @@ ctx="${3:-k3d-homelab}"
 
 test -s "$file"
 
-if [ "$ns" = "tasks-prod" ] && [ "${CONFIRM:-}" != "tasks-prod" ]; then
+if [ "$ns" != "tasks-dev" ] && [ "${CONFIRM:-}" != "$ns" ]; then
   read -r -p "restore com --clean apaga as tabelas do $ns; digite o namespace para seguir: " answer </dev/tty
   [ "$answer" = "$ns" ] || { echo "cancelado" >&2; exit 1; }
 fi
 
 k() { kubectl --context "$ctx" -n "$ns" "$@"; }
+
+k exec -i postgres-0 -- pg_restore --list <"$file" >/dev/null || { echo "$file não é um dump legível pelo pg_restore; a API não foi parada" >&2; exit 1; }
 
 replicas=$(k get deploy tasks-api -o jsonpath='{.spec.replicas}')
 bring_back() {
