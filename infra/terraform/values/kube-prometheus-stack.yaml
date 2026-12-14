@@ -71,6 +71,15 @@ additionalPrometheusRulesMap:
               severity: warning
             annotations:
               summary: "{{ $labels.namespace }}/{{ $labels.pod }} preso em CreateContainerError; rodar scripts/post-reboot.sh"
+      - name: certificates
+        rules:
+          - alert: CertificateExpiringSoon
+            expr: (certmanager_certificate_expiration_timestamp_seconds - time()) < 20 * 24 * 3600
+            for: 1h
+            labels:
+              severity: warning
+            annotations:
+              summary: "Certificado {{ $labels.namespace }}/{{ $labels.name }} vence em menos de 20 dias; o cert-manager deveria ter renovado aos 30"
   tasks-api:
     groups:
       - name: tasks-api
