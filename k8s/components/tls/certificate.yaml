@@ -1,0 +1,21 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: tasks-api
+  labels:
+    app.kubernetes.io/name: tasks-api
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  secretName: tasks-api-tls
+  duration: 2160h
+  renewBefore: 720h
+  dnsNames:
+    - tasks.localhost
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: homelab-ca

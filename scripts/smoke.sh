@@ -3,9 +3,22 @@ set -euo pipefail
 
 base="${1:-http://127.0.0.1:8080}"
 host="${2:-tasks.dev.localhost}"
+cacert="${3:-}"
 id=""
 
-call() { curl -fsS --max-time 5 -H "Host: $host" -H 'Content-Type: application/json' "$@"; }
+target=(-H "Host: $host")
+if [ -n "$cacert" ]; then
+  port="${base##*:}"
+  port="${port%%/*}"
+  if ! [[ "$port" =~ ^[0-9]+$ ]]; then
+    echo "uso com CA: smoke.sh https://127.0.0.1:<porta> <host> <ca.crt>" >&2
+    exit 2
+  fi
+  target=(--cacert "$cacert" --ssl-revoke-best-effort --resolve "$host:$port:127.0.0.1")
+  base="https://$host:$port"
+fi
+
+call() { curl -fsS --max-time 5 "${target[@]}" -H 'Content-Type: application/json' "$@"; }
 
 cleanup() {
   if [ -n "$id" ]; then
