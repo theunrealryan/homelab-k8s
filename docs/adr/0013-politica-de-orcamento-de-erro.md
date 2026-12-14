@@ -1,0 +1,38 @@
+# 0013. Política de orçamento de erro do prod
+
+Status: Aceita
+
+Data: 2026-12-14
+
+## Contexto
+
+O `tasks-prod` tem dois SLOs em 30 dias, medidos no Traefik: disponibilidade de 99,5% e 99% das respostas fora de 5xx em até 300 ms. Os alertas de burn rate já existem e foram testados. Faltava dizer o que acontece quando eles disparam.
+
+As metas não vêm de usuário nem de contrato, porque o prod só recebe tráfego de teste. Foram conferidas contra o que se mediu no próprio cluster:
+
+- Latência: a rodada de 300 req/s por 180 s, a maior carga medida, deixou 0,74% de requisições acima de 300 ms na janela de 1 h, abaixo do orçamento de 1%.
+- Disponibilidade: três rodadas de `rollout restart` sob carga com `preStop` tiveram 0 erro em 11.252 requisições; sem o `preStop`, 989 (8,8%). A meta de 99,5% acomoda os rollouts como estão e acusaria a volta de um rollout sem drenagem.
+
+Em tempo, com tráfego constante, o orçamento de 30 dias equivale a 3,6 h de queda total na disponibilidade (0,5% de 720 h) e a 7,2 h de lentidão total na latência (1% de 720 h).
+
+O Prometheus guarda 3 dias, então o orçamento restante do mês não é calculado.
+
+## Decisão
+
+- **`...BudgetBurnFast` (`critical`):** nenhuma promoção para o prod até o alerta resolver, exceto a correção ou a volta para a revisão anterior (sync do Argo CD na revisão anterior). O PR da correção traz uma seção curta com a linha do tempo, a causa, o que detectou e a ação.
+- **`...BudgetBurnSlow` (`warning`):** a causa é investigada antes da próxima promoção. A promoção segue se a causa for conhecida e não estiver no que vai ser promovido.
+- **Testes que queimam orçamento de propósito** (queda simulada, carga no prod) são registrados no PR ou no README com o horário e não acionam a regra acima.
+- **Meta violada sem defeito:** se uma rodada medida passa da meta sem bug, a meta muda num PR com a medição. O alerta não é silenciado.
+- **Gatilho:** a regra age sobre os alertas de queima, não sobre o orçamento restante dos 30 dias, que a retenção de 3 dias não permite calcular.
+
+## Alternativas
+
+- Alertas sem consequência: não adotada, porque um alerta que não muda nenhuma decisão vira ruído.
+- Congelar pelo orçamento restante em 30 dias: exigiria 30 dias de retenção ou um armazenamento de longo prazo só para duas séries. Não adotada enquanto o prod recebe só tráfego de teste.
+
+## Consequências
+
+- O congelamento é uma regra de operação, não um bloqueio técnico. O sync do prod já é manual ([ADR 0008](0008-argo-cd-so-no-prod-com-sync-manual.md)), e nenhum alerta impede o sync.
+- A queda simulada de 14/12/2026 (API do prod em zero réplicas a 20 req/s) é o tipo de teste que fica fora do congelamento: ela está registrada no README com horário e resultado.
+
+Reversão: retirar esta ADR. Os alertas e as regras de gravação continuam iguais.
