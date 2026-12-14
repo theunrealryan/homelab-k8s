@@ -252,6 +252,12 @@ bash scripts/backup-role.sh tasks-dev
 
 kubectl get secret homelab-ca -n cert-manager --context k3d-homelab -o jsonpath='{.data.ca\.crt}' | base64 -d > homelab-ca.crt
 bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost homelab-ca.crt
+
+kubectl patch application tasks-prod -n argocd --context k3d-homelab --type merge \
+  -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"main","syncOptions":["ServerSideApply=true"]}}}'
+kubectl -n tasks-prod rollout status statefulset/postgres --context k3d-homelab
+bash scripts/backup-role.sh tasks-prod
+bash scripts/smoke.sh https://127.0.0.1:8443 tasks.localhost homelab-ca.crt
 ```
 
 Os namespaces da aplicação vêm antes do Terraform porque ele grava o Secret `postgres` dentro deles e cria as Roles do Argo CD no `tasks-prod`. O Terraform também instala o Argo CD com o Application `tasks-prod`, sem sync automático: o prod só sobe no primeiro sync (ver [Argo CD](#argo-cd)). O Terraform vem antes do overlay porque o overlay inclui um `ServiceMonitor`, que depende das CRDs do Prometheus Operator.
@@ -265,6 +271,32 @@ k3d cluster delete homelab
 rm -f infra/terraform/terraform.tfstate*
 certutil -user -delstore Root "homelab local CA"
 ```
+
+### Ensaio de recuperação do zero
+
+Para conferir que o bloco acima funciona sem nada do cluster antigo, um segundo cluster (`homelab-dr`, portas 9080, 9443 e 6551) subiu a partir de um `git worktree` separado, com state do Terraform vazio e `-var kube_context=k3d-homelab-dr`. Depois do prod no ar, os dumps mais recentes do OneDrive foram decifrados e restaurados com o `restore.sh` ([Cópia fora do cluster](#cópia-fora-do-cluster)).
+
+A primeira tentativa travou no sync do prod, por três motivos que só aparecem num cluster vazio:
+
+| Problema | Correção |
+| --- | --- |
+| O Argo CD subiu antes das CRDs do cert-manager e falhou com `unable to resolve parseableType` para o `Certificate` | `helm_release.argocd` passa a depender do cert-manager e do kube-prometheus-stack |
+| O PVC `postgres-backups` (local-path, `WaitForFirstConsumer`) fica `Pending` até o primeiro job; o Argo trata PVC `Pending` como `Progressing` e não sai da wave 0 | Health check em Lua no `argocd-cm`: PVC do `local-path` em `Pending` conta como saudável |
+| O HPA, na wave 0, apontava para o Deployment da wave 2 e ficou `Degraded`, o que derrubou o sync | PDB na wave 2, junto com o Deployment, e HPA na wave 3 |
+
+Com as correções, do `k3d cluster create` ao backup do prod verificado, sem passo manual fora do bloco acima:
+
+| Etapa | Tempo acumulado |
+| --- | --- |
+| Cluster criado | 27 s |
+| Terraform aplicado (28 recursos) | 374 s |
+| Dev no ar, papel `backup` criado, smoke HTTPS ok | 456 s |
+| Primeiro sync do prod concluído pelo Argo | 538 s |
+| Prod no ar, papel `backup`, smoke HTTPS ok | 539 s |
+| Dumps do OneDrive restaurados (dev com 6 tarefas, prod com 0) | 541 s |
+| Job de backup do prod com restore verificado | 552 s |
+
+O Terraform ocupa 347 dos 552 s.
 
 ## Promover de dev para prod
 
@@ -395,7 +427,7 @@ kubectl logs job/backup-manual -n tasks-dev --context k3d-homelab
 
 Alertas: último sucesso há mais de 26 h, CronJob há 26 h sem nenhum sucesso, e job do CronJob falhado nas últimas 26 h. O CronJob não roda com o notebook desligado. Se o cluster voltar até 1 h depois das 21h, o `startingDeadlineSeconds` ainda dispara a rodada; depois disso ela é descartada e o alerta de 26 h avisa. Job criado à mão com `--from=cronjob` não atualiza o `lastSuccessfulTime` do CronJob, então não silencia esses alertas.
 
-O PVC `postgres-backups` usa o local-path, que só cria o volume quando um pod o monta (`WaitForFirstConsumer`). Até o primeiro job, ele fica `Pending`, e o Argo CD considera o recurso `Progressing`: no prod, o primeiro sync só terminou depois do job manual.
+O PVC `postgres-backups` usa o local-path, que só cria o volume quando um pod o monta (`WaitForFirstConsumer`). Até o primeiro job, ele fica `Pending`. A saúde padrão do Argo CD trata isso como `Progressing` e prendia o sync; um health check em Lua no `argocd-cm` conta PVC do `local-path` em `Pending` como saudável ([Ensaio de recuperação do zero](#ensaio-de-recuperação-do-zero)).
 
 Os dumps ficam no disco do nó do k3d que hospeda o volume. Para restaurar um deles, copie com `docker cp` e use o `restore.sh` (no Git Bash, `MSYS_NO_PATHCONV=1` evita que o caminho do container vire caminho do Windows):
 
