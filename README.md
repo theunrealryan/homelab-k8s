@@ -106,7 +106,7 @@ flowchart TB
       end
 
       subgraph argo["argocd (Terraform + Helm)"]
-        argocd["Argo CD<br/>Application tasks-prod · sync manual"]
+        argocd["Argo CD sem ClusterRole<br/>Application tasks-prod · sync manual"]
       end
 
       subgraph mon["monitoring (Terraform + Helm)"]
@@ -154,8 +154,8 @@ flowchart TB
 | Host | Containers do k3d (1 server, 2 agents, load balancer); portas 8080 e 6550 só em `127.0.0.1` | `k3d cluster create --config cluster/k3d.yaml` |
 | `kube-system` | Traefik, CoreDNS e o provisionador local-path, que já vêm no K3s | K3s |
 | `tasks-dev` | API, Postgres, Ingress, Middleware, NetworkPolicies, ServiceMonitor | `kubectl apply -k k8s/overlays/dev` |
-| `tasks-prod` | O mesmo do dev, mais HPA e PDB | Argo CD, sync manual da `main` |
-| `argocd` | Argo CD (controller, server, repo-server, redis), AppProjects e o Application `tasks-prod` | Terraform (`argocd.tf`) |
+| `tasks-prod` | O mesmo do dev, mais HPA e PDB | Namespace por `kubectl apply -f`; o resto pelo Argo CD, sync manual da `main` |
+| `argocd` | Argo CD (controller, server, repo-server, redis), AppProjects e o Application `tasks-prod`; Roles do Argo no `tasks-prod` | Terraform (`argocd.tf`) |
 | Secret `postgres` | Senhas dos papéis `tasks` e `postgres`, em campo *write-only* | Terraform (`app-secrets.tf`) |
 | `monitoring` | Prometheus, Grafana, Loki, Alloy, alertas, NetworkPolicies e o dashboard | Terraform (`main.tf`) |
 | Fora do cluster | CI no GitHub Actions e a imagem no GHCR | `.github/workflows/ci.yml` |
@@ -188,7 +188,7 @@ flowchart TB
 ├─ k8s/
 │  ├─ base/                 # Deployment, Service, Ingress, StatefulSet, initdb do Postgres, NetworkPolicies
 │  ├─ components/monitoring # ServiceMonitor (precisa das CRDs do Prometheus Operator)
-│  └─ overlays/{dev,prod}   # Namespace, segredo, imagem, HPA e PDB (prod)
+│  └─ overlays/{dev,prod}   # Namespace, imagem, HPA e PDB (prod)
 ├─ loadtest/                # Scripts do k6
 ├─ scripts/                 # smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh e post-reboot.sh
 └─ .github/                 # CI e Dependabot
@@ -245,7 +245,7 @@ kubectl -n tasks-dev rollout status deployment/tasks-api --context k3d-homelab
 bash scripts/smoke.sh http://127.0.0.1:8080 tasks.dev.localhost
 ```
 
-Os namespaces da aplicação vêm antes do Terraform porque ele grava o Secret `postgres` dentro deles. O Terraform também instala o Argo CD com o Application `tasks-prod`, sem sync automático: o prod só sobe no primeiro sync (ver [Argo CD](#argo-cd)). O Terraform vem antes do overlay porque o overlay inclui um `ServiceMonitor`, que depende das CRDs do Prometheus Operator.
+Os namespaces da aplicação vêm antes do Terraform porque ele grava o Secret `postgres` dentro deles e cria as Roles do Argo CD no `tasks-prod`. O Terraform também instala o Argo CD com o Application `tasks-prod`, sem sync automático: o prod só sobe no primeiro sync (ver [Argo CD](#argo-cd)). O Terraform vem antes do overlay porque o overlay inclui um `ServiceMonitor`, que depende das CRDs do Prometheus Operator.
 
 Os hosts `*.localhost` resolvem para `127.0.0.1` em navegadores e no curl. Se algum cliente não resolver, mande o host no cabeçalho: `curl -H 'Host: tasks.dev.localhost' http://127.0.0.1:8080/tasks`.
 
@@ -275,7 +275,7 @@ O prod tem HPA de 2 a 4 réplicas por CPU ([ADR 0004](docs/adr/0004-hpa-por-cpu-
 
 ## Argo CD
 
-O Argo CD gerencia só o `tasks-prod` ([ADR 0008](docs/adr/0008-argo-cd-so-no-prod-com-sync-manual.md)). O Application lê `k8s/overlays/prod` da `main` e nunca sincroniza sozinho: sem `automated`, sem prune e sem finalizer de cascata. Namespace e StatefulSet levam `Prune=false,Delete=false`. O AppProject `tasks-prod` aceita só este repositório, só o namespace `tasks-prod` e bloqueia `Role` e `RoleBinding`; o projeto `default` não permite nada.
+O Argo CD gerencia só o `tasks-prod` ([ADR 0008](docs/adr/0008-argo-cd-so-no-prod-com-sync-manual.md)). O Application lê `k8s/overlays/prod` da `main` e nunca sincroniza sozinho: sem `automated`, sem prune e sem finalizer de cascata. O StatefulSet leva `Prune=false,Delete=false`. O Argo roda sem ClusterRole: enxerga só o `tasks-prod`, sem recursos de cluster, por isso o Namespace fica fora do app e é criado com `kubectl apply -f`. O AppProject `tasks-prod` aceita só este repositório e só esse namespace, e bloqueia `Role` e `RoleBinding`; o projeto `default` não permite nada.
 
 A UI não tem Ingress. Para abrir, faça um port-forward e entre como `admin` em https://localhost:8081 (certificado autoassinado):
 

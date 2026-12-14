@@ -22,9 +22,6 @@ projects:
     destinations:
       - server: https://kubernetes.default.svc
         namespace: tasks-prod
-    clusterResourceWhitelist:
-      - group: ""
-        kind: Namespace
     namespaceResourceBlacklist:
       - group: rbac.authorization.k8s.io
         kind: Role

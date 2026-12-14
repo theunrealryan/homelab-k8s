@@ -1,3 +1,5 @@
+createClusterRoles: false
+
 dex:
   enabled: false
 
@@ -16,3 +18,11 @@ configs:
     policy.default: ""
   secret:
     createSecret: false
+  clusterCredentials:
+    in-cluster:
+      server: https://kubernetes.default.svc
+      namespaces: tasks-prod
+      clusterResources: "false"
+      config:
+        tlsClientConfig:
+          insecure: false
