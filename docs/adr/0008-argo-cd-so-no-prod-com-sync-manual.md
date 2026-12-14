@@ -31,3 +31,5 @@ Argo CD instalado pelo Terraform (chart `argo-cd` 10.20.9, Argo CD v3.6.6, e `ar
 - Os pods do Argo usaram cerca de 200 MiB logo depois de subir: controller 126 MiB, server 43, repo-server 27, redis 5.
 - O controller mantém as permissões de cluster que o chart dá por padrão. O AppProject limita o que o `tasks-prod` aplica, mas uma conta com acesso de escrita aos Applications pode apontar outro projeto para qualquer namespace.
 - O Secret `postgres` do prod fica fora do Application. O Argo não o rastreia, então não o mostra como parte do app nem o remove.
+- Sem prune, um recurso removido do Git continua no cluster e aparece fora de sincronia até ser apagado à mão.
+- Quem tem acesso ao cluster ainda pode aplicar outra coisa com `kubectl` ou pedir um sync de outra revisão. O controller não desfaz isso sozinho, porque não há *self-heal*.
