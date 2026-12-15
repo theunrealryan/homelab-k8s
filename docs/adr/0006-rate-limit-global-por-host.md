@@ -23,6 +23,7 @@ O load balancer do k3d repassa a conexão em L4 (nginx stream) e o Traefik não 
 
 - Em 3 rodadas de 10 s a 800 req/s no dev, passaram 4.197, 4.201 e 4.193 requisições (400 × 10 + 200) e o resto voltou 429. A 300 req/s, nenhum 429 em 3 rodadas.
 - O limite corta o que passa de 400 req/s por ambiente, não o tráfego de um cliente específico: um cliente barulhento consome o balde de todos, e variar o `Host` (maiúsculas ou porta) abre outro balde.
+- Por isso o 429 conta como erro no SLO de disponibilidade e fica fora da razão de latência ([SLOs](../../README.md#slos)): uma recusa do balde compartilhado é falha para quem a recebe.
 - O estado fica em memória numa réplica do Traefik. Com mais réplicas, cada uma teria o próprio balde; o compartilhamento exigiria o Redis que o middleware suporta.
 - Um limite por cliente exige um load balancer que preserve o IP do cliente até o Traefik.
 

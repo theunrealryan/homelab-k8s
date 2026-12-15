@@ -15,7 +15,13 @@ if ! fast=$(firing critical) || ! slow=$(firing warning); then
 fi
 
 if [ -n "$fast" ]; then
-  echo "queima rápida de orçamento no tasks-prod; pela ADR 0013, só a correção ou a volta para a revisão anterior seguem:" >&2
+  if [ -n "${SLO_GATE_REASON:-}" ]; then
+    echo "queima rápida de orçamento no tasks-prod; seguindo pela exceção da ADR 0013 (${SLO_GATE_REASON}), que precisa constar no PR:" >&2
+    echo "$fast" >&2
+    if [ -n "$slow" ]; then echo "$slow" >&2; fi
+    exit 0
+  fi
+  echo "queima rápida de orçamento no tasks-prod; pela ADR 0013, só a promoção da correção segue, com SLO_GATE_REASON registrando qual; a volta para a revisão anterior é pelo sync do Argo CD:" >&2
   echo "$fast" >&2
   exit 1
 fi
