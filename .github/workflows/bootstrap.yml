@@ -10,6 +10,7 @@ on:
       - scripts/bootstrap.sh
       - cluster/k3d.yaml
       - infra/terraform/**
+      - k8s/**
 
 permissions:
   contents: read

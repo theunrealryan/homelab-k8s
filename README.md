@@ -169,9 +169,9 @@ flowchart TB
   ops -->|"kubectl apply -k overlays/dev"| kapi
   ops -->|"terraform: charts, Argo CD, NetworkPolicies do monitoring,<br/>Secrets do Grafana, do Argo CD e do Postgres"| kapi
   argocd -->|"prod: sync manual de overlays/prod da main"| kapi
-  ops -.->|"dev: docker build + k3d image import"| dep
+  ops -.->|"teste antes do PR: docker build + k3d image import"| dep
   ci -->|"push na main"| ghcr
-  ghcr -.->|"prod: pull por tag@digest"| dep
+  ghcr -.->|"dev e prod: pull por tag@digest"| dep
 ```
 
 | Camada | O que roda ali | Quem cria |
@@ -261,7 +261,7 @@ O cluster usa as portas 8080, 8443 e 6550 do `127.0.0.1` e cerca de 5 GiB de mem
 bash scripts/bootstrap.sh
 ```
 
-O script faz, em ordem: cria o cluster com `cluster/k3d.yaml`, aplica os namespaces `tasks-dev` e `tasks-prod`, roda `terraform init`, `plan` e `apply`, constrói a imagem `tasks-api:dev` e importa no k3d, aplica o overlay dev, cria o papel de backup, roda o smoke do dev em HTTPS, sincroniza o prod pelo Argo CD no SHA de `origin/main` (ou `SYNC_REVISION`), espera o sync terminar, cria o papel de backup do prod e roda o smoke do prod. O certificado da CA usado pelo smoke fica num diretório temporário.
+O script faz, em ordem: cria o cluster com `cluster/k3d.yaml`, aplica os namespaces `tasks-dev` e `tasks-prod`, roda `terraform init`, `plan` e `apply`, aplica o overlay dev (que puxa do GHCR a mesma imagem fixada no prod), cria o papel de backup, roda o smoke do dev em HTTPS, sincroniza o prod pelo Argo CD no SHA de `origin/main` (ou `SYNC_REVISION`), espera o sync terminar, cria o papel de backup do prod e roda o smoke do prod. O certificado da CA usado pelo smoke fica num diretório temporário.
 
 O workflow `bootstrap` roda esse script num runner vazio do GitHub toda segunda-feira, a cada PR que muda o script, o workflow, o `cluster/k3d.yaml` ou o `infra/terraform/`, e sob demanda. Na primeira execução, o script terminou em 232 s: 31 s para o cluster, 123 s de Terraform (33 recursos), 37 s do dev e 41 s do sync e do smoke do prod.
 
@@ -312,10 +312,18 @@ O Terraform ocupa 347 dos 552 s. O dump do prod tinha 0 tarefas, então o restor
 
 Os dois ambientes vivem no mesmo cluster, em namespaces separados ([ADR 0003](docs/adr/0003-dev-e-prod-no-mesmo-cluster.md)). O `tasks-dev` tem `LimitRange` e `ResourceQuota` (4 CPUs e 3 GiB de limites somados), para um teste de carga no dev não passar de 4 dos 8 vCPUs do notebook. O `LimitRange` põe limite de 1 CPU em todo container do dev que não declara o seu, e o prod não tem limite de CPU ([ADR 0004](docs/adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)): um teste de carga no dev não reproduz o comportamento de CPU do prod. A mudança passa pelo `dev` primeiro, e a `main` só aceita PR com os checks `app`, `manifests`, `terraform` e `e2e` passando:
 
-1. Aplicar e validar no `tasks-dev` (`smoke.sh` e o dashboard).
-2. Abrir PR. O CI roda testes com Postgres real, valida os manifests, sobe um K3s descartável, faz o smoke test e um teste de carga curto.
-3. Depois do merge, o CI escaneia e publica a imagem `ghcr.io/<OWNER>/homelab-k8s/tasks-api:sha-<SHA>`. É outro build do mesmo commit: o dev e o e2e testaram a `tasks-api:dev` construída na hora, e o digest publicado roda pela primeira vez no prod.
-4. Conferir a origem da imagem com o `gh attestation verify` de [Verificação de imagem](#verificação-de-imagem) (repositório, workflow `ci.yml` e `refs/heads/main`, os mesmos que a política de admissão exige) e, em outro PR, atualizar `newTag` e `digest` em `k8s/overlays/prod/kustomization.yaml`. O digest vem de `docker buildx imagetools inspect <imagem>:sha-<SHA>`. O Kustomize gera `tag@digest`, e o kubelet usa o digest, então um novo push na mesma tag não muda o que roda.
+1. Testar a mudança no `tasks-dev` com um build local, antes do PR. O `kubectl set image` troca a imagem só até o próximo `kubectl apply -k`, que volta o dev ao que está no Git:
+
+   ```bash
+   docker build -t tasks-api:dev app && k3d image import tasks-api:dev -c homelab
+   kubectl -n tasks-dev set image deployment/tasks-api migrate=tasks-api:dev api=tasks-api:dev --context k3d-homelab
+   bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost homelab-ca.crt
+   kubectl apply -k k8s/overlays/dev --context k3d-homelab
+   ```
+
+2. Abrir PR. O CI roda testes com Postgres real, valida os manifests, sobe um K3s descartável com o build do commit, faz o smoke test e um teste de carga curto.
+3. Depois do merge, o CI escaneia e publica a imagem `ghcr.io/<OWNER>/homelab-k8s/tasks-api:sha-<SHA>`. Esse build é outro, e o digest publicado ainda não rodou em lugar nenhum.
+4. Conferir a origem da imagem com o `gh attestation verify` de [Verificação de imagem](#verificação-de-imagem) (repositório, workflow `ci.yml` e `refs/heads/main`, os mesmos que a política de admissão exige) e, em outro PR, atualizar `newTag` e `digest` nos overlays `dev` e `prod`. O digest vem de `docker buildx imagetools inspect <imagem>:sha-<SHA>`. O Kustomize gera `tag@digest`, e o kubelet usa o digest, então um novo push na mesma tag não muda o que roda. O check `manifests` falha se os dois overlays fixarem imagens diferentes, e o workflow `bootstrap` sobe o cluster do zero com os overlays do PR. Antes do merge, aplicar o overlay dev da branch e rodar o smoke do dev: é ali que o digest publicado roda pela primeira vez.
 5. Depois do merge, rodar `bash scripts/slo-gate.sh`, que confere os alertas de SLO disparados no prod pela [ADR 0013](docs/adr/0013-politica-de-orcamento-de-erro.md). Com queima rápida de orçamento (`critical`), o script lista o alerta e sai com 1. A exceção da ADR é a própria correção: com `SLO_GATE_REASON="<motivo>"`, o script lista o alerta e sai com 0, e o motivo vai no PR. Se a consulta ao Prometheus falhar, também sai com 1, e a promoção espera. Queima lenta (`warning`) aparece na saída sem erro: a promoção segue se a causa for conhecida, estiver registrada no PR e não estiver no que vai ser promovido. Em seguida, sincronizar o Application `tasks-prod` no Argo CD (pela UI ou pelo comando em [Argo CD](#argo-cd)) e rodar o smoke:
 
 ```bash

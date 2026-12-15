@@ -110,6 +110,12 @@ jobs:
           imgs=$(grep -ho 'python:[^ "]*@sha256:[0-9a-f]*' app/Dockerfile infra/terraform/variables.tf | sort -u)
           echo "$imgs"
           test "$(echo "$imgs" | wc -l)" -eq 1
+      - name: Dev and prod pin the same API image
+        run: |
+          yq -o json '.images' k8s/overlays/dev/kustomization.yaml > "$RUNNER_TEMP/dev-images.json"
+          yq -o json '.images' k8s/overlays/prod/kustomization.yaml > "$RUNNER_TEMP/prod-images.json"
+          diff "$RUNNER_TEMP/dev-images.json" "$RUNNER_TEMP/prod-images.json"
+          yq -e '.images[0].digest | test("^sha256:[0-9a-f]{64}$")' k8s/overlays/dev/kustomization.yaml
       - name: Prod namespace opts into image verification
         run: yq -e '.metadata.labels."policy.sigstore.dev/include" == "true"' k8s/overlays/prod/namespace.yaml
       - name: Prometheus rules pass promtool check and unit tests
@@ -179,6 +185,12 @@ jobs:
         run: |
           sed -i '/^  - tls$/d' k8s/overlays/dev/kustomization.yaml
           ! grep -qE '^[[:space:]]*- \.?/?tls$' k8s/overlays/dev/kustomization.yaml
+      - name: Run this commit's build instead of the promoted image
+        run: |
+          yq -i '.images = [{"name": "tasks-api", "newName": "tasks-api", "newTag": "dev"}]' k8s/overlays/dev/kustomization.yaml
+          kubectl kustomize k8s/overlays/dev | grep -E '^ +image: ' | sort -u | tee "$RUNNER_TEMP/images"
+          test "$(grep -c 'tasks-api' "$RUNNER_TEMP/images")" -eq 1
+          grep -q 'image: tasks-api:dev$' "$RUNNER_TEMP/images"
       - name: Deploy dev overlay
         run: |
           crd="$(mktemp)"

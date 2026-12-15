@@ -20,8 +20,6 @@ terraform -chdir=infra/terraform plan -input=false -out=tfplan
 terraform -chdir=infra/terraform apply -input=false tfplan
 
 step "dev"
-docker build -t tasks-api:dev app
-k3d image import tasks-api:dev -c homelab
 kubectl apply -k k8s/overlays/dev --context "$ctx"
 kubectl -n tasks-dev rollout status deployment/tasks-api --context "$ctx" --timeout=300s
 kubectl -n tasks-dev rollout status statefulset/postgres --context "$ctx" --timeout=300s
