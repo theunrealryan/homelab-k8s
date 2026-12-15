@@ -7,6 +7,10 @@ htmlcov/
 .pytest_cache/
 
 k8s/overlays/*/postgres.env
+*.env
+.env*
+*.pem
+*.key
 
 .terraform/
 *.tfstate
