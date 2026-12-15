@@ -27,6 +27,30 @@ bash scripts/backup-role.sh tasks-dev
 kubectl get secret homelab-ca -n cert-manager --context "$ctx" -o jsonpath='{.data.ca\.crt}' | base64 -d >"$work/ca.crt"
 bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost "$work/ca.crt"
 
+step "backup e restore no dev"
+psql_dev() { kubectl exec -n tasks-dev postgres-0 --context "$ctx" -- psql -U postgres -d tasks -tAqc "$1"; }
+psql_dev "insert into tasks (title) select 'bootstrap ' || g from generate_series(1, 3) g"
+before=$(psql_dev "select count(*) from tasks")
+kubectl create job bootstrap-backup --from=cronjob/postgres-backup -n tasks-dev --context "$ctx"
+state=""
+for _ in $(seq 1 60); do
+  state=$(kubectl get job bootstrap-backup -n tasks-dev --context "$ctx" -o jsonpath='{.status.conditions[?(@.status=="True")].type}')
+  case "$state" in *Complete* | *Failed*) break ;; esac
+  sleep 5
+done
+kubectl logs job/bootstrap-backup -n tasks-dev --context "$ctx" --all-containers | tail -5 || true
+case "$state" in *Complete*) ;; *) echo "job de backup terminou com '$state'" >&2; exit 1 ;; esac
+dump=$(BACKUP_DIR="$work" bash scripts/backup.sh tasks-dev "$ctx")
+psql_dev "delete from tasks"
+bash scripts/restore.sh tasks-dev "$dump" "$ctx"
+after=$(psql_dev "select count(*) from tasks")
+echo "tarefas antes do backup: $before; depois do restore: $after"
+if [ "$after" != "$before" ] || [ "$after" -lt 3 ]; then
+  echo "restore do dev voltou com $after tarefas, esperado $before" >&2
+  exit 1
+fi
+bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost "$work/ca.crt"
+
 step "prod sync em $revision"
 kubectl patch application tasks-prod -n argocd --context "$ctx" --type merge \
   -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"'"$revision"'","prune":true,"syncOptions":["ServerSideApply=true"]},"retry":{"limit":3,"backoff":{"duration":"15s","factor":2,"maxDuration":"1m"}}}}'
