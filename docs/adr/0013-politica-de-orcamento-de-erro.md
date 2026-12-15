@@ -4,7 +4,7 @@ Status: Aceita
 
 Data: 2026-12-14
 
-> Atualizada depois: o 499, de cliente que desiste antes da resposta, passou a contar como erro de disponibilidade e saiu da razão de latência ([SLOs](../../README.md#slos)). Com isso, um cliente que desiste cedo demais também gasta o orçamento de disponibilidade; a série `code="499"` do `traefik_router_requests_total` separa essa parte dos 5xx. O passo de promoção do README passou a rodar `scripts/slo-gate.sh`, que sai com erro se houver queima rápida disparada no prod e mostra a queima lenta sem bloquear, e a volta para a revisão anterior é seguida do PR que reverte a promoção.
+> Atualizada depois: o 499, de cliente que desiste antes da resposta, e o 429 do rate limit passaram a contar como erro de disponibilidade e saíram da razão de latência ([SLOs](../../README.md#slos)). Com isso, um cliente que desiste cedo demais também gasta o orçamento de disponibilidade; a série `code="499"` do `traefik_router_requests_total` separa essa parte dos 5xx. O passo de promoção do README passou a rodar `scripts/slo-gate.sh`, que sai com erro se houver queima rápida disparada no prod e mostra a queima lenta sem bloquear, e a volta para a revisão anterior é seguida do PR que reverte a promoção.
 
 ## Contexto
 
