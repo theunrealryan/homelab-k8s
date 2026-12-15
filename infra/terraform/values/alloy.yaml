@@ -1,6 +1,10 @@
 controller:
   type: deployment
   replicas: 1
+  volumes:
+    extra:
+      - name: storage
+        emptyDir: {}
 
 rbac:
   rules:
@@ -14,8 +18,13 @@ rbac:
 
 alloy:
   enableReporting: false
+  mounts:
+    extra:
+      - name: storage
+        mountPath: /tmp/alloy
   securityContext:
     allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
     capabilities:
       drop:
         - ALL
