@@ -46,6 +46,13 @@ def test_crud_against_postgres(pg_store):
     assert client.put("/tasks/1", json={"done": False}).status_code == 404
 
 
+def test_pool_connections_cancel_slow_queries_and_probe_idle_sockets(pg_store):
+    with pg_store.pool.connection() as conn:
+        assert conn.execute("SHOW statement_timeout").fetchone()["statement_timeout"] == "5s"
+        params = conn.info.get_parameters()
+        assert [params.get(k) for k in ("keepalives_idle", "keepalives_interval", "keepalives_count")] == ["30", "5", "3"]
+
+
 def test_title_with_nul_is_rejected_before_reaching_postgres(pg_store):
     client = create_app(pg_store).test_client()
     response = client.post("/tasks", json={"title": "a\u0000b"})
