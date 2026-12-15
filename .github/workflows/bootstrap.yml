@@ -8,6 +8,7 @@ on:
     paths:
       - .github/workflows/bootstrap.yml
       - scripts/bootstrap.sh
+      - scripts/prod-preflight.sh
       - cluster/k3d.yaml
       - infra/terraform/**
       - k8s/**

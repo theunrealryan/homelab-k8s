@@ -5,18 +5,24 @@ revision="${1:?uso: prod-preflight.sh <revisão> [contexto]}"
 ctx="${2:-k3d-homelab}"
 root=$(cd "$(dirname "$0")/.." && pwd)
 
-manifest=$(git -C "$root" show "$revision:k8s/base/postgres-statefulset.yaml")
-wanted=$(grep -o 'postgres:[^ ]*@sha256:[0-9a-f]*' <<<"$manifest" | sort -u || true)
+manifests=""
+for f in k8s/base/postgres-statefulset.yaml k8s/base/postgres-backup.yaml; do
+  manifests+=$(git -C "$root" show "$revision:$f") || { echo "não consegui ler $f em $revision; a revisão foi buscada (git fetch)?" >&2; exit 1; }
+  manifests+=$'\n'
+done
+wanted=$(grep -o 'postgres:[^ ]*@sha256:[0-9a-f]*' <<<"$manifests" | sed 's/.*@//' | sort -u || true)
 if [ -z "$wanted" ] || [ "$(wc -l <<<"$wanted")" -ne 1 ]; then
-  echo "não achei um único digest do Postgres em $revision" >&2
+  echo "não achei um único digest do Postgres no StatefulSet e no CronJob de backup em $revision" >&2
   exit 1
 fi
 
-allowed=$(kubectl get clusterimagepolicy postgres-official --context "$ctx" -o jsonpath='{.spec.images[*].glob}')
+allowed=$(kubectl get clusterimagepolicy postgres-official --context "$ctx" -o jsonpath='{.spec.images[*].glob}') ||
+  { echo "não consegui ler a ClusterImagePolicy postgres-official no contexto $ctx" >&2; exit 1; }
 
-if [ "${allowed##*@}" != "${wanted##*@}" ]; then
-  echo "o cluster ainda admite ${allowed##*@} e $revision pede ${wanted##*@};" >&2
+digests=$(tr ' ' '\n' <<<"$allowed" | sed 's/.*@//')
+if ! grep -qxF "$wanted" <<<"$digests"; then
+  echo "o cluster admite [${allowed}] e $revision pede $wanted;" >&2
   echo "rode o terraform apply antes do sync, senão o postgres-0 do tasks-prod é recriado e barrado na admissão" >&2
   exit 1
 fi
-echo "política de admissão do Postgres confere com $revision: ${wanted##*@}"
+echo "política de admissão do Postgres aceita o digest de $revision: $wanted"
