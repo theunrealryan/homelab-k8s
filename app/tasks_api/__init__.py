@@ -23,6 +23,10 @@ def error(message, status):
 def parse_title(value):
     if not isinstance(value, str) or not value.strip() or "\x00" in value:
         return None
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
     title = value.strip()
     return title if len(title) <= MAX_TITLE_LENGTH else None
 
@@ -134,6 +138,10 @@ def create_app(store=None, registry=None):
     @app.errorhandler(413)
     def payload_too_large(_):
         return error("Corpo da requisição grande demais", 413)
+
+    @app.errorhandler(500)
+    def internal_error(_):
+        return error("Erro interno", 500)
 
     @app.errorhandler(psycopg.Error)
     @app.errorhandler(PoolTimeout)

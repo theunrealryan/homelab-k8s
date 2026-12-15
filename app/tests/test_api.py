@@ -40,7 +40,17 @@ def test_create_and_list(client):
 
 @pytest.mark.parametrize(
     "body",
-    [None, [], {}, {"title": ""}, {"title": "   "}, {"title": 42}, {"title": "x" * 201}, {"title": "a\u0000b"}],
+    [
+        None,
+        [],
+        {},
+        {"title": ""},
+        {"title": "   "},
+        {"title": 42},
+        {"title": "x" * 201},
+        {"title": "a\u0000b"},
+        {"title": "a\ud800b"},
+    ],
 )
 def test_create_rejects_invalid_title(client, body):
     response = client.post("/tasks", json=body)
@@ -51,6 +61,16 @@ def test_create_rejects_invalid_title(client, body):
 def test_create_rejects_non_json(client):
     response = client.post("/tasks", data="title=x", content_type="application/x-www-form-urlencoded")
     assert response.status_code == 400
+
+
+def test_unexpected_error_returns_json(store, monkeypatch):
+    def fail(title):
+        raise RuntimeError("falha inesperada")
+
+    monkeypatch.setattr(store, "create", fail)
+    response = create_app(store).test_client().post("/tasks", json={"title": "a"})
+    assert response.status_code == 500
+    assert response.get_json() == {"error": "Erro interno"}
 
 
 def test_update(client):
@@ -64,7 +84,7 @@ def test_update(client):
 
 @pytest.mark.parametrize(
     "body",
-    [{}, {"other": 1}, {"done": "yes"}, {"title": ""}, {"title": "a\u0000b"}, None],
+    [{}, {"other": 1}, {"done": "yes"}, {"title": ""}, {"title": "a\u0000b"}, {"title": "a\ud800b"}, None],
 )
 def test_update_rejects_invalid_body(client, body):
     client.post("/tasks", json={"title": "a"})
