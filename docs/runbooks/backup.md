@@ -33,31 +33,34 @@ O CronJob existe há mais de 26 h e nunca teve sucesso. Num ambiente novo, o PVC
 
 ## OffsiteBackupTooOld
 
-A última rodada do `scripts/offsite-backup.sh` sem falhas tem mais de 26 h. O script só grava o horário quando copiou o state e todos os namespaces; uma rodada com `falha em <ns>` não conta. Se o notebook ficou desligado no horário de mais de uma rodada, o alerta dispara uns 10 min depois de ligar e fica até a próxima rodada sem falhas; rodar a tarefa à mão resolve. Com `OFFSITE_DIR` apontando para a pasta de destino:
+O dump mais novo de `source_namespace` na pasta de destino tem mais de 26 h. Ao fim de cada rodada sem falhas, o `scripts/offsite-backup.sh` grava, por namespace, o horário do dump mais novo que está no destino, lido do nome do arquivo. Com o CronJob às 21h e a tarefa às 21h30, o normal fica abaixo de 24 h 30 min. O alerta vem de uma de duas causas: a tarefa não terminou uma rodada sem falhas, ou terminou sem um dump novo no PVC para copiar. Se o notebook ficou desligado no horário de mais de uma rodada, o alerta dispara uns 10 min depois de ligar e fica até a próxima rodada sem falhas; rodar a tarefa à mão resolve. Com `OFFSITE_DIR` apontando para a pasta de destino:
 
 ```bash
 MSYS_NO_PATHCONV=1 schtasks /Query /TN homelab-offsite-backup /V /FO LIST
 tail -n 20 "$OFFSITE_DIR/offsite-backup.log" "$OFFSITE_DIR/task-output.log"
-cat "$OFFSITE_DIR/last-success"
+kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'time() - homelab_offsite_backup_last_success_timestamp_seconds'
 ```
 
 | No log | Causa | O que fazer |
 | --- | --- | --- |
-| Nenhuma linha desde o último sucesso | A tarefa não rodou: notebook desligado, usuário deslogado ou Docker parado às 21h30 | Rodar a tarefa à mão |
+| Nenhuma linha desde o último sucesso, com resultado 0 ou sem execução no `schtasks /Query` | A tarefa não rodou: notebook desligado, usuário deslogado ou Docker parado às 21h30 | Rodar a tarefa à mão |
+| Nenhuma linha em nenhum dos dois logs e resultado diferente de 0 no `schtasks /Query` | A pasta de destino sumiu (OneDrive desvinculado ou movido), e o wrapper não consegue abrir o `task-output.log` | Conferir a pasta; o script rodado à mão mostra `OFFSITE_DIR não existe` |
+| Rodadas recentes com `failed=0` e nenhuma linha `<ns>/tasks-...dump.age` copiada | A tarefa roda, mas o PVC do namespace não tem dump novo. O `PostgresBackupTooOld` do mesmo namespace também dispara, a não ser que um backup manual tenha rodado depois da tarefa | Seguir o [PostgresBackupTooOld](#postgresbackuptooold); com o dump novo no PVC, rodar a tarefa à mão |
 | `falha em <ns>` | PVC `postgres-backups` ausente, container do nó parado ou `kubectl` sem o contexto | `kubectl get pvc postgres-backups -n <ns> --context k3d-homelab` |
-| `erro na linha N` | Falha fora da cópia dos namespaces: `age` fora do caminho em `AGE`, chave pública vazia, state ou destino sem escrita | Conferir `AGE` e `AGE_RECIPIENTS_FILE` no wrapper da tarefa |
+| `falha no state do Terraform` | A cifra ou a escrita do state no destino falhou | Conferir `AGE` e `AGE_RECIPIENTS_FILE` no wrapper e o espaço livre no destino |
+| `erro na linha N` | Falha fora da cópia: `age` fora do caminho em `AGE` ou chave pública vazia | Conferir `AGE` e `AGE_RECIPIENTS_FILE` no wrapper da tarefa |
 | `cópia concluída, mas a métrica não foi gravada em <nó>` | A cópia terminou, mas o container do nó tem outro nome ou está parado; o `last-success` fica no horário antigo | `docker ps --filter name=k3d-` e `METRICS_NODE` no wrapper |
 
-Depois da correção, rode a tarefa e confira o horário no Prometheus:
+Depois da correção, rode a tarefa e confira a idade dos dumps no Prometheus:
 
 ```bash
 MSYS_NO_PATHCONV=1 schtasks /Run /TN homelab-offsite-backup
-kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'homelab_offsite_backup_last_success_timestamp_seconds'
+kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'time() - homelab_offsite_backup_newest_dump_timestamp_seconds'
 ```
 
 ## OffsiteBackupMetricAbsent
 
-O Prometheus está há 1 h sem a série `homelab_offsite_backup_last_success_timestamp_seconds`, e sem ela o `OffsiteBackupTooOld` não dispara. Ao fim de cada rodada sem falhas, o script grava a série em `/var/lib/node-exporter/textfile/offsite_backup.prom`, dentro do container do nó `k3d-homelab-server-0`, e o node-exporter desse nó lê o diretório pelo coletor textfile. Depois de recriar o cluster, a série só volta na próxima rodada; rodar a tarefa à mão logo depois da subida evita este alerta.
+O Prometheus está há 1 h sem a série `homelab_offsite_backup_newest_dump_timestamp_seconds`, e sem ela o `OffsiteBackupTooOld` não dispara. Ao fim de cada rodada sem falhas, o script grava a série em `/var/lib/node-exporter/textfile/offsite_backup.prom`, dentro do container do nó `k3d-homelab-server-0`, e o node-exporter desse nó lê o diretório pelo coletor textfile. Depois de recriar o cluster, a série só volta na próxima rodada; rodar a tarefa à mão logo depois da subida evita este alerta.
 
 ```bash
 MSYS_NO_PATHCONV=1 docker exec k3d-homelab-server-0 cat /var/lib/node-exporter/textfile/offsite_backup.prom

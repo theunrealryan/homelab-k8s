@@ -304,7 +304,7 @@ O Terraform ocupa 347 dos 552 s. O dump do prod tinha 0 tarefas, então o restor
 
 | | Valor |
 | --- | --- |
-| Perda máxima de dados (RPO) | Meta de 24 h, quando as duas rodadas diárias acontecem: o CronJob às 21h e a cópia cifrada às 21h30, que só roda com o usuário logado e o Docker de pé. O cluster alerta quando o último dump tem mais de 26 h ([Backup agendado](#backup-agendado)). A cópia fora do notebook tem o mesmo limite de 26 h, por uma métrica que o script grava no node-exporter ([Cópia fora do cluster](#cópia-fora-do-cluster)) |
+| Perda máxima de dados (RPO) | Meta de 24 h, quando as duas rodadas diárias acontecem: o CronJob às 21h e a cópia cifrada às 21h30, que só roda com o usuário logado e o Docker de pé. O cluster alerta quando o último dump tem mais de 26 h ([Backup agendado](#backup-agendado)). Fora do notebook, o alerta olha a idade do dump mais novo de cada namespace na pasta sincronizada e também dispara com 26 h ([Cópia fora do cluster](#cópia-fora-do-cluster)) |
 | Tempo medido para reconstruir tudo com restore | 552 s, com os passos manuais acima |
 
 ## Promover de dev para prod
@@ -469,6 +469,7 @@ O PVC fica no disco do notebook, junto com o banco. `scripts/offsite-backup.sh` 
 ```bash
 age-keygen -o ~/.config/homelab-k8s/age-identity.txt
 age-keygen -y ~/.config/homelab-k8s/age-identity.txt > ~/.config/homelab-k8s/age-recipient.txt
+mkdir -p ~/OneDrive/homelab-backups
 OFFSITE_DIR=~/OneDrive/homelab-backups bash scripts/offsite-backup.sh
 ```
 
@@ -480,9 +481,9 @@ powershell.exe -NoProfile -Command '$f = Join-Path $env:USERPROFILE ".config\hom
 
 Sem uma cópia da chave fora do notebook, os arquivos do OneDrive não servem para nada se o notebook se perder. Na pasta sincronizada, só o log, o `last-success` e o sha256 do state ficam em texto claro.
 
-Uma falha num namespace (PVC ausente, container do nó parado) não impede os outros nem o state: o script registra `falha em <ns>` no log, termina com código 1 e não atualiza o `last-success`. Arquivos `.partial` de uma rodada interrompida são apagados na seguinte.
+Uma falha num namespace (PVC ausente, container do nó parado) ou no state não impede o resto: o script registra `falha em <ns>` ou `falha no state do Terraform` no log, termina com código 1 e não atualiza o `last-success`. Arquivos `.partial` de uma rodada interrompida são apagados na seguinte. O script recusa um `OFFSITE_DIR` que não existe, para não gravar numa pasta fora da sincronização quando o OneDrive muda de lugar, e um `KEEP` que não seja inteiro maior que zero.
 
-Ao fim de uma rodada sem falhas, o script grava o horário em `/var/lib/node-exporter/textfile/offsite_backup.prom`, dentro do container do nó (`METRICS_NODE`, padrão `k3d-homelab-server-0`). A escrita vai para um arquivo temporário e termina num `mv`, para o coletor nunca ler um arquivo pela metade. O node-exporter lê o diretório pelo coletor textfile, montado por `hostPath` só de leitura. Duas regras do grupo `backups` usam a série: `OffsiteBackupTooOld`, quando o último sucesso passa de 26 h, e `OffsiteBackupMetricAbsent`, quando a série some por 1 h ([runbook](docs/runbooks/backup.md#offsitebackuptooold)). O arquivo vive no container do nó e some quando o cluster é recriado; rodar a tarefa à mão logo depois evita o segundo alerta. Se a cópia terminar e só a escrita da métrica falhar, o script registra isso no log, deixa o `last-success` no horário antigo e termina com código 1.
+Ao fim de uma rodada sem falhas, o script grava duas séries em `/var/lib/node-exporter/textfile/offsite_backup.prom`, dentro do container do nó (`METRICS_NODE`, padrão `k3d-homelab-server-0`): o horário da rodada e, por namespace, o horário do dump mais novo que está no destino, lido do nome do arquivo. A escrita vai para um arquivo temporário e termina num `mv`, para o coletor nunca ler um arquivo pela metade. O node-exporter lê o diretório pelo coletor textfile, montado por `hostPath` só de leitura. O `OffsiteBackupTooOld` dispara quando o dump mais novo de um namespace no destino passa de 26 h; assim pega a tarefa que não rodou e também a que roda sem dump novo para copiar. O `OffsiteBackupMetricAbsent` dispara quando a série some por 1 h ([runbook](docs/runbooks/backup.md#offsitebackuptooold)). As duas regras olham a pasta local, e o envio dela para a nuvem fica com o cliente do OneDrive. O arquivo vive no container do nó e some quando o cluster é recriado; rodar a tarefa à mão logo depois evita o segundo alerta. Se a cópia terminar e só a escrita da métrica falhar, o script registra isso no log, deixa o `last-success` no horário antigo e termina com código 1.
 
 No Windows, uma tarefa agendada roda o script todo dia às 21h30, meia hora depois do CronJob, e só com o usuário logado e o Docker de pé. A tarefa chama um wrapper local que exporta `OFFSITE_DIR` e o caminho do `age` e manda a saída para `task-output.log`:
 
