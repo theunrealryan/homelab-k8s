@@ -1,6 +1,10 @@
 # Runbook: plataforma
 
-Alertas dos grupos `pods`, `certificates` e `argocd` em `infra/terraform/values/kube-prometheus-stack.yaml`.
+Alertas dos grupos `pods`, `certificates` e `argocd` em `infra/terraform/values/kube-prometheus-stack.yaml`. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log ([Roteamento de alertas](../../README.md#roteamento-de-alertas)):
+
+```bash
+kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab --tail=20
+```
 
 ## PodStuckCreateContainerError
 
@@ -24,9 +28,20 @@ kubectl logs deploy/cert-manager -n cert-manager --context k3d-homelab --tail=10
 
 Confira se o `ClusterIssuer` `homelab-ca` está `Ready` e se o webhook do cert-manager responde: a NetworkPolicy `cert-manager-webhook` precisa deixar a porta 10250 aberta para o kube-apiserver.
 
+Corrigida a causa, o cert-manager só tenta de novo depois do intervalo da última falha: 1 h depois da primeira, 2 h depois da segunda, dobrando a cada falha seguida (descrição de `failedIssuanceAttempts` no CRD). Para reemitir na hora, a documentação do cert-manager indica o [`cmctl renew`](https://cert-manager.io/docs/reference/cmctl/#renew):
+
+```bash
+cmctl renew <NOME> -n <NS> --context k3d-homelab
+```
+
 ## CertManagerMetricsAbsent
 
-O Prometheus não tem `certmanager_certificate_expiration_timestamp_seconds` há 15 min, então o alerta acima não consegue disparar. A NetworkPolicy `metrics-from-prometheus` no `cert-manager` só libera a porta 9402 para o Prometheus; confira o ServiceMonitor `cert-manager` e o target no Prometheus.
+O Prometheus não tem `certmanager_certificate_expiration_timestamp_seconds` há 15 min, então o alerta acima não consegue disparar. A NetworkPolicy `metrics-from-prometheus` no `cert-manager` só libera a porta 9402 para o Prometheus; confira o ServiceMonitor `cert-manager` e o target no Prometheus:
+
+```bash
+kubectl get pods,servicemonitor -n cert-manager --context k3d-homelab
+kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'up{job="cert-manager"}'
+```
 
 ## ArgoAppOutOfSync
 
@@ -43,8 +58,19 @@ Se a lista traz um recurso que não existe mais no Git (um ConfigMap gerado com 
 
 ## ArgoAppUnhealthy
 
-O `tasks-prod` está com saúde diferente de `Healthy` e `Progressing` há 10 min. A saúde agrega a dos recursos: siga o runbook da API (`tasks-api.md`) se for o Deployment, ou `kubectl describe` no recurso apontado em `.status.resources`.
+O `tasks-prod` está com saúde diferente de `Healthy` e `Progressing` há 10 min. A saúde agrega a dos recursos: siga o runbook da API (`tasks-api.md`) se for o Deployment, ou `kubectl describe` no recurso apontado em `.status.resources`:
+
+```bash
+kubectl get application tasks-prod -n argocd --context k3d-homelab \
+  -o jsonpath='{.status.health.status}{"\n"}{range .status.resources[?(@.health.status!="Healthy")]}{.kind}/{.name} {.health.status}{"\n"}{end}'
+```
 
 ## ArgoMetricsAbsent
 
 O Prometheus não tem `argocd_app_info` há 15 min, então os dois alertas acima não disparam. Confira o pod `argocd-application-controller-0` e o ServiceMonitor `argocd-application-controller` no `argocd`. As métricas do Argo CD só aceitam conexões vindas do namespace `monitoring`.
+
+```bash
+kubectl get pod argocd-application-controller-0 -n argocd --context k3d-homelab
+kubectl get servicemonitor argocd-application-controller -n argocd --context k3d-homelab
+kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'up{job="argocd-application-controller-metrics"}'
+```

@@ -1,6 +1,10 @@
 # Runbook: backup do Postgres
 
-Alertas do grupo `backups` em `infra/terraform/values/kube-prometheus-stack.yaml`. O CronJob `postgres-backup` roda às 21h (`America/Belem`) no `tasks-dev` e no `tasks-prod` ([ADR 0011](../adr/0011-backup-agendado-com-restore-verificado.md)). A cópia cifrada fora do notebook roda às 21h30, no host, pela tarefa agendada `homelab-offsite-backup` ([ADR 0012](../adr/0012-copia-do-backup-fora-do-cluster-com-age.md)). Troque `<NS>` pelo namespace do alerta.
+Alertas do grupo `backups` em `infra/terraform/values/kube-prometheus-stack.yaml`. O CronJob `postgres-backup` roda às 21h (`America/Belem`) no `tasks-dev` e no `tasks-prod` ([ADR 0011](../adr/0011-backup-agendado-com-restore-verificado.md)). A cópia cifrada fora do notebook roda às 21h30, no host, pela tarefa agendada `homelab-offsite-backup` ([ADR 0012](../adr/0012-copia-do-backup-fora-do-cluster-com-age.md)). Troque `<NS>` pelo namespace do alerta. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log ([Roteamento de alertas](../../README.md#roteamento-de-alertas)):
+
+```bash
+kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab --tail=20
+```
 
 ## PostgresBackupJobFailed
 
@@ -25,7 +29,12 @@ kubectl create job --from=cronjob/postgres-backup backup-manual-<N> -n <NS> --co
 
 ## PostgresBackupTooOld
 
-O último job com sucesso tem mais de 26 h. Ou o CronJob não rodou (cluster desligado às 21h, `suspend: true`) ou os jobs estão falhando; veja o runbook acima. Com o notebook desligado no horário, o primeiro job manual resolve: o job criado com `--from=cronjob` pertence ao CronJob e atualiza o `lastSuccessfulTime` quando termina com sucesso.
+O último job com sucesso tem mais de 26 h. Ou o CronJob não rodou (cluster desligado às 21h, `suspend: true`) ou os jobs estão falhando; veja o runbook acima. Com o notebook desligado no horário, o primeiro job manual resolve: o job criado com `--from=cronjob` pertence ao CronJob e atualiza o `lastSuccessfulTime` quando termina com sucesso. O CronJob mostra se está suspenso, quando rodou por último e quando teve sucesso:
+
+```bash
+kubectl get cronjob postgres-backup -n <NS> --context k3d-homelab \
+  -o jsonpath='{.spec.suspend} {.status.lastScheduleTime} {.status.lastSuccessfulTime}{"\n"}'
+```
 
 ## PostgresBackupNeverSucceeded
 
@@ -64,12 +73,12 @@ O Prometheus está há 1 h sem a série `homelab_offsite_backup_newest_dump_time
 
 ```bash
 MSYS_NO_PATHCONV=1 docker exec k3d-homelab-server-0 cat /var/lib/node-exporter/textfile/offsite_backup.prom
-kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'node_textfile_scrape_error'
+kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'node_textfile_scrape_error * on (instance) group_left (nodename) node_uname_info'
 kubectl get ds kube-prometheus-stack-prometheus-node-exporter -n node-exporter --context k3d-homelab -o jsonpath='{.spec.template.spec.containers[0].args}'
 ```
 
 | Situação | Causa | O que fazer |
 | --- | --- | --- |
 | Arquivo ausente | Cluster recriado, porque o arquivo vive no container do nó, ou nenhuma rodada sem falhas desde a subida | Rodar a tarefa à mão |
-| `node_textfile_scrape_error` igual a 1 na instância do `k3d-homelab-server-0` | Arquivo malformado ou sem permissão de leitura | Apagar o arquivo e rodar a tarefa |
+| `node_textfile_scrape_error` igual a 1 na linha com `nodename="k3d-homelab-server-0"` | Arquivo malformado ou sem permissão de leitura | Apagar o arquivo e rodar a tarefa |
 | Arquivo presente, erro igual a 0 e nenhum `--collector.textfile.directory` nos args | O DaemonSet perdeu o flag ou o mount | `terraform -chdir=infra/terraform plan` e aplicar |
