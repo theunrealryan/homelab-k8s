@@ -29,10 +29,12 @@ bring_back() {
 trap bring_back EXIT
 
 k scale deploy/tasks-api --replicas=0 >/dev/null
-if ! k wait --for=delete pod -l app.kubernetes.io/name=tasks-api --timeout=90s >/dev/null 2>&1 &&
-  [ -n "$(k get pod -l app.kubernetes.io/name=tasks-api -o name)" ]; then
-  echo "a tasks-api ainda tem pods depois de 90 s; o restore não começou" >&2
-  exit 1
+if ! k wait --for=delete pod -l app.kubernetes.io/name=tasks-api --timeout=90s >/dev/null; then
+  left=$(k get pod -l app.kubernetes.io/name=tasks-api -o name)
+  if [ -n "$left" ]; then
+    echo "a tasks-api ainda tem pods; o restore não começou" >&2
+    exit 1
+  fi
 fi
 echo "tasks-api parada durante o restore"
 
