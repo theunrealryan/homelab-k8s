@@ -38,14 +38,17 @@ for _ in $(seq 1 60); do
   case "$state" in *Complete* | *Failed*) break ;; esac
   sleep 5
 done
-kubectl logs job/bootstrap-backup -n tasks-dev --context "$ctx" --all-containers | tail -5
+kubectl logs job/bootstrap-backup -n tasks-dev --context "$ctx" --all-containers | tail -5 || true
 case "$state" in *Complete*) ;; *) echo "job de backup terminou com '$state'" >&2; exit 1 ;; esac
 dump=$(BACKUP_DIR="$work" bash scripts/backup.sh tasks-dev "$ctx")
 psql_dev "delete from tasks"
 bash scripts/restore.sh tasks-dev "$dump" "$ctx"
 after=$(psql_dev "select count(*) from tasks")
 echo "tarefas antes do backup: $before; depois do restore: $after"
-[ "$after" = "$before" ] && [ "$after" -ge 3 ]
+if [ "$after" != "$before" ] || [ "$after" -lt 3 ]; then
+  echo "restore do dev voltou com $after tarefas, esperado $before" >&2
+  exit 1
+fi
 bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost "$work/ca.crt"
 
 step "prod sync em $revision"
