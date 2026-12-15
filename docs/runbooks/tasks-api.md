@@ -4,7 +4,7 @@ Alertas definidos em `infra/terraform/values/kube-prometheus-stack.yaml`, grupos
 
 ## TasksApiAvailabilityBudgetBurnFast
 
-O prod está devolvendo 5xx num ritmo que gasta o orçamento de 30 dias do SLO de 99,5% em 2 a 5 dias. É `critical` e cala o `...BurnSlow` do mesmo SLO.
+O prod está devolvendo 5xx ou 499 num ritmo que gasta o orçamento de 30 dias do SLO de 99,5% em 2 a 5 dias. É `critical` e cala o `...BurnSlow` do mesmo SLO.
 
 Primeiro olhar:
 
@@ -28,11 +28,11 @@ O alerta some quando nenhum dos dois pares vale mais. A janela de 5 min do par d
 
 ## TasksApiAvailabilityBudgetBurnSlow
 
-Taxa de 5xx que, mantida, gasta 10% do orçamento de 30 dias por dia. É `warning`: não pede ação imediata. Compare no dashboard a taxa de 5xx da aplicação com a do Traefik e os logs da API no mesmo período. Se o `...BurnFast` disparar junto, siga o runbook dele.
+Taxa de 5xx e 499 que, mantida, gasta 10% do orçamento de 30 dias por dia. É `warning`: não pede ação imediata. Compare no dashboard a taxa de 5xx da aplicação com a do Traefik e os logs da API no mesmo período. Se o `...BurnFast` disparar junto, siga o runbook dele.
 
 ## TasksApiLatencyBudgetBurnFast
 
-Mais de 1% das requisições fora de 5xx passam de 300 ms, num ritmo que gasta o orçamento de 30 dias em 2 a 5 dias.
+Mais de 1% das requisições fora de 5xx e de 499 passam de 300 ms, num ritmo que gasta o orçamento de 30 dias em 2 a 5 dias.
 
 Primeiro olhar:
 
@@ -65,7 +65,13 @@ O Prometheus não consegue coletar `/metrics` de um pod da API. É `warning`: a 
 
 ## TraefikMetricsDown
 
-O Prometheus não coleta o Traefik há 10 min. Sem essa coleta, nenhum alerta de SLO dispara.
+O Prometheus não coleta o Traefik há 5 min. O Traefik tem uma réplica, o padrão do K3s, e todo o tráfego externo e a medição dos SLOs passam por ele. Se ele caiu, o prod parou de responder, nenhum alerta de SLO dispara por falta de dado e os pods da API continuam prontos, então o `TasksApiNoReplicasAvailable` também fica quieto. Se ele responde, só a coleta falhou:
+
+```bash
+curl -sk -o /dev/null -w '%{http_code}\n' -H 'Host: tasks.localhost' https://127.0.0.1:8443/health
+```
+
+Para ver o pod e a coleta:
 
 ```bash
 kubectl get pods -n kube-system --context k3d-homelab -l app.kubernetes.io/name=traefik

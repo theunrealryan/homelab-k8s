@@ -4,6 +4,8 @@ Status: Aceita
 
 Data: 2026-12-14
 
+> Atualizada depois: o 499, de cliente que desiste antes da resposta, passou a contar como erro de disponibilidade e saiu da razão de latência ([SLOs](../../README.md#slos)).
+
 ## Contexto
 
 O `tasks-prod` tem dois SLOs em 30 dias, medidos no Traefik: disponibilidade de 99,5% e 99% das respostas fora de 5xx em até 300 ms. Os alertas de burn rate já existem e foram testados. Faltava dizer o que acontece quando eles disparam.
