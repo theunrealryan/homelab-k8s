@@ -1,10 +1,13 @@
 import logging
+import time
 from pathlib import Path
 
 import psycopg
 
 LOCK_ID = 4242
 LOCK_TIMEOUT = "10s"
+CONNECT_ATTEMPTS = 10
+CONNECT_DELAY = 1
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 
 log = logging.getLogger(__name__)
@@ -27,9 +30,20 @@ def latest_version(directory=MIGRATIONS_DIR):
     return max(version for version, _, _ in available(directory))
 
 
+def connect(conninfo):
+    for attempt in range(1, CONNECT_ATTEMPTS + 1):
+        try:
+            return psycopg.connect(conninfo)
+        except psycopg.OperationalError as exc:
+            if attempt == CONNECT_ATTEMPTS:
+                raise
+            log.warning("postgres not reachable (attempt %d of %d): %s", attempt, CONNECT_ATTEMPTS, exc)
+            time.sleep(CONNECT_DELAY)
+
+
 def migrate(conninfo="", directory=MIGRATIONS_DIR):
     applied_now = []
-    with psycopg.connect(conninfo) as conn:
+    with connect(conninfo) as conn:
         conn.execute("SELECT set_config('lock_timeout', %s, true)", (LOCK_TIMEOUT,))
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_ID,))
         conn.execute(

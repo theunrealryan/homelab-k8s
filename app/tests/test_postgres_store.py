@@ -1,3 +1,4 @@
+import logging
 import os
 import signal
 import socket
@@ -96,6 +97,36 @@ def test_migrate_gives_up_when_the_lock_is_held(empty_db, monkeypatch):
             migrate(empty_db)
     with psycopg.connect(empty_db) as conn:
         assert conn.execute("SELECT to_regclass('schema_migrations') IS NULL").fetchone()[0]
+
+
+def test_migrate_retries_while_postgres_refuses_connections(empty_db, monkeypatch, caplog):
+    real_connect = psycopg.connect
+    refused = f"host=127.0.0.1 port={free_port()}"
+    calls = []
+
+    def connect_refused_twice(conninfo, **kwargs):
+        calls.append(conninfo)
+        return real_connect(refused if len(calls) <= 2 else conninfo, **kwargs)
+
+    monkeypatch.setattr(psycopg, "connect", connect_refused_twice)
+    monkeypatch.setattr(migrate_module, "CONNECT_DELAY", 0)
+    with caplog.at_level(logging.WARNING, logger=migrate_module.__name__):
+        assert migrate(empty_db) == ["0001_create_tasks.sql"]
+    assert len(calls) == 3
+    warnings = [record.getMessage() for record in caplog.records]
+    assert len(warnings) == 2
+    assert all("refused" in warning for warning in warnings)
+
+
+def test_migrate_gives_up_when_postgres_keeps_refusing(monkeypatch, caplog):
+    monkeypatch.setattr(migrate_module, "CONNECT_ATTEMPTS", 3)
+    monkeypatch.setattr(migrate_module, "CONNECT_DELAY", 0)
+    with (
+        caplog.at_level(logging.WARNING, logger=migrate_module.__name__),
+        pytest.raises(psycopg.OperationalError, match="refused"),
+    ):
+        migrate(f"host=127.0.0.1 port={free_port()}")
+    assert len(caplog.records) == 2
 
 
 def test_ready_follows_schema_version(empty_db):
