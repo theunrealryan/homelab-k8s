@@ -154,6 +154,8 @@ kube-state-metrics:
   collectorsExclude:
     - secrets
     - configmaps
+  metricLabelsAllowlist:
+    - namespaces=[pod-security.kubernetes.io/enforce,policy.sigstore.dev/include]
 
 additionalPrometheusRulesMap:
   homelab:
@@ -213,6 +215,18 @@ additionalPrometheusRulesMap:
             annotations:
               summary: "Prometheus sem a idade dos dumps fora do notebook; o OffsiteBackupTooOld não consegue disparar"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#offsitebackupmetricabsent"
+      - name: admission
+        rules:
+          - alert: NamespaceAdmissionLabelMissing
+            expr: |
+              absent(kube_namespace_labels{namespace="tasks-prod", label_pod_security_kubernetes_io_enforce="restricted", label_policy_sigstore_dev_include="true"})
+              or absent(kube_namespace_labels{namespace="tasks-dev", label_pod_security_kubernetes_io_enforce="restricted"})
+            for: 30m
+            labels:
+              severity: warning
+            annotations:
+              summary: "{{ $labels.namespace }} sem os labels de admissão há 30 min; Pod Security ou a verificação de imagem não valem para pods novos"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#namespaceadmissionlabelmissing"
       - name: certificates
         rules:
           - alert: CertificateExpiringSoon

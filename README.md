@@ -421,7 +421,7 @@ kubectl label namespace tasks-prod policy.sigstore.dev/include- --context k3d-ho
 kubectl apply -f k8s/overlays/prod/namespace.yaml --context k3d-homelab
 ```
 
-Sem o label, um pod de teste no prod passou pelo webhook e foi barrado só pelo Pod Security, que continua valendo.
+Sem o label, um pod de teste no prod passou pelo webhook e foi barrado só pelo Pod Security, que continua valendo. Se o label não voltar, o `NamespaceAdmissionLabelMissing` dispara depois de 30 min ([runbook](docs/runbooks/platform.md#namespaceadmissionlabelmissing)).
 
 ## Backup e restore
 
