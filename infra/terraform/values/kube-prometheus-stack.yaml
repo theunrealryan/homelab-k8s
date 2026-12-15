@@ -150,6 +150,11 @@ prometheus-node-exporter:
       mountPath: /host/textfile
       readOnly: true
 
+kube-state-metrics:
+  collectorsExclude:
+    - secrets
+    - configmaps
+
 additionalPrometheusRulesMap:
   homelab:
     groups:

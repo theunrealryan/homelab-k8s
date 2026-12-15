@@ -45,6 +45,9 @@ lokiCanary:
   enabled: false
 test:
   enabled: false
+sidecar:
+  rules:
+    enabled: false
 
 backend:
   replicas: 0
