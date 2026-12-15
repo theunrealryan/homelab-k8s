@@ -20,9 +20,9 @@ Causas já vistas:
 
 | Sintoma | Causa | O que fazer |
 | --- | --- | --- |
-| Nenhum pod pronto, Traefik responde 503 | Deployment a zero, pods em `CreateContainerError` depois de reiniciar o host, ou imagem negada pelo policy-controller | `kubectl scale`, `scripts/post-reboot.sh`, ou conferir a atestação da imagem (`gh attestation verify`) |
-| API responde 503 com pods prontos | Postgres fora; a API devolve 503 sem detalhe quando o banco falha | `kubectl get pod postgres-0 -n tasks-prod`, logs do Postgres |
-| 5xx logo depois de um sync | Versão nova com erro | Reverter o `newTag` e o `digest` em `k8s/overlays/prod/kustomization.yaml` por PR e sincronizar |
+| Nenhum pod pronto, Traefik responde 503 | Postgres fora (o `/ready` consulta o banco, e em uns 15 s, com 3 falhas a cada 5 s, o readiness tira todos os pods do Service), Deployment a zero, pods em `CreateContainerError` depois de reiniciar o host, ou imagem negada pelo policy-controller | `kubectl get pod postgres-0 -n tasks-prod` e os logs do Postgres; `kubectl scale`, `scripts/post-reboot.sh`, ou conferir a atestação da imagem (`gh attestation verify`) |
+| API responde 503 com pods prontos | Postgres caindo, nos segundos antes de o readiness tirar os pods; a API devolve 503 sem detalhe quando o banco falha | `kubectl get pod postgres-0 -n tasks-prod`, logs do Postgres |
+| 5xx logo depois de um sync | Versão nova com erro | Sincronizar o Application na revisão anterior da `main` ([Promover de dev para prod](../../README.md#promover-de-dev-para-prod)); no ensaio, 88 s até o rollout terminar, sem requisição perdida. Depois, o PR que reverte `newTag` e `digest`, para a `main` voltar a descrever o que roda |
 
 O alerta some quando nenhum dos dois pares vale mais. A janela de 5 min do par de 1 h limpa 5 min depois da volta. Se o par de 6 h também ficou verdadeiro (queda longa, ou outra queda nas últimas 6 h), o alerta só some quando a janela de 30 min limpa, uns 30 min depois da volta: nas duas quedas medidas no prod, 29,5 min.
 
