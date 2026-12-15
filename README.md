@@ -389,6 +389,7 @@ Medido com pods em `--dry-run=server`, que passam pela admissão sem criar nada:
 
 - A imagem que roda no prod foi admitida. Trocando a identidade exigida para `@refs/heads/nope`, a mesma imagem foi negada com `no matching CertificateIdentity found`.
 - `sha-9484d6d`, uma imagem antiga do próprio CI sem bundle no registry, foi negada com `no valid bundles exist in registry`. `busybox` foi negada por não ter política.
+- O webhook também cobre `pods/ephemeralcontainers`, o subrecurso que o `kubectl debug` usa. Num pod da API do prod, um container efêmero com busybox foi barrado primeiro pelo Pod Security `restricted`; com o securityContext que o `restricted` exige, o webhook negou `busybox:1.36` por não ser digest e, com o digest, por não ter política.
 - Um `rollout restart` da API no prod com a política ligada: 231 requisições pela sonda, nenhuma falha.
 - O webhook roda com 2 réplicas, de cerca de 52 MiB cada. O PDB do chart exige 1 disponível, e com uma réplica só o drain do nó dela travaria.
 - A CRD do chart (0.10.8, app 0.13.1) e a da v0.15.1 têm os mesmos 94 campos em `v1alpha1` e `v1beta1`, então rodar a imagem nova sobre ela não descarta nenhum campo das políticas.
