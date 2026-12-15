@@ -10,8 +10,9 @@ components:
   - tls
 images:
   - name: tasks-api
-    newName: tasks-api
-    newTag: dev
+    newName: ghcr.io/theunrealryan/homelab-k8s/tasks-api
+    newTag: sha-2a3c88d
+    digest: sha256:52d0f0650286f83553fb7108ce4ef90180eee85f1c50299e5e83e2a7d1410cea
 patches:
   - target:
       kind: Ingress

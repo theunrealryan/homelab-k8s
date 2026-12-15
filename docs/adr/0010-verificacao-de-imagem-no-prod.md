@@ -13,7 +13,7 @@ O CI publica a imagem da API no GHCR com proveniência SLSA assinada pelo Sigsto
 ## Decisão
 
 - policy-controller do Sigstore pelo Terraform, chart 0.10.8. O chart traz a v0.13.1, e a imagem foi trocada pela v0.15.1, fixada por digest, porque a descoberta por *referrers* do OCI 1.1 só existe a partir da v0.14.
-- Opt-in por label só no `tasks-prod`. O dev roda `tasks-api:dev`, importada localmente e sem atestado.
+- Opt-in por label só no `tasks-prod`. Antes do PR, o dev roda a `tasks-api:dev`, importada localmente e sem atestado.
 - `ClusterImagePolicy` keyless com `signatureFormat: bundle`: identidade do Fulcio para `.github/workflows/ci.yml@refs/heads/main` deste repositório e atestado com `predicateType` `https://slsa.dev/provenance/v1`. O Postgres oficial passa por política estática, desde que referenciado por digest. `no-match-policy: deny`.
 - `enable-oci11: "true"`, porque o `actions/attest` grava o bundle na tag de fallback `sha256-<digest>` e não na tag `.att` do cosign.
 - As políticas ficam num chart local (`infra/terraform/charts/image-policies`) aplicado depois do chart, que cria as CRDs.
