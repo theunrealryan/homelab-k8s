@@ -4,7 +4,7 @@ Status: Aceita
 
 Data: 2026-12-13
 
-> Atualizada depois: cada sync manual passou a levar `prune: true`, depois de um dry-run que lista o que sai. O Application continua sem `automated` e sem prune na política. O PVC dos backups também leva `Prune=false,Delete=false`. Sem prune, os ConfigMaps gerados pelo kustomize com hash antigo ficavam no cluster e deixavam o Application `OutOfSync`.
+> Atualizada depois: cada sync manual passou a levar `prune: true`, depois de um dry-run que lista o que sai. O Application continua sem `automated` e sem prune na política. O PVC dos backups também leva `Prune=false,Delete=false`. Sem prune, os ConfigMaps gerados pelo kustomize com hash antigo ficavam no cluster e deixavam o Application `OutOfSync`. Mais tarde, nenhuma das duas Roles ficou com `delete` em PVC (`argocd_undeletable_resources` no `argocd.tf`): o `delete` do server, na lista abaixo, vale para todos os tipos menos PVC. O que isso segura e o que não segura está no [README, seção Argo CD](../../README.md#argo-cd).
 
 ## Contexto
 

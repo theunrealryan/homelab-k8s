@@ -33,7 +33,7 @@ A API respondia só em HTTP, em `127.0.0.1:8080`. Os hosts são `*.localhost`, e
 - O Grafana continua em HTTP.
 - O chart do cert-manager roda o Job `startupapicheck` como hook `post-install`, e o Helm só conclui o release depois que ele passa. O release da CA depende desse, então não cria Issuer antes de o webhook responder.
 - No prod, o Certificate está na sync wave -1 e o Ingress na 0, para o Argo esperar o certificado ficar pronto antes de trocar o Ingress para HTTPS.
-- O redirect do HTTP passa pelo mesmo rate limit do Ingress.
+- O redirect do HTTP referencia o mesmo Middleware de rate limit do Ingress, então segue a mesma configuração.
 - No prod, o primeiro sync com TLS falhou com `unable to resolve parseableType for GroupVersionKind: cert-manager.io/v1, Kind=Certificate`. O server-side diff do Argo usa os schemas que o controller carregou ao subir, e as CRDs do cert-manager vieram depois. Bastou reiniciar o `argocd-application-controller` e sincronizar de novo. O Certificate da wave -1 tinha sido criado na primeira tentativa, e o prod continuou em HTTP sem queda.
 - No segundo sync, uma sonda que segue o redirect com a CA fez 144 requisições, e 5 voltaram 404 por cerca de 2 s. O Ingress saiu do entrypoint `web` antes de o `IngressRoute` de redirect existir, porque os dois estavam na mesma wave. Depois disso, smoke em HTTPS ok, HTTP com 302, e `kubectl diff` vazio no prod.
 
