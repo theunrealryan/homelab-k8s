@@ -356,21 +356,21 @@ tests:
             exp_annotations:
               summary: "Nenhuma réplica disponível da API em tasks-dev"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/tasks-api.md#tasksapinoreplicasavailable"
-  - name: prod com 10% de 499 dispara os dois alertas de disponibilidade e nenhum de latência
+  - name: prod com 20% de 499 dispara os dois alertas de disponibilidade e nenhum de latência
     interval: 1m
     input_series:
       - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
-        values: '0+540x120'
+        values: '0+480x120'
       - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="499"}'
-        values: '0+60x120'
+        values: '0+120x120'
       - series: 'traefik_router_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", code="200", le="0.3"}'
-        values: '0+540x120'
+        values: '0+480x120'
       - series: 'traefik_router_request_duration_seconds_count{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
-        values: '0+540x120'
+        values: '0+480x120'
       - series: 'traefik_router_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", code="499", le="0.3"}'
         values: '0x120'
       - series: 'traefik_router_request_duration_seconds_count{service="tasks-prod-tasks-api-http@kubernetes", code="499"}'
-        values: '0+60x120'
+        values: '0+120x120'
     alert_rule_test:
       - eval_time: 70m
         alertname: TasksApiAvailabilityBudgetBurnFast
@@ -416,19 +416,23 @@ tests:
             exp_annotations:
               summary: "Prometheus sem coletar o Traefik, a única réplica do ingress: ou o tráfego externo parou, ou os alertas de SLO da API não conseguem disparar"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/tasks-api.md#traefikmetricsdown"
-  - name: redirecionamento de HTTP para HTTPS não dilui a razão de erro do prod
+  - name: redirecionamento de HTTP para HTTPS não dilui as razões de erro e de latência do prod
     interval: 1m
     input_series:
       - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
         values: '0+540x120'
       - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="500"}'
         values: '0+60x120'
-      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http-0123456789abcdef0123", code="302"}'
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http-0123456789abcdef0123@kubernetescrd", code="302"}'
         values: '0+6000x120'
-      - series: 'traefik_router_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", le="0.3"}'
-        values: '0+600x120'
-      - series: 'traefik_router_request_duration_seconds_count{service="tasks-prod-tasks-api-http@kubernetes"}'
-        values: '0+600x120'
+      - series: 'traefik_router_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", code="200", le="0.3"}'
+        values: '0+432x120'
+      - series: 'traefik_router_request_duration_seconds_count{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
+        values: '0+540x120'
+      - series: 'traefik_router_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http-0123456789abcdef0123@kubernetescrd", code="302", le="0.3"}'
+        values: '0+6000x120'
+      - series: 'traefik_router_request_duration_seconds_count{service="tasks-prod-tasks-api-http-0123456789abcdef0123@kubernetescrd", code="302"}'
+        values: '0+6000x120'
     alert_rule_test:
       - eval_time: 70m
         alertname: TasksApiAvailabilityBudgetBurnFast
@@ -441,3 +445,14 @@ tests:
               summary: "Orçamento de erro do SLO de disponibilidade de 99,5% queimando rápido em tasks-prod"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/tasks-api.md#tasksapiavailabilitybudgetburnfast"
               description: "A taxa de respostas 5xx e 499 no Traefik consome o orçamento de 30 dias 6 a 14,4 vezes mais rápido que o previsto; nesse ritmo o mês acaba em 2 a 5 dias."
+      - eval_time: 70m
+        alertname: TasksApiLatencyBudgetBurnFast
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: tasks-prod
+              slo: latency
+            exp_annotations:
+              summary: "Orçamento de erro do SLO de 99% das requisições em até 300 ms queimando rápido em tasks-prod"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/tasks-api.md#tasksapilatencybudgetburnfast"
+              description: "A taxa de requisições acima de 300 ms no Traefik consome o orçamento de 30 dias 6 a 14,4 vezes mais rápido que o previsto; nesse ritmo o mês acaba em 2 a 5 dias."
