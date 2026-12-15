@@ -144,7 +144,7 @@ jobs:
         with:
           terraform_version: ${{ env.TERRAFORM_VERSION }}
       - run: terraform fmt -check -recursive
-      - run: terraform init -backend=false -input=false
+      - run: terraform init -backend=false -input=false -lockfile=readonly
       - run: terraform validate
 
   e2e:
