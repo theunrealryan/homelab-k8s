@@ -63,6 +63,16 @@ def test_create_rejects_non_json(client):
     assert response.status_code == 400
 
 
+def test_unexpected_error_returns_json(store, monkeypatch):
+    def fail(title):
+        raise RuntimeError("falha inesperada")
+
+    monkeypatch.setattr(store, "create", fail)
+    response = create_app(store).test_client().post("/tasks", json={"title": "a"})
+    assert response.status_code == 500
+    assert response.get_json() == {"error": "Erro interno"}
+
+
 def test_update(client):
     client.post("/tasks", json={"title": "a"})
     response = client.put("/tasks/1", json={"done": True})

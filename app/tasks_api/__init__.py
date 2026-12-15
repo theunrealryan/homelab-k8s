@@ -139,6 +139,10 @@ def create_app(store=None, registry=None):
     def payload_too_large(_):
         return error("Corpo da requisição grande demais", 413)
 
+    @app.errorhandler(500)
+    def internal_error(_):
+        return error("Erro interno", 500)
+
     @app.errorhandler(psycopg.Error)
     @app.errorhandler(PoolTimeout)
     def database_unavailable(_):
