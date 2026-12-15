@@ -41,6 +41,7 @@ jobs:
         image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
         env:
           POSTGRES_PASSWORD: ci
+          POSTGRES_DB: tasks_test
         ports:
           - 5432:5432
         options: >-
@@ -52,7 +53,7 @@ jobs:
       PGHOST: localhost
       PGUSER: postgres
       PGPASSWORD: ci
-      PGDATABASE: postgres
+      PGDATABASE: tasks_test
     defaults:
       run:
         working-directory: app
