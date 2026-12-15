@@ -29,4 +29,4 @@ if command -v cygpath >/dev/null 2>&1; then mount=$(cygpath -w "$work"); fi
 
 promtool() { MSYS_NO_PATHCONV=1 docker run --rm -v "$mount:/w:ro" -w /w --entrypoint promtool "$image" "$@"; }
 promtool check rules homelab.rules.yml tasks-api.rules.yml
-promtool test rules $(cd "$work" && ls *.test.yml)
+(cd "$work" && promtool test rules ./*.test.yml)
