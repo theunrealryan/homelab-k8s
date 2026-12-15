@@ -52,6 +52,7 @@ fi
 bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost "$work/ca.crt"
 
 step "prod sync em $revision"
+bash scripts/prod-preflight.sh "$revision" "$ctx"
 kubectl patch application tasks-prod -n argocd --context "$ctx" --type merge \
   -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"'"$revision"'","prune":true,"syncOptions":["ServerSideApply=true"]},"retry":{"limit":3,"backoff":{"duration":"15s","factor":2,"maxDuration":"1m"}}}}'
 phase=""
