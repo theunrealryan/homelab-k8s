@@ -4,7 +4,7 @@ Status: Aceita
 
 Data: 2026-12-14
 
-> Atualizada depois: o 499, de cliente que desiste antes da resposta, passou a contar como erro de disponibilidade e saiu da razão de latência ([SLOs](../../README.md#slos)). Com isso, um cliente que desiste cedo demais também gasta o orçamento de disponibilidade; a série `code="499"` do `traefik_router_requests_total` separa essa parte dos 5xx.
+> Atualizada depois: o 499, de cliente que desiste antes da resposta, passou a contar como erro de disponibilidade e saiu da razão de latência ([SLOs](../../README.md#slos)). Com isso, um cliente que desiste cedo demais também gasta o orçamento de disponibilidade; a série `code="499"` do `traefik_router_requests_total` separa essa parte dos 5xx. O passo de promoção do README passou a rodar `scripts/slo-gate.sh`, que sai com erro se houver queima rápida disparada no prod e mostra a queima lenta sem bloquear, e a volta para a revisão anterior é seguida do PR que reverte a promoção.
 
 ## Contexto
 
@@ -12,7 +12,7 @@ O `tasks-prod` tem dois SLOs em 30 dias, medidos no Traefik: disponibilidade de 
 
 As metas não vêm de usuário nem de contrato, porque o prod só recebe tráfego de teste. Foram conferidas contra o que se mediu no próprio cluster:
 
-- Latência: a rodada de 300 req/s por 180 s, a maior carga medida, deixou 0,74% de requisições acima de 300 ms na janela de 1 h, abaixo do orçamento de 1%.
+- Latência: a rodada de 300 req/s por 180 s, a maior carga medida, deixou 0,74% de requisições acima de 300 ms na janela de 1 h, abaixo do orçamento de 1%. As cinco rodadas seguintes não confirmaram essa folga (ver Consequências).
 - Disponibilidade: três rodadas de `rollout restart` sob carga com `preStop` tiveram 0 erro em 11.252 requisições; sem o `preStop`, 989 (8,8%). A meta de 99,5% acomoda os rollouts como estão e acusaria a volta de um rollout sem drenagem.
 
 Em tempo, com tráfego constante, o orçamento de 30 dias equivale a 3,6 h de queda total na disponibilidade (0,5% de 720 h) e a 7,2 h de lentidão total na latência (1% de 720 h).
@@ -34,7 +34,7 @@ O Prometheus guarda 3 dias, então o orçamento restante do mês não é calcula
 
 ## Consequências
 
-- O congelamento é uma regra de operação, não um bloqueio técnico. O sync do prod já é manual ([ADR 0008](0008-argo-cd-so-no-prod-com-sync-manual.md)), e nenhum alerta impede o sync.
+- O congelamento é uma regra de operação. O `scripts/slo-gate.sh` do passo de promoção a confere, mas o sync do prod é manual ([ADR 0008](0008-argo-cd-so-no-prod-com-sync-manual.md)) e nada no Argo CD impede um sync com alerta disparado.
 - A meta de latência tinha sido conferida contra uma rodada só. Nas cinco rodadas seguintes a 300 req/s, o p99 do k6 passou de 300 ms em três, e o `BurnSlow` de latência disparou. Daqui em diante, a conferência de uma meta usa a mediana de cinco rodadas ([HPA sob carga](../../README.md#cinco-rodadas-com-o-liveness-atual)).
 - A queda simulada de 14/12/2026 (API do prod em zero réplicas a 20 req/s) é o tipo de teste que fica fora do congelamento: ela está registrada no README com horário e resultado.
 

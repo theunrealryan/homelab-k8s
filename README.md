@@ -11,7 +11,7 @@ O devops-api-flask foi o sandbox que montei durante o estágio de DevOps na Defe
 | O quê | Resultado medido | Onde |
 | --- | --- | --- |
 | Rollout sem erro sob carga | Sem `preStop`, 989 de 11.252 requisições falharam em três rodadas de `rollout restart`; com `preStop` e keep-alive do gunicorn ajustado, 0 | [Rollout sob carga](#rollout-sob-carga) |
-| Liveness que não mata pod saturado | Três rodadas a 300 req/s com cada configuração: com o liveness anterior, uma teve 6 restarts e 27% das respostas fora de 2xx; com timeout e limite de falhas maiores, nenhuma das três teve restart ou erro | [HPA sob carga](#hpa-sob-carga) |
+| Liveness que não mata pod saturado | A 300 req/s, com o liveness anterior, uma de três rodadas teve 6 restarts e 27% das respostas fora de 2xx; com timeout e limite de falhas maiores, nenhum restart em 8 rodadas com o HPA começando em 2 réplicas nem em 5 com 4 réplicas desde o início, e só uma rodada com erro (70 de 51.448 requisições, todos timeout ou conexão fechada, nenhum 5xx) | [HPA sob carga](#hpa-sob-carga) |
 | Recuperação do cluster do zero | Cluster apagado, recriado e com backup restaurado em 552 s; o ensaio achou três problemas de ordem, corrigidos e testados no CI | [Ensaio de recuperação do zero](#ensaio-de-recuperação-do-zero) |
 | Só imagem do CI no prod | O policy-controller nega no `tasks-prod` imagem da API sem a atestação de proveniência do CI; uma imagem sem atestação e o busybox foram negados | [Verificação de imagem](#verificação-de-imagem) |
 | Backup que se prova | O job restaura o próprio dump numa instância efêmera e compara a contagem com a origem antes de manter o arquivo; uma cópia cifrada com age sai do cluster todo dia | [Backup e restore](#backup-e-restore) |
@@ -220,7 +220,7 @@ flowchart TB
 │  ├─ components/tls        # Certificate, Ingress no websecure e redirect de HTTP (precisa do cert-manager)
 │  └─ overlays/{dev,prod}   # Namespace, imagem, HPA e PDB (prod)
 ├─ loadtest/                # Scripts do k6
-├─ scripts/                 # smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, backup-role.sh, offsite-backup.sh e post-reboot.sh
+├─ scripts/                 # smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, backup-role.sh, offsite-backup.sh, post-reboot.sh e slo-gate.sh
 └─ .github/                 # CI e Dependabot (Renovate em renovate.json)
 ```
 
@@ -315,14 +315,14 @@ Os dois ambientes vivem no mesmo cluster, em namespaces separados ([ADR 0003](do
 2. Abrir PR. O CI roda testes com Postgres real, valida os manifests, sobe um K3s descartável, faz o smoke test e um teste de carga curto.
 3. Depois do merge, o CI escaneia e publica a imagem `ghcr.io/<OWNER>/homelab-k8s/tasks-api:sha-<SHA>`.
 4. Conferir a origem da imagem com o `gh attestation verify` de [Verificação de imagem](#verificação-de-imagem) (repositório, workflow `ci.yml` e `refs/heads/main`, os mesmos que a política de admissão exige) e, em outro PR, atualizar `newTag` e `digest` em `k8s/overlays/prod/kustomization.yaml`. O digest vem de `docker buildx imagetools inspect <imagem>:sha-<SHA>`. O Kustomize gera `tag@digest`, e o kubelet usa o digest, então um novo push na mesma tag não muda o que roda.
-5. Depois do merge, sincronizar o Application `tasks-prod` no Argo CD (pela UI ou pelo comando em [Argo CD](#argo-cd)) e rodar o smoke:
+5. Depois do merge, rodar `bash scripts/slo-gate.sh`, que confere os alertas de SLO disparados no prod pela [ADR 0013](docs/adr/0013-politica-de-orcamento-de-erro.md). Com queima rápida de orçamento (`critical`), o script lista o alerta e sai com 1, e só a correção ou a volta para a revisão anterior seguem; se a consulta ao Prometheus falhar, também sai com 1, e a promoção espera. Queima lenta (`warning`) aparece na saída sem erro: a promoção segue se a causa for conhecida, estiver registrada no PR e não estiver no que vai ser promovido. Em seguida, sincronizar o Application `tasks-prod` no Argo CD (pela UI ou pelo comando em [Argo CD](#argo-cd)) e rodar o smoke:
 
 ```bash
 kubectl -n tasks-prod rollout status deployment/tasks-api --context k3d-homelab
 bash scripts/smoke.sh https://127.0.0.1:8443 tasks.localhost homelab-ca.crt
 ```
 
-O prod tem HPA de 2 a 4 réplicas por CPU ([ADR 0004](docs/adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)), `PodDisruptionBudget` e mais memória. Para voltar uma versão, reverter o PR de promoção (tag e digest) e sincronizar de novo; um `kubectl rollout undo` seria desfeito no próximo sync.
+O prod tem HPA de 2 a 4 réplicas por CPU ([ADR 0004](docs/adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)), `PodDisruptionBudget` e mais memória. Para voltar uma versão, sincronizar o Application na revisão anterior da `main` (o mesmo comando, com o SHA anterior em `revision`) e, em seguida, abrir o PR que reverte a promoção. Até o merge desse PR, o Application aparece `OutOfSync`, o `ArgoAppOutOfSync` dispara depois de 1 h, e um sync da `main` traria a versão com defeito de volta. No ensaio de 15/12/2026, a volta de `sha-ac762aa` para `sha-e150d38` levou 88 s até o rollout terminar, e o avanço de novo, 70 s; uma sonda em `GET /tasks`, com 0,2 s de pausa entre as requisições, teve 466 respostas 200 e nenhuma falha nas duas trocas. Um `kubectl rollout undo` seria desfeito no próximo sync.
 
 ## Argo CD
 
@@ -389,6 +389,7 @@ Medido com pods em `--dry-run=server`, que passam pela admissão sem criar nada:
 
 - A imagem que roda no prod foi admitida. Trocando a identidade exigida para `@refs/heads/nope`, a mesma imagem foi negada com `no matching CertificateIdentity found`.
 - `sha-9484d6d`, uma imagem antiga do próprio CI sem bundle no registry, foi negada com `no valid bundles exist in registry`. `busybox` foi negada por não ter política.
+- O webhook também cobre `pods/ephemeralcontainers`, o subrecurso que o `kubectl debug` usa. Num pod da API do prod, um container efêmero com busybox foi barrado primeiro pelo Pod Security `restricted`; com o securityContext que o `restricted` exige, o webhook negou `busybox:1.36` por não ser digest e, com o digest, por não ter política.
 - Um `rollout restart` da API no prod com a política ligada: 231 requisições pela sonda, nenhuma falha.
 - O webhook roda com 2 réplicas, de cerca de 52 MiB cada. O PDB do chart exige 1 disponível, e com uma réplica só o drain do nó dela travaria.
 - A CRD do chart (0.10.8, app 0.13.1) e a da v0.15.1 têm os mesmos 94 campos em `v1alpha1` e `v1beta1`, então rodar a imagem nova sobre ela não descarta nenhum campo das políticas.
@@ -564,7 +565,7 @@ kubectl get secret postgres -n "$ns" --context k3d-homelab -o go-template='{{ind
 | Dashboard da API | Grafana, "Tasks API": req/s por rota, % de 5xx, latência p95, pods prontos e logs, com seletor de ambiente |
 | Métricas da API | `prometheus-flask-exporter` na porta 9100, agrupadas por rota (`url_rule`) para não criar uma série por id |
 | Métricas do Ingress | Traefik, por `PodMonitor` |
-| Alertas | Queima do orçamento de erro dos SLOs do prod ([SLOs](#slos)), `TasksApiNoReplicasAvailable`, `TasksApiTargetDown`, `TraefikMetricsDown`, `PodStuckCreateContainerError`, `CertificateExpiringSoon` e `CertManagerMetricsAbsent` ([TLS](#tls)), os três do Argo CD ([Argo CD](#argo-cd)) e os três de backup ([Backup agendado](#backup-agendado)), visíveis em Alerting no Grafana e no Prometheus e roteados pelo Alertmanager ([Roteamento de alertas](#roteamento-de-alertas)). Cada alerta leva a anotação `runbook_url`, que aponta para a seção dele em [`docs/runbooks`](docs/runbooks) |
+| Alertas | 152 regras de alerta em 15/12/2026, com o chart 94.5.0: 134 padrão do kube-prometheus-stack, como `KubePodCrashLooping` e `KubePersistentVolumeFillingUp`, com `runbook_url` para os runbooks do prometheus-operator; e 18 deste projeto, em `additionalPrometheusRulesMap`: a queima do orçamento de erro dos SLOs do prod ([SLOs](#slos)), `TasksApiNoReplicasAvailable`, `TasksApiTargetDown`, `TraefikMetricsDown`, `PodStuckCreateContainerError`, `CertificateExpiringSoon` e `CertManagerMetricsAbsent` ([TLS](#tls)), os três do Argo CD ([Argo CD](#argo-cd)) e os cinco de backup ([Backup agendado](#backup-agendado) e [Cópia fora do cluster](#cópia-fora-do-cluster)). Todos aparecem em Alerting no Grafana e no Prometheus e passam pelo Alertmanager ([Roteamento de alertas](#roteamento-de-alertas)). Cada alerta do projeto leva a anotação `runbook_url`, que aponta para a seção dele em [`docs/runbooks`](docs/runbooks) |
 | Logs | Alloy lê os logs de todos os pods pela API do Kubernetes e envia ao Loki com os labels `namespace`, `pod`, `container` e `app` |
 
 Consultas úteis no Explore:
@@ -652,7 +653,7 @@ kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab
 | Pods | Pod Security Standard `restricted` nos dois namespaces da aplicação; containers sem root, sem capabilities, com `seccomp` `RuntimeDefault` e sistema de arquivos raiz somente leitura (API e Postgres); sem token de ServiceAccount montado |
 | Pods da plataforma | `enforce` do Pod Security por namespace, no Terraform: `restricted` em `argocd`, `cert-manager`, `cosign-system` e `monitoring`. O chart do policy-controller 0.10.8 não define `runAsNonRoot` nem `seccomp` por padrão, então os values preenchem os dois no webhook e no job de limpeza de leases. A imagem do job, `cgr.dev/chainguard/kubectl:latest-dev` no chart, fica fixada por digest, como a do webhook; antes de subir o `enforce`, o `kubectl label --dry-run=server` não listou nenhum pod em violação, e as imagens do prod continuaram sendo verificadas (assinada admitida, sem política recusada); `privileged` só no namespace `node-exporter`, que tem apenas o DaemonSet do node-exporter, porque ele usa rede, PID e diretórios do host (com `warn` e `audit` em `baseline`). O Alloy roda sem root e sem capabilities, e lê os logs pela API do Kubernetes, sem diretório do host. O node-exporter usa a rede do nó, onde NetworkPolicy não se aplica; a porta 9100 dele fica aberta na rede do nó. Conferido com dry-run no servidor dos templates dos charts, hooks incluídos, e com o restart de um Deployment de cada namespace |
 | Rede do cluster | Entrada e saída bloqueadas por padrão nos namespaces da aplicação. A API recebe do Traefik e do Prometheus e só sai para o Postgres e o DNS; o Postgres só recebe da API e do job de backup, que só sai para o Postgres e o DNS. No `monitoring`, Loki, Prometheus e Grafana só aceitam os pods que precisam deles. Em `argocd`, `cert-manager`, `cosign-system` e `monitoring`, a entrada é bloqueada por padrão (`infra/terraform/platform-netpol.tf`): ficam abertas a porta dos webhooks de admissão (10250 do cert-manager, 8443 do policy-controller, 10250 do Prometheus Operator), que o kube-apiserver chama pela rede do nó; a de métricas do cert-manager, só para o Prometheus; e, no Argo CD, as políticas do chart entre controller, repo-server e redis, com métricas só a partir do `monitoring`. O `argocd-server` não recebe de nenhum pod; a UI abre por `port-forward`, que entra pelo kubelet. A saída também é bloqueada por padrão nesses quatro namespaces. Todo pod fala com o DNS, com o API server (porta 6443 na rede dos nós, fixada pelo `subnet` do `cluster/k3d.yaml`) e com os pods do próprio namespace. Só o `argocd-repo-server` e o webhook do policy-controller saem para a internet, e só pela 443; a regra é por IP, então vale para qualquer endereço público nessa porta, e exclui as faixas privadas, CGNAT e link-local. O Prometheus alcança pods de qualquer namespace e as portas 9100 e 10250 dos nós; o que limita as portas é a entrada bloqueada nos namespaces de destino. O Grafana, o Loki e o Alloy ficaram sem saída para a internet, então o envio de estatísticas, a checagem de atualização e os plugins pré-instalados do Grafana estão desligados nos values. Uma `precondition` no Terraform falha o plan se algum IP de nó ficar fora do `node_cidr`. Depois de reiniciar todos os pods da plataforma: 29 de 29 targets `up`, refresh do Argo sem erro, imagem assinada admitida, imagem sem política recusada e 284 linhas no Loki em 2 min. Do `argocd-server`, o GitHub na 443 e o Postgres do prod ficam bloqueados; o repo-server não sai pela 22 |
-| Entrada | *Rate limit* no Traefik (`Middleware` `tasks-api-ratelimit`): média de 400 req/s com *burst* de 200 por host; o excedente recebe 429. O load balancer do k3d repassa a conexão em L4 e esconde o IP do cliente, então o limite vale para o tráfego somado de cada ambiente e não segura um cliente que varie o `Host` (maiúsculas ou porta abrem outro balde). Em 3 rodadas de 10 s a 800 req/s no dev, passaram 4.197, 4.201 e 4.193 requisições (400 × 10 + 200) e o resto voltou 429; a 300 req/s, a taxa do teste de HPA, nenhum 429 em 3 rodadas |
+| Entrada | *Rate limit* no Traefik (`Middleware` `tasks-api-ratelimit`): média de 400 req/s com *burst* de 200 por host; o excedente recebe 429. O load balancer do k3d repassa a conexão em L4 e esconde o IP do cliente, então o limite vale para o tráfego somado de cada ambiente e não segura um cliente que varie o `Host` (maiúsculas ou porta abrem outro balde). Em 3 rodadas de 10 s a 800 req/s no dev, passaram 4.197, 4.201 e 4.193 requisições (400 × 10 + 200) e o resto voltou 429; a 300 req/s, a taxa do teste de HPA, nenhum 429 em 3 rodadas. O valor fica acima da capacidade medida: a 300 req/s, abaixo dele, o p99 do k6 já passou de 300 ms em 3 de 5 rodadas ([HPA sob carga](#hpa-sob-carga)). O limite corta uma enxurrada, mas não mantém o SLO de latência |
 | Banco | A API conecta com o papel `tasks`, sem superuser e dono apenas do banco `tasks`. O mesmo papel roda as migrations e é dono das tabelas, então a API consegue alterar ou apagar o próprio esquema; um papel só com DML para a API ficou fora do escopo |
 | Aplicação | SQL parametrizado, validação de entrada, limite de 16 KiB por requisição, erros de banco viram 503 sem detalhe interno, métricas fora do Ingress |
 | Segredos | Nenhuma senha no Git nem no state do Terraform (campos *write-only*); Secrets cifrados no datastore do K3s (`--secrets-encryption`). Os charts do Alloy e do Grafana davam às suas ServiceAccounts leitura de Secrets em todo o cluster. O Alloy ficou só com pods, logs e namespaces; o sidecar do Grafana, com uma Role que lê só ConfigMaps do `monitoring`. Conferido com `kubectl auth can-i get secrets` nos namespaces `tasks-prod`, `cert-manager`, `argocd` e `monitoring`: `no` para as duas. Em 14/12/2026, o gitleaks 8.30.1 varreu os 171 commits do histórico, sem contar os merges, e não achou segredo |
@@ -743,7 +744,7 @@ As rodadas desta seção e da seguinte foram por HTTP na porta 8080, antes do TL
 
 ## HPA sob carga
 
-`loadtest/hpa.js`: k6 nativo no host, 30 s de aquecimento a 10 req/s e depois 300 req/s constantes em `GET /tasks` por 180 s, no prod (HPA de 2 a 4 réplicas). Cada rodada começou com o HPA de volta em 2 réplicas. Foram três rodadas com o liveness atual e três com o anterior, aplicado com `kubectl patch` e revertido no fim.
+`loadtest/hpa.js`: k6 nativo no host, 30 s de aquecimento a 10 req/s e depois 300 req/s constantes em `GET /tasks` por 180 s, no prod (HPA de 2 a 4 réplicas). Os limites do script reprovam a rodada com p99 acima de 300 ms ou mais de 0,5% de falhas na fase de carga, ou com qualquer iteração descartada na rodada inteira, quando o k6 não consegue manter a taxa. O limite das iterações descartadas entrou depois das rodadas desta seção, e as tabelas trazem todas elas, inclusive as que algum limite reprova. Cada rodada começou com o HPA de volta em 2 réplicas. Foram três rodadas com o liveness atual e três com o anterior, aplicado com `kubectl patch` e revertido no fim.
 
 | Liveness | Rodada | Requisições | Fora de 2xx | Iterações descartadas | p95 / p99 no k6 | p95 no servidor | Restarts |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -754,13 +755,13 @@ As rodadas desta seção e da seguinte foram por HTTP na porta 8080, antes do TL
 | | 2 | 47.950 | 12.951 (27%) | 6.050 | 10,5 s / 11,5 s | 183 ms | 6 |
 | | 3 | 53.904 | 0 | 96 | 228 ms / 566 ms | 20 ms | 0 |
 
-O HPA chegou a 4 réplicas, o máximo, em todas as rodadas. O p95 no servidor vem do histograma do Flask no Prometheus e mede só o tempo dentro da aplicação; o restante da latência vista pelo k6 é espera antes de a requisição chegar ao Flask.
+O HPA chegou a 4 réplicas, o máximo, em todas as rodadas. O p95 no servidor vem do histograma do Flask no Prometheus e mede só o tempo dentro da aplicação; o restante da latência vista pelo k6 passa fora do Flask, no próprio k6, na rede, no Traefik ou na fila do gunicorn.
 
 O k6 e o cluster dividem o mesmo notebook, e por isso as rodadas variam. Na rodada 2 do liveness atual, a mesma carga gastou cerca de 50% mais CPU por réplica que nas outras duas, e a latência subiu sem nenhuma falha. Com o liveness anterior, a saturação virou restart: na rodada 2, o kubelet matou pods que só estavam lentos, a capacidade caiu no pico e 27% das requisições falharam. Três rodadas por configuração mostram que esse restart acontece, mas não com que frequência. A rodada 2 do liveness atual também ficou acima do limite de latência do k6 (`p(99)<300`) e descartou 949 iterações: sem restart, mas fora do SLO de latência.
 
 ### Cinco rodadas com o liveness atual
 
-Em 14/12/2026, por HTTPS na 8443, com o mesmo `hpa.js` e as NetworkPolicies de saída da plataforma já aplicadas. Cada rodada começou 30 s depois de o HPA voltar a 2 réplicas prontas. Os números são da fase de carga, sem o aquecimento.
+Em 14/12/2026, por HTTPS na 8443, com o mesmo `hpa.js` e as NetworkPolicies de saída da plataforma já aplicadas. Cada rodada começou 30 s depois de o HPA voltar a 2 réplicas prontas. Os números são da fase de carga, sem o aquecimento, menos as iterações descartadas, que contam a rodada inteira.
 
 | Rodada | Requisições | Erros no k6 | Iterações descartadas | Mediana | p95 | p99 | Réplicas | Restarts |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -774,6 +775,21 @@ Em 14/12/2026, por HTTPS na 8443, com o mesmo `hpa.js` e as NetworkPolicies de s
 Os 70 erros da rodada 3 foram 41 timeouts de 10 s do k6 e 29 conexões fechadas (EOF). No Traefik, nenhuma rodada teve resposta 5xx; na rodada 3 apareceu a série do código 499, de cliente que desistiu. A razão de requisições acima de 300 ms na janela de 1 h chegou a 14,4%, e o `TasksApiLatencyBudgetBurnSlow` disparou às 19:38:30 UTC e chegou ao sink; o `BurnFast` não disparou. Com as regras de hoje, que tiram o 499 da latência, a razão no momento do disparo fica igual (3,8% em 1 d e 5,9% em 2 h): a série do 499 nasceu durante a rodada, e o `rate` não conta o primeiro valor de uma série. Foi queima planejada, como prevê a [ADR 0013](docs/adr/0013-politica-de-orcamento-de-erro.md).
 
 Nada mudou na configuração entre as rodadas, e o p99 do k6 passou de 300 ms em três das cinco. A rodada única de 299 ms citada nos SLOs não bastava para dizer se 300 req/s cabem na meta de latência neste notebook: a mediana de cinco é 351 ms, com faixa de 62 ms a 7,7 s.
+
+### Cinco rodadas com 4 réplicas desde o início
+
+Nas cinco rodadas acima, o maior p99 em janelas de 1 min foi de 241 ms dentro da aplicação e de 5 s no Traefik, o maior bucket do histograma, os dois na rodada 3. As réplicas 3 e 4 ficaram prontas de 36 a 91 s depois do início da carga, pelos horários de criação e de prontidão dos pods no kube-state-metrics. Para separar essa subida do resto, as cinco rodadas foram repetidas com o HPA do prod em `minReplicas: 4`, aplicado com `kubectl patch` às 20:50:56 UTC de 14/12/2026 e revertido às 00:30:29 UTC de 15/12. Foi uma janela de teste planejada, como prevê a [ADR 0013](docs/adr/0013-politica-de-orcamento-de-erro.md): o Application ficou `OutOfSync`, e o `ArgoAppOutOfSync` disparou às 21:52 e resolveu às 00:32.
+
+| Rodada | Requisições | Erros no k6 | Iterações descartadas | Mediana | p95 | p99 | Réplicas | Restarts |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 53.809 | 0 | 191 | 9 ms | 242 ms | 615 ms | 4 | 0 |
+| 2 | 53.964 | 0 | 36 | 7 ms | 57 ms | 234 ms | 4 | 0 |
+| 3 | 54.000 | 0 | 0 | 7 ms | 50 ms | 115 ms | 4 | 0 |
+| 4 | 53.974 | 0 | 26 | 8 ms | 98 ms | 247 ms | 4 | 0 |
+| 5 | 54.001 | 0 | 0 | 6 ms | 24 ms | 51 ms | 4 | 0 |
+| Mediana (mín. a máx.) | 53.974 (53.809 a 54.001) | 0 | 26 (0 a 191) | 7 ms (6 a 9) | 57 ms (24 a 242 ms) | 234 ms (51 a 615 ms) | 4 | 0 |
+
+Com as 4 réplicas prontas desde o início, o p99 do k6 passou de 300 ms em uma rodada de cinco, contra três de cinco com o HPA começando em 2, e a mediana caiu de 351 ms para 234 ms, sem erro nem restart. A variação diminuiu, mas continuou: três rodadas ainda descartaram iterações (191, 36 e 26), e, na rodada 1, o p99 de 1 min no Traefik chegou a 1,1 s, enquanto o da aplicação ficou em até 135 ms e a CPU da VM do Docker Desktop, onde rodam os nós, em até 66%. Esse tempo a mais passa fora do Flask: na rede até o pod, na fila do gunicorn ou no próprio Traefik.
 
 ## Problemas encontrados
 

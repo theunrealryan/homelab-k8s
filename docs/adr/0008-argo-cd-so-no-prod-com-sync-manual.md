@@ -51,7 +51,7 @@ Argo CD instalado pelo Terraform (chart `argo-cd` 10.20.9, Argo CD v3.6.6, e `ar
 - Ainda em 14/12/2026, os filhos que o controller só observa (pods, ReplicaSets, ControllerRevisions, Endpoints, EndpointSlices, Jobs e CertificateRequests) saíram da regra de escrita e ficaram com `get`, `list` e `watch` (`argocd_observed_resources`). Por `kubectl auth can-i`: `delete pods`, `patch replicasets` e `create jobs` dão `no`; `watch pods`, `patch deployments` e `create certificates` dão `yes`. O hard refresh e o sync do prod para a `c735691` terminaram sem `forbidden` no log do controller, com o sync em `Succeeded`.
 - Ninguém reconcilia os labels do Namespace `tasks-prod` (Pod Security `restricted`). Uma mudança feita à mão não aparece no Argo.
 - O Secret `postgres` do prod fica fora do Application. O Argo não o rastreia, então não o mostra como parte do app nem o remove.
-- Sem prune, um recurso removido do Git continua no cluster e aparece fora de sincronia até ser apagado à mão.
+- Um recurso removido do Git sai no sync manual seguinte, que leva prune depois do dry-run; até lá, aparece fora de sincronia. O StatefulSet e o PVC dos backups ficam, por causa do `Prune=false`.
 - Quem tem acesso ao cluster ainda pode aplicar outra coisa com `kubectl` ou pedir um sync de outra revisão. O controller não desfaz isso sozinho, porque não há *self-heal*.
 
 Reversão: destruir o Argo CD no Terraform e voltar a aplicar o prod com `kubectl apply -k k8s/overlays/prod`; os recursos já criados continuam no cluster, porque o Application não tem finalizer de cascata.
