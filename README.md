@@ -220,7 +220,7 @@ flowchart TB
 │  ├─ components/tls        # Certificate, Ingress no websecure e redirect de HTTP (precisa do cert-manager)
 │  └─ overlays/{dev,prod}   # Namespace, imagem, HPA e PDB (prod)
 ├─ loadtest/                # Scripts do k6
-├─ scripts/                 # bootstrap.sh (sobe tudo do zero), smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, backup-role.sh, offsite-backup.sh, post-reboot.sh e slo-gate.sh
+├─ scripts/                 # bootstrap.sh (sobe tudo do zero), smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, backup-role.sh, offsite-backup.sh, post-reboot.sh, slo-gate.sh e prod-preflight.sh
 ├─ tests/                   # Testes das regras do Prometheus (promtool) e do health check em Lua do Argo CD
 └─ .github/                 # CI e Dependabot (Renovate em renovate.json)
 ```
@@ -261,7 +261,7 @@ O cluster usa as portas 8080, 8443 e 6550 do `127.0.0.1` e cerca de 5 GiB de mem
 bash scripts/bootstrap.sh
 ```
 
-O script faz, em ordem: cria o cluster com `cluster/k3d.yaml`, aplica os namespaces `tasks-dev` e `tasks-prod`, roda `terraform init`, `plan` e `apply`, aplica o overlay dev (que puxa do GHCR a mesma imagem fixada no prod), cria o papel de backup, roda o smoke do dev em HTTPS, sincroniza o prod pelo Argo CD no SHA de `origin/main` (ou `SYNC_REVISION`), espera o sync terminar, cria o papel de backup do prod e roda o smoke do prod. O certificado da CA usado pelo smoke fica num diretório temporário.
+O script faz, em ordem: cria o cluster com `cluster/k3d.yaml`, aplica os namespaces `tasks-dev` e `tasks-prod`, roda `terraform init`, `plan` e `apply`, aplica o overlay dev (que puxa do GHCR a mesma imagem fixada no prod), cria o papel de backup, roda o smoke do dev em HTTPS, confere com o `prod-preflight.sh` que a política de admissão aceita o Postgres da revisão, sincroniza o prod pelo Argo CD no SHA de `origin/main` (ou `SYNC_REVISION`), espera o sync terminar, cria o papel de backup do prod e roda o smoke do prod. O certificado da CA usado pelo smoke fica num diretório temporário.
 
 O workflow `bootstrap` roda esse script num runner vazio do GitHub toda segunda-feira, a cada PR que muda o script, o workflow, o `cluster/k3d.yaml` ou o `infra/terraform/`, e sob demanda. Na primeira execução, o script terminou em 232 s: 31 s para o cluster, 123 s de Terraform (33 recursos), 37 s do dev e 41 s do sync e do smoke do prod.
 
@@ -324,7 +324,7 @@ Os dois ambientes vivem no mesmo cluster, em namespaces separados ([ADR 0003](do
 2. Abrir PR. O CI roda testes com Postgres real, valida os manifests, sobe um K3s descartável com o build do commit, faz o smoke test e um teste de carga curto.
 3. Depois do merge, o CI escaneia e publica a imagem `ghcr.io/<OWNER>/homelab-k8s/tasks-api:sha-<SHA>`. Esse build é outro, e o digest publicado ainda não rodou em lugar nenhum.
 4. Conferir a origem da imagem com o `gh attestation verify` de [Verificação de imagem](#verificação-de-imagem) (repositório, workflow `ci.yml` e `refs/heads/main`, os mesmos que a política de admissão exige) e, em outro PR, atualizar `newTag` e `digest` nos overlays `dev` e `prod`. O digest vem de `docker buildx imagetools inspect <imagem>:sha-<SHA>`. O Kustomize gera `tag@digest`, e o kubelet usa o digest, então um novo push na mesma tag não muda o que roda. O check `manifests` falha se os dois overlays fixarem imagens diferentes, e o workflow `bootstrap` sobe o cluster do zero com os overlays do PR. Antes do merge, aplicar o overlay dev da branch e rodar o smoke do dev: é ali que o digest publicado roda pela primeira vez.
-5. Depois do merge, rodar `bash scripts/slo-gate.sh`, que confere os alertas de SLO disparados no prod pela [ADR 0013](docs/adr/0013-politica-de-orcamento-de-erro.md). Com queima rápida de orçamento (`critical`), o script lista o alerta e sai com 1. A exceção da ADR é a própria correção: com `SLO_GATE_REASON="<motivo>"`, o script lista o alerta e sai com 0, e o motivo vai no PR. Se a consulta ao Prometheus falhar, também sai com 1, e a promoção espera. Queima lenta (`warning`) aparece na saída sem erro: a promoção segue se a causa for conhecida, estiver registrada no PR e não estiver no que vai ser promovido. Em seguida, sincronizar o Application `tasks-prod` no Argo CD (pela UI ou pelo comando em [Argo CD](#argo-cd)) e rodar o smoke:
+5. Depois do merge, rodar `bash scripts/slo-gate.sh`, que confere os alertas de SLO disparados no prod pela [ADR 0013](docs/adr/0013-politica-de-orcamento-de-erro.md). Com queima rápida de orçamento (`critical`), o script lista o alerta e sai com 1. A exceção da ADR é a própria correção: com `SLO_GATE_REASON="<motivo>"`, o script lista o alerta e sai com 0, e o motivo vai no PR. Se a consulta ao Prometheus falhar, também sai com 1, e a promoção espera. Queima lenta (`warning`) aparece na saída sem erro: a promoção segue se a causa for conhecida, estiver registrada no PR e não estiver no que vai ser promovido. Em seguida, rodar `bash scripts/prod-preflight.sh <SHA>`, que sai com 1 se a política de admissão do cluster ainda não aceita o digest do Postgres dessa revisão, sincronizar o Application `tasks-prod` no Argo CD (pela UI ou pelo comando em [Argo CD](#argo-cd)) e rodar o smoke:
 
 ```bash
 kubectl -n tasks-prod rollout status deployment/tasks-api --context k3d-homelab
@@ -389,7 +389,7 @@ No `tasks-prod`, só sobe pod com imagem que o CI deste repositório construiu e
 | Imagem | Política |
 | --- | --- |
 | `ghcr.io/<OWNER>/homelab-k8s/tasks-api` | Atestado SLSA de proveniência em formato *bundle*, com certificado do Fulcio emitido para `.github/workflows/ci.yml@refs/heads/main` deste repositório e entrada no Rekor |
-| `index.docker.io/library/postgres` | Passa só o digest fixado no StatefulSet e no job de backup; o CI falha se o digest da política for outro. Uma referência só por tag é resolvida para digest pelo webhook de mutação antes da validação e só passa se cair nesse mesmo digest |
+| `index.docker.io/library/postgres` | Passa só o digest fixado no StatefulSet e no job de backup; o CI falha se o digest da política for outro. Uma referência só por tag é resolvida para digest pelo webhook de mutação antes da validação e só passa se cair nesse mesmo digest. Num bump do Postgres, o `terraform apply` da política vem antes do sync do Argo: o StatefulSet apaga o `postgres-0` antes de criar o novo, e o pod novo seria barrado. O `prod-preflight.sh` recusa o sync nessa ordem |
 | Qualquer outra | Negada (`no-match-policy: deny`) |
 
 O `actions/attest` publica o bundle no GHCR com `push-to-registry: true`. O GHCR não tem a API de *referrers* do OCI 1.1, então o bundle fica na tag `sha256-<digest>`, e o policy-controller só o encontra com `enable-oci11: "true"`.
