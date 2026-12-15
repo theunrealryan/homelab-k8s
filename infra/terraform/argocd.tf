@@ -110,6 +110,19 @@ locals {
     group => sort(setsubtract(resources, lookup(local.argocd_observed_resources, group, [])))
     if length(setsubtract(resources, lookup(local.argocd_observed_resources, group, []))) > 0
   }
+  argocd_undeletable_resources = {
+    "" = ["persistentvolumeclaims"]
+  }
+  argocd_deletable_applied_resources = {
+    for group, resources in local.argocd_applied_resources :
+    group => sort(setsubtract(resources, lookup(local.argocd_undeletable_resources, group, [])))
+    if length(setsubtract(resources, lookup(local.argocd_undeletable_resources, group, []))) > 0
+  }
+  argocd_deletable_managed_resources = {
+    for group, resources in local.argocd_managed_resources :
+    group => sort(setsubtract(resources, lookup(local.argocd_undeletable_resources, group, [])))
+    if length(setsubtract(resources, lookup(local.argocd_undeletable_resources, group, []))) > 0
+  }
 }
 
 resource "kubernetes_role_v1" "argocd_controller" {
@@ -120,11 +133,20 @@ resource "kubernetes_role_v1" "argocd_controller" {
   }
 
   dynamic "rule" {
-    for_each = local.argocd_applied_resources
+    for_each = local.argocd_deletable_applied_resources
     content {
       api_groups = [rule.key]
       resources  = rule.value
       verbs      = ["get", "list", "watch", "create", "update", "patch", "delete"]
+    }
+  }
+
+  dynamic "rule" {
+    for_each = local.argocd_undeletable_resources
+    content {
+      api_groups = [rule.key]
+      resources  = rule.value
+      verbs      = ["get", "list", "watch", "create", "update", "patch"]
     }
   }
 
@@ -166,11 +188,20 @@ resource "kubernetes_role_v1" "argocd_server" {
   }
 
   dynamic "rule" {
-    for_each = local.argocd_managed_resources
+    for_each = local.argocd_deletable_managed_resources
     content {
       api_groups = [rule.key]
       resources  = rule.value
       verbs      = ["get", "patch", "delete"]
+    }
+  }
+
+  dynamic "rule" {
+    for_each = local.argocd_undeletable_resources
+    content {
+      api_groups = [rule.key]
+      resources  = rule.value
+      verbs      = ["get", "patch"]
     }
   }
 
