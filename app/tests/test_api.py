@@ -1,6 +1,6 @@
 import psycopg
 import pytest
-from psycopg_pool import PoolTimeout
+from psycopg_pool import PoolClosed, PoolTimeout
 
 from tasks_api import create_app
 
@@ -200,6 +200,8 @@ def test_list_rejects_invalid_pagination(client, query):
         psycopg.OperationalError("down"),
         psycopg.InterfaceError("connection already closed"),
         PoolTimeout("couldn't get a connection after 5.00 sec"),
+        PoolClosed("the pool is closed"),
+        psycopg.errors.QueryCanceled("canceling statement due to statement timeout"),
     ],
 )
 def test_unreachable_database_returns_503(client, store, exc):
