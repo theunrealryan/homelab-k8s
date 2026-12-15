@@ -9,9 +9,11 @@ ctx="${CONTEXT:-k3d-homelab}"
 state="${TF_STATE:-$(dirname "$0")/../infra/terraform/terraform.tfstate}"
 metrics_node="${METRICS_NODE:-k3d-homelab-server-0}"
 textfile_dir=/var/lib/node-exporter/textfile
+dump_re='^tasks-[0-9]{8}T[0-9]{6}Z\.dump'
 if [ "$#" -eq 0 ]; then set -- tasks-dev tasks-prod; fi
 
-mkdir -p "$dest"
+[ -d "$dest" ] || { echo "OFFSITE_DIR não existe: $dest (crie a pasta dentro da área sincronizada)" >&2; exit 1; }
+[[ $keep =~ ^[1-9][0-9]*$ ]] || { echo "KEEP deve ser um inteiro maior que zero: $keep" >&2; exit 1; }
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*" | tee -a "$dest/offsite-backup.log"; }
 trap 'log "erro na linha $LINENO"' ERR
 
@@ -36,17 +38,24 @@ prune() {
 copied=0
 failed=0
 
-if [ -s "$state" ]; then
-  mkdir -p "$dest/terraform"
-  sum=$(sha256sum "$state" | cut -d' ' -f1)
+backup_state() {
+  local sum target
+  [ -s "$state" ] || return 0
+  mkdir -p "$dest/terraform" || return 1
+  sum=$(sha256sum "$state" | cut -d' ' -f1) || return 1
   if [ "$sum" != "$(cat "$dest/terraform/last.sha256" 2>/dev/null || true)" ]; then
     target="$dest/terraform/terraform-$(date -u +%Y%m%dT%H%M%SZ).tfstate.age"
-    encrypt "$state" "$target"
-    echo "$sum" >"$dest/terraform/last.sha256"
+    encrypt "$state" "$target" || return 1
+    echo "$sum" >"$dest/terraform/last.sha256" || return 1
     copied=$((copied + 1))
     echo "terraform/$(basename "$target")"
   fi
   prune "$dest/terraform" 'terraform-*.tfstate.age'
+}
+
+if ! backup_state; then
+  log "falha no state do Terraform"
+  failed=$((failed + 1))
 fi
 
 backup_namespace() {
@@ -58,7 +67,7 @@ backup_namespace() {
   list=$(MSYS_NO_PATHCONV=1 docker exec "$node" ls -1 "$dir") || return 1
   mkdir -p "$dest/$ns"
 
-  for f in $(printf '%s\n' "$list" | grep -E '^tasks-[0-9TZ]+\.dump$' || true); do
+  for f in $(printf '%s\n' "$list" | grep -E "$dump_re\$" || true); do
     target="$dest/$ns/$f.age"
     [ -e "$target" ] && continue
     MSYS_NO_PATHCONV=1 docker cp "$node:$dir/$f" "$(hostpath "$tmp")" || return 1
@@ -78,13 +87,31 @@ for ns in "$@"; do
   fi
 done
 
+newest_dump_time() {
+  local name
+  name=$(find "$dest/$1" -maxdepth 1 -type f -printf '%f\n' | grep -E "$dump_re\.age\$" | sort -r | head -n 1 || true)
+  if [ -z "$name" ]; then
+    echo 0
+    return
+  fi
+  name=${name#tasks-}
+  date -u -d "${name:0:4}-${name:4:2}-${name:6:2}T${name:9:2}:${name:11:2}:${name:13:2}Z" +%s
+}
+
 log "copied=$copied failed=$failed namespaces=$*"
 if [ "$failed" -ne 0 ]; then exit 1; fi
 now=$(date -u +%s)
-printf '%s\n' \
+metrics=$(printf '%s\n' \
   "# HELP homelab_offsite_backup_last_success_timestamp_seconds Unix time of the last off-site copy that finished without failures." \
   "# TYPE homelab_offsite_backup_last_success_timestamp_seconds gauge" \
-  "homelab_offsite_backup_last_success_timestamp_seconds $now" |
+  "homelab_offsite_backup_last_success_timestamp_seconds $now" \
+  "# HELP homelab_offsite_backup_newest_dump_timestamp_seconds Creation time of the newest database dump in the off-site folder, taken from its file name." \
+  "# TYPE homelab_offsite_backup_newest_dump_timestamp_seconds gauge")
+for ns in "$@"; do
+  newest=$(newest_dump_time "$ns")
+  metrics+=$'\n'"homelab_offsite_backup_newest_dump_timestamp_seconds{source_namespace=\"$ns\"} $newest"
+done
+printf '%s\n' "$metrics" |
   MSYS_NO_PATHCONV=1 docker exec -i "$metrics_node" sh -c \
     "mkdir -p $textfile_dir && cat >$textfile_dir/offsite_backup.prom.tmp && mv $textfile_dir/offsite_backup.prom.tmp $textfile_dir/offsite_backup.prom" ||
   { log "cópia concluída, mas a métrica não foi gravada em $metrics_node"; exit 1; }

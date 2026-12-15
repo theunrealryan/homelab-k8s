@@ -4,7 +4,7 @@ Status: Aceita
 
 Data: 2026-12-14
 
-> Atualizada depois: o script passou a gravar o horário do último sucesso numa métrica lida pelo coletor textfile do node-exporter, e o Prometheus alerta quando ela passa de 26 h ou some por 1 h ([runbook](../runbooks/backup.md#offsitebackuptooold)). Uma rodada perdida continua possível, como diz a primeira consequência abaixo, mas passa a gerar alerta.
+> Atualizada depois: o script passou a gravar o horário do último sucesso numa métrica lida pelo coletor textfile do node-exporter, e o Prometheus alerta quando ela passa de 26 h ou some por 1 h ([runbook](../runbooks/backup.md#offsitebackuptooold)). Uma rodada perdida continua possível, como diz a primeira consequência abaixo, mas passa a gerar alerta. Depois, o alerta passou a olhar a idade do dump mais novo de cada namespace no destino, lida do nome do arquivo, porque o horário da rodada ficava em dia mesmo quando a tarefa rodava sem dump novo para copiar.
 
 ## Contexto
 

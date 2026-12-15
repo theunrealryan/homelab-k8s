@@ -193,20 +193,20 @@ additionalPrometheusRulesMap:
               summary: "Job de backup {{ $labels.namespace }}/{{ $labels.job_name }} falhou"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#postgresbackupjobfailed"
           - alert: OffsiteBackupTooOld
-            expr: time() - max(homelab_offsite_backup_last_success_timestamp_seconds) > 26 * 3600
+            expr: time() - max by (source_namespace) (homelab_offsite_backup_newest_dump_timestamp_seconds) > 26 * 3600
             for: 10m
             labels:
               severity: warning
             annotations:
-              summary: "A última cópia cifrada fora do notebook tem mais de 26 h"
+              summary: "O dump mais novo de {{ $labels.source_namespace }} fora do notebook tem mais de 26 h"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#offsitebackuptooold"
           - alert: OffsiteBackupMetricAbsent
-            expr: absent(homelab_offsite_backup_last_success_timestamp_seconds)
+            expr: absent(homelab_offsite_backup_newest_dump_timestamp_seconds)
             for: 1h
             labels:
               severity: warning
             annotations:
-              summary: "Prometheus sem o horário da cópia fora do notebook; o OffsiteBackupTooOld não consegue disparar"
+              summary: "Prometheus sem a idade dos dumps fora do notebook; o OffsiteBackupTooOld não consegue disparar"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#offsitebackupmetricabsent"
       - name: certificates
         rules:
