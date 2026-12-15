@@ -19,7 +19,9 @@ k exec -i postgres-0 -- pg_restore --list <"$file" >/dev/null || { echo "$file n
 replicas=$(k get deploy tasks-api -o jsonpath='{.spec.replicas}')
 bring_back() {
   status=$?
-  [ "$status" -eq 0 ] || echo "restore falhou; a transação foi desfeita e o banco ficou como antes" >&2
+  if [ "$status" -ne 0 ] && [ -n "${restoring:-}" ]; then
+    echo "restore falhou; a transação foi desfeita e o banco ficou como antes" >&2
+  fi
   k scale deploy/tasks-api --replicas="$replicas" >/dev/null
   k rollout status deploy/tasks-api --timeout=180s >/dev/null
   echo "tasks-api de volta com $replicas réplica(s)"
@@ -27,8 +29,16 @@ bring_back() {
 trap bring_back EXIT
 
 k scale deploy/tasks-api --replicas=0 >/dev/null
-k wait --for=delete pod -l app.kubernetes.io/name=tasks-api --timeout=90s >/dev/null 2>&1 || true
+if ! k wait --for=delete pod -l app.kubernetes.io/name=tasks-api --timeout=90s >/dev/null; then
+  left=$(k get pod -l app.kubernetes.io/name=tasks-api -o name)
+  if [ -n "$left" ]; then
+    echo "a tasks-api ainda tem pods; o restore não começou" >&2
+    exit 1
+  fi
+fi
 echo "tasks-api parada durante o restore"
 
+restoring=1
 k exec -i postgres-0 -- pg_restore -U postgres -d tasks --clean --if-exists --single-transaction <"$file"
+restoring=
 k exec postgres-0 -- psql -U postgres -d tasks -tAc "select count(*) from tasks"
