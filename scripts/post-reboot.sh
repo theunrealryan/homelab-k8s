@@ -21,8 +21,9 @@ fi
 
 echo "Pods presos em CreateContainerError. Conferir o evento e recriar cada um:"
 echo "$stuck" | while read -r ns pod; do
-  reason=$(kubectl get events -n "$ns" --context "$ctx" --field-selector "involvedObject.name=$pod,type=Warning" \
-    -o custom-columns=MSG:.message --no-headers | grep -m1 -o 'failed to reserve container name' || true)
+  events=$(kubectl get events -n "$ns" --context "$ctx" --field-selector "involvedObject.name=$pod,type=Warning" \
+    -o custom-columns=MSG:.message --no-headers || true)
+  reason=$(grep -m1 -o 'failed to reserve container name' <<<"$events" || true)
   echo "  $ns/$pod ${reason:+($reason)}"
   echo "    kubectl delete pod -n $ns $pod --context $ctx"
 done
