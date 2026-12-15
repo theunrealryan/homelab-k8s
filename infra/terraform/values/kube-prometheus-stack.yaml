@@ -257,83 +257,83 @@ additionalPrometheusRulesMap:
       - name: tasks-api-slo
         rules:
           - record: tasks_api:requests:rate5m
-            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-.*"}[5m]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes"}[5m]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
           - record: tasks_api:slo_errors:ratio_rate5m
             expr: |
-              sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-.*", code=~"5.."}[5m]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+              sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code=~"5..|499"}[5m]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
                 / tasks_api:requests:rate5m
           - record: tasks_api:slo_slow:ratio_rate5m
             expr: |
               1 - (
-                sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_bucket{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5..", le="0.3"}[5m]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
-                / sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_count{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5.."}[5m]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+                sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_bucket{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code!~"5..|499", le="0.3"}[5m]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+                / sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_count{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code!~"5..|499"}[5m]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
               )
           - record: tasks_api:requests:rate30m
-            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-.*"}[30m]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes"}[30m]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
           - record: tasks_api:slo_errors:ratio_rate30m
             expr: |
-              sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-.*", code=~"5.."}[30m]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+              sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code=~"5..|499"}[30m]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
                 / tasks_api:requests:rate30m
           - record: tasks_api:slo_slow:ratio_rate30m
             expr: |
               1 - (
-                sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_bucket{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5..", le="0.3"}[30m]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
-                / sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_count{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5.."}[30m]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+                sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_bucket{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code!~"5..|499", le="0.3"}[30m]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+                / sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_count{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code!~"5..|499"}[30m]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
               )
           - record: tasks_api:requests:rate1h
-            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-.*"}[1h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes"}[1h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
           - record: tasks_api:slo_errors:ratio_rate1h
             expr: |
-              sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-.*", code=~"5.."}[1h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+              sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code=~"5..|499"}[1h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
                 / tasks_api:requests:rate1h
           - record: tasks_api:slo_slow:ratio_rate1h
             expr: |
               1 - (
-                sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_bucket{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5..", le="0.3"}[1h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
-                / sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_count{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5.."}[1h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+                sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_bucket{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code!~"5..|499", le="0.3"}[1h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+                / sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_count{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code!~"5..|499"}[1h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
               )
           - record: tasks_api:requests:rate2h
-            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-.*"}[2h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes"}[2h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
           - record: tasks_api:slo_errors:ratio_rate2h
             expr: |
-              sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-.*", code=~"5.."}[2h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+              sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code=~"5..|499"}[2h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
                 / tasks_api:requests:rate2h
           - record: tasks_api:slo_slow:ratio_rate2h
             expr: |
               1 - (
-                sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_bucket{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5..", le="0.3"}[2h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
-                / sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_count{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5.."}[2h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+                sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_bucket{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code!~"5..|499", le="0.3"}[2h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+                / sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_count{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code!~"5..|499"}[2h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
               )
           - record: tasks_api:requests:rate6h
-            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-.*"}[6h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes"}[6h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
           - record: tasks_api:slo_errors:ratio_rate6h
             expr: |
-              sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-.*", code=~"5.."}[6h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+              sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code=~"5..|499"}[6h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
                 / tasks_api:requests:rate6h
           - record: tasks_api:slo_slow:ratio_rate6h
             expr: |
               1 - (
-                sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_bucket{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5..", le="0.3"}[6h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
-                / sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_count{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5.."}[6h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+                sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_bucket{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code!~"5..|499", le="0.3"}[6h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+                / sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_count{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code!~"5..|499"}[6h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
               )
           - record: tasks_api:requests:rate1d
-            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-.*"}[1d]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes"}[1d]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
           - record: tasks_api:slo_errors:ratio_rate1d
             expr: |
-              sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-.*", code=~"5.."}[1d]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+              sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code=~"5..|499"}[1d]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
                 / tasks_api:requests:rate1d
           - record: tasks_api:slo_slow:ratio_rate1d
             expr: |
               1 - (
-                sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_bucket{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5..", le="0.3"}[1d]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
-                / sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_count{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5.."}[1d]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+                sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_bucket{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code!~"5..|499", le="0.3"}[1d]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+                / sum by (namespace) (label_replace(rate(traefik_router_request_duration_seconds_count{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code!~"5..|499"}[1d]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
               )
-          - record: tasks_api:requests_non5xx:rate1h
-            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5.."}[1h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
-          - record: tasks_api:requests_non5xx:rate6h
-            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5.."}[6h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
-          - record: tasks_api:requests_non5xx:rate1d
-            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-.*", code!~"5.."}[1d]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+          - record: tasks_api:requests_non_error:rate1h
+            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code!~"5..|499"}[1h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+          - record: tasks_api:requests_non_error:rate6h
+            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code!~"5..|499"}[6h]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
+          - record: tasks_api:requests_non_error:rate1d
+            expr: sum by (namespace) (label_replace(rate(traefik_router_requests_total{service=~"tasks-(dev|prod)-tasks-api-http@kubernetes", code!~"5..|499"}[1d]), "namespace", "$1", "service", "(tasks-(?:dev|prod))-tasks-api-.*"))
       - name: tasks-api-slo-alerts
         rules:
           - alert: TasksApiAvailabilityBudgetBurnFast
@@ -356,7 +356,7 @@ additionalPrometheusRulesMap:
             annotations:
               summary: "Orçamento de erro do SLO de disponibilidade de 99,5% queimando rápido em {{ $labels.namespace }}"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/tasks-api.md#tasksapiavailabilitybudgetburnfast"
-              description: "A taxa de respostas 5xx no Traefik consome o orçamento de 30 dias 6 a 14,4 vezes mais rápido que o previsto; nesse ritmo o mês acaba em 2 a 5 dias."
+              description: "A taxa de respostas 5xx e 499 no Traefik consome o orçamento de 30 dias 6 a 14,4 vezes mais rápido que o previsto; nesse ritmo o mês acaba em 2 a 5 dias."
           - alert: TasksApiAvailabilityBudgetBurnSlow
             expr: |
               tasks_api:slo_errors:ratio_rate1d{namespace="tasks-prod"} > 0.015
@@ -369,19 +369,19 @@ additionalPrometheusRulesMap:
             annotations:
               summary: "Orçamento de erro do SLO de disponibilidade de 99,5% queimando 3 vezes mais rápido que o previsto em {{ $labels.namespace }}"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/tasks-api.md#tasksapiavailabilitybudgetburnslow"
-              description: "A taxa de respostas 5xx no Traefik no último dia gasta 10% do orçamento de 30 dias por dia."
+              description: "A taxa de respostas 5xx e 499 no Traefik no último dia gasta 10% do orçamento de 30 dias por dia."
           - alert: TasksApiLatencyBudgetBurnFast
             expr: |
               (
                 tasks_api:slo_slow:ratio_rate1h{namespace="tasks-prod"} > 0.144
                 and tasks_api:slo_slow:ratio_rate5m{namespace="tasks-prod"} > 0.144
-                and tasks_api:requests_non5xx:rate1h{namespace="tasks-prod"} * 3600 >= 50
+                and tasks_api:requests_non_error:rate1h{namespace="tasks-prod"} * 3600 >= 50
               )
               or
               (
                 tasks_api:slo_slow:ratio_rate6h{namespace="tasks-prod"} > 0.06
                 and tasks_api:slo_slow:ratio_rate30m{namespace="tasks-prod"} > 0.06
-                and tasks_api:requests_non5xx:rate6h{namespace="tasks-prod"} * 21600 >= 50
+                and tasks_api:requests_non_error:rate6h{namespace="tasks-prod"} * 21600 >= 50
               )
             for: 2m
             labels:
@@ -395,7 +395,7 @@ additionalPrometheusRulesMap:
             expr: |
               tasks_api:slo_slow:ratio_rate1d{namespace="tasks-prod"} > 0.03
                 and tasks_api:slo_slow:ratio_rate2h{namespace="tasks-prod"} > 0.03
-                and tasks_api:requests_non5xx:rate1d{namespace="tasks-prod"} * 86400 >= 50
+                and tasks_api:requests_non_error:rate1d{namespace="tasks-prod"} * 86400 >= 50
             for: 15m
             labels:
               severity: warning
@@ -408,11 +408,11 @@ additionalPrometheusRulesMap:
         rules:
           - alert: TraefikMetricsDown
             expr: absent(up{job="monitoring/traefik"} == 1)
-            for: 10m
+            for: 5m
             labels:
-              severity: warning
+              severity: critical
             annotations:
-              summary: "Prometheus sem coletar o Traefik; os alertas de SLO da API não conseguem disparar"
+              summary: "Prometheus sem coletar o Traefik, a única réplica do ingress: ou o tráfego externo parou, ou os alertas de SLO da API não conseguem disparar"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/tasks-api.md#traefikmetricsdown"
           - alert: TasksApiTargetDown
             expr: up{job="tasks-api"} == 0
