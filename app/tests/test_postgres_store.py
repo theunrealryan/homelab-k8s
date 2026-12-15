@@ -52,6 +52,13 @@ def test_title_with_nul_is_rejected_before_reaching_postgres(pg_store):
     assert client.get("/tasks").get_json() == []
 
 
+def test_title_with_lone_surrogate_is_rejected_before_reaching_postgres(pg_store):
+    client = create_app(pg_store).test_client()
+    response = client.post("/tasks", json={"title": "a\ud800b"})
+    assert response.status_code == 400
+    assert client.get("/tasks").get_json() == []
+
+
 def test_migrate_is_idempotent(empty_db):
     assert migrate(empty_db) == ["0001_create_tasks.sql"]
     assert migrate(empty_db) == []

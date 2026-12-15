@@ -40,7 +40,17 @@ def test_create_and_list(client):
 
 @pytest.mark.parametrize(
     "body",
-    [None, [], {}, {"title": ""}, {"title": "   "}, {"title": 42}, {"title": "x" * 201}, {"title": "a\u0000b"}],
+    [
+        None,
+        [],
+        {},
+        {"title": ""},
+        {"title": "   "},
+        {"title": 42},
+        {"title": "x" * 201},
+        {"title": "a\u0000b"},
+        {"title": "a\ud800b"},
+    ],
 )
 def test_create_rejects_invalid_title(client, body):
     response = client.post("/tasks", json=body)
@@ -64,7 +74,7 @@ def test_update(client):
 
 @pytest.mark.parametrize(
     "body",
-    [{}, {"other": 1}, {"done": "yes"}, {"title": ""}, {"title": "a\u0000b"}, None],
+    [{}, {"other": 1}, {"done": "yes"}, {"title": ""}, {"title": "a\u0000b"}, {"title": "a\ud800b"}, None],
 )
 def test_update_rejects_invalid_body(client, body):
     client.post("/tasks", json={"title": "a"})

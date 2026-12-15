@@ -23,6 +23,10 @@ def error(message, status):
 def parse_title(value):
     if not isinstance(value, str) or not value.strip() or "\x00" in value:
         return None
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
     title = value.strip()
     return title if len(title) <= MAX_TITLE_LENGTH else None
 
