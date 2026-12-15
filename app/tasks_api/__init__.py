@@ -143,8 +143,8 @@ def create_app(store=None, registry=None):
     def internal_error(_):
         return error("Erro interno", 500)
 
-    @app.errorhandler(psycopg.Error)
-    @app.errorhandler(PoolTimeout)
+    @app.errorhandler(psycopg.OperationalError)
+    @app.errorhandler(psycopg.InterfaceError)
     def database_unavailable(_):
         log.exception("database error")
         return error("Banco de dados indisponível", 503)
