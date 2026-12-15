@@ -4,6 +4,8 @@ Status: Aceita. A cópia fora do cluster, tratada abaixo como trabalho futuro, f
 
 Data: 2026-12-14
 
+> Atualizada depois: o `ttlSecondsAfterFinished` de 7 dias saiu do `jobTemplate`. Os jobs, agendados ou criados com `--from=cronjob`, pertencem ao CronJob, e os limites de histórico dele (3 com sucesso e 3 com falha) já os apagam; o TTL no job só competia com esses limites, como aponta a regra `job-ttl-seconds-after-finished` do kube-linter.
+
 ## Contexto
 
 O backup era manual (`scripts/backup.sh`), e o restore só tinha sido testado uma vez. Um dump que nunca foi restaurado não prova nada. O cluster roda num notebook que nem sempre está ligado, e não há armazenamento fora do cluster por enquanto.
