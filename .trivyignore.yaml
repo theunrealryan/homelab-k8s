@@ -1,12 +1,17 @@
 misconfigurations:
   - id: KSV-0109
+    paths:
+      - "dev.yaml"
+      - "prod.yaml"
+    expired_at: 2027-06-14
     statement: >-
       The postgres-initdb ConfigMap holds the init script, which reads the
       password from the TASKS_PASSWORD environment variable with \getenv.
       The check matches the literal PASSWORD keyword in CREATE ROLE.
   - id: KUBE-0002
     paths:
-      - "platform-netpol.tf"
+      - "platform-internet-egress.tf"
+    expired_at: 2027-06-14
     statement: >-
       Only the Argo CD repo-server and the policy-controller webhook get
       0.0.0.0/0, on TCP 443, with private, CGNAT and link-local ranges
