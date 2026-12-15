@@ -1,4 +1,12 @@
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -129,3 +137,50 @@ def test_migration_failure_rolls_back(empty_db, tmp_path):
     with psycopg.connect(empty_db) as conn:
         exists = conn.execute("SELECT to_regclass('tasks') IS NOT NULL").fetchone()[0]
     assert exists is False
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="gunicorn only runs on POSIX")
+def test_gunicorn_worker_exits_without_waiting_for_pool_threads(empty_db, tmp_path):
+    port = free_port()
+    log = tmp_path / "gunicorn.log"
+    with log.open("w") as stderr:
+        server = subprocess.Popen(
+            [
+                sys.executable, "-m", "gunicorn", "--bind", f"127.0.0.1:{port}",
+                "--workers", "1", "--threads", "4", "--no-control-socket", "wsgi:app",
+            ],
+            cwd=Path(__file__).resolve().parents[1],
+            env={**os.environ, "METRICS_PORT": "0"},
+            stderr=stderr,
+            start_new_session=True,
+        )
+        try:
+            deadline = time.monotonic() + 30
+            while True:
+                if server.poll() is not None:
+                    pytest.fail(f"gunicorn exited during startup:\n{log.read_text()}")
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=1):
+                        break
+                except OSError:
+                    if time.monotonic() > deadline:
+                        pytest.fail(f"gunicorn did not answer /health in 30 s:\n{log.read_text()}")
+                    time.sleep(0.2)
+            started = time.monotonic()
+            server.send_signal(signal.SIGTERM)
+            server.wait(timeout=60)
+            elapsed = time.monotonic() - started
+        finally:
+            if server.poll() is None:
+                os.killpg(server.pid, signal.SIGKILL)
+                server.wait()
+    output = log.read_text()
+    assert server.returncode == 0, output
+    assert elapsed < 12, output
+    assert "couldn't stop thread" not in output
