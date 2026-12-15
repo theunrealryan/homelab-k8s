@@ -1,6 +1,10 @@
+import os
+import signal
+import socket
 import subprocess
 import sys
 import time
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -135,15 +139,39 @@ def test_migration_failure_rolls_back(empty_db, tmp_path):
     assert exists is False
 
 
-def test_app_process_exits_without_waiting_for_pool_threads(pg_store):
-    started = time.monotonic()
-    result = subprocess.run(
-        [sys.executable, "-c", "from tasks_api import create_app; create_app()"],
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def test_gunicorn_worker_exits_without_waiting_for_pool_threads(empty_db):
+    port = free_port()
+    server = subprocess.Popen(
+        [
+            sys.executable, "-m", "gunicorn", "--bind", f"127.0.0.1:{port}",
+            "--workers", "1", "--threads", "4", "--no-control-socket", "wsgi:app",
+        ],
         cwd=Path(__file__).resolve().parents[1],
-        capture_output=True,
+        env={**os.environ, "METRICS_PORT": "0"},
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=60,
     )
-    assert result.returncode == 0, result.stderr
-    assert "couldn't stop thread" not in result.stderr
-    assert time.monotonic() - started < 5
+    try:
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=1):
+                    break
+            except OSError:
+                if time.monotonic() > deadline or server.poll() is not None:
+                    raise
+                time.sleep(0.2)
+        started = time.monotonic()
+        server.send_signal(signal.SIGTERM)
+        _, stderr = server.communicate(timeout=60)
+    finally:
+        if server.poll() is None:
+            server.kill()
+    assert time.monotonic() - started < 12
+    assert "couldn't stop thread" not in stderr
