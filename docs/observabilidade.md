@@ -1,0 +1,90 @@
+# Observabilidade, SLOs e alertas
+
+[Voltar ao README](../README.md)
+
+## Observabilidade
+
+| O quê | Onde |
+| --- | --- |
+| Grafana | http://grafana.localhost:8080, usuário `admin`, senha no Secret `grafana-admin` (o comando sai em `terraform -chdir=infra/terraform output -raw grafana_admin_password_command`). Para trocar a senha, suba o default de `grafana_admin_password_revision` em `infra/terraform/variables.tf` num PR, rode o apply depois do merge e em seguida `kubectl rollout restart deploy/kube-prometheus-stack-grafana -n monitoring --context k3d-homelab`, porque o Grafana só lê a senha ao iniciar |
+| Dashboard da API | Grafana, "Tasks API": req/s por rota, % de 5xx, latência p95, pods prontos e logs, com seletor de ambiente |
+| Métricas da API | `prometheus-flask-exporter` na porta 9100, agrupadas por rota (`url_rule`) para não criar uma série por id |
+| Métricas do Ingress | Traefik, por `PodMonitor` |
+| Alertas | 152 regras de alerta em 15/12/2026 (UTC), com o chart 94.5.0: 134 padrão do kube-prometheus-stack, como `KubePodCrashLooping` e `KubePersistentVolumeFillingUp`, com `runbook_url` para os runbooks do prometheus-operator; e 18 deste projeto, em `additionalPrometheusRulesMap`: a queima do orçamento de erro dos SLOs do prod ([SLOs](#slos)), `TasksApiNoReplicasAvailable`, `TasksApiTargetDown`, `TraefikMetricsDown`, `PodStuckCreateContainerError`, `CertificateExpiringSoon` e `CertManagerMetricsAbsent` ([TLS](entrega.md#tls)), os três do Argo CD ([Argo CD](entrega.md#argo-cd)) e os cinco de backup ([Backup agendado](backup-dr.md#backup-agendado) e [Cópia fora do cluster](backup-dr.md#cópia-fora-do-cluster)). Todos aparecem em Alerting no Grafana e no Prometheus e passam pelo Alertmanager ([Roteamento de alertas](#roteamento-de-alertas)). Cada alerta do projeto leva a anotação `runbook_url`, que aponta para a seção dele em [`docs/runbooks`](runbooks) |
+| Logs | Alloy lê os logs de todos os pods pela API do Kubernetes e envia ao Loki com os labels `namespace`, `pod`, `container` e `app` |
+
+Consultas úteis no Explore:
+
+```promql
+sum by (url_rule, method) (rate(flask_http_request_duration_seconds_count{namespace="tasks-dev"}[5m]))
+```
+
+```logql
+{namespace="tasks-dev", app="tasks-api"} |= "POST /tasks"
+```
+
+### SLOs
+
+Os dois SLOs valem para o `tasks-prod` e são medidos no Traefik, que registra cada resposta que devolve, inclusive o 503 de quando nenhum pod está pronto, o 499 de quando o cliente desiste antes da resposta e o 429 do rate limit. As métricas são as do router, ligadas por um `HelmChartConfig` do Traefik do K3s em `infra/terraform/traefik.tf` (`addRoutersLabels`). A primeira versão usava as métricas do service, e com a API escalada a zero o Traefik respondeu 503 a 20 req/s sem que nenhum deles aparecesse em `traefik_service_requests_total`: o 503 só ficava na métrica do entrypoint, que mistura dev e prod. A razão de erro do SLO ficou em 0 durante a queda inteira. A métrica do router registra o mesmo 503 com o label `service` da API:
+
+| SLO | SLI | Meta em 30 dias | Orçamento de erro |
+| --- | --- | --- | --- |
+| Disponibilidade | Respostas fora de 5xx, 499 e 429 sobre o total (`traefik_router_requests_total`) | 99,5% | 0,5% das requisições |
+| Latência | Requisições fora de 5xx, 499 e 429 respondidas em até 300 ms (bucket `le="0.3"` de `traefik_router_request_duration_seconds`) | 99% | 1% das requisições fora de 5xx, 499 e 429 |
+
+As regras olham só o service da API (`tasks-<namespace>-tasks-api-http@kubernetes`). O router que redireciona HTTP para HTTPS tem outro label `service`, e no dev a série dele tem 302 e 307; se entrasse na conta, cada redirecionamento contaria como resposta boa. O 499 entrou como erro depois da rodada 3 de [HPA sob carga](medicoes.md#hpa-sob-carga): o k6 registrou 41 timeouts, o Traefik registrou 499 e nenhum 5xx, e a razão de erro ficou em 0. Duas coisas continuam fora da medição. Uma conexão que cai antes de chegar ao Traefik, como os 29 EOF da mesma rodada, não aparece em métrica nenhuma dele. E o Traefik tem uma réplica: se ele cai, o prod para e os SLOs ficam sem dado, então quem avisa é o `TraefikMetricsDown`, que é `critical`.
+
+De onde vêm as metas e o que acontece quando um alerta de queima dispara está na [ADR 0013](adr/0013-politica-de-orcamento-de-erro.md).
+
+As regras de gravação calculam as duas razões e a taxa de requisições por namespace em janelas de 5 min, 30 min, 1 h, 2 h, 6 h e 1 dia (`tasks_api:slo_errors:ratio_rate1h`, `tasks_api:slo_slow:ratio_rate5m` e assim por diante). Os alertas seguem o modelo de várias janelas e várias taxas de queima do SRE Workbook do Google:
+
+| Alerta | Condição | Severidade |
+| --- | --- | --- |
+| `...BudgetBurnFast` | Queima 14,4 vezes acima do previsto em 1 h e em 5 min, ou 6 vezes em 6 h e em 30 min | `critical` |
+| `...BudgetBurnSlow` | Queima 3 vezes acima do previsto em 1 dia e em 2 h | `warning` |
+
+A latência deixa de fora os 5xx, os 499 e os 429, que já contam contra a disponibilidade. O 503 que o Traefik devolve na hora, sem pod pronto, e o 429 do rate limit, contados como requisições rápidas, fariam a latência parecer melhor justo quando o serviço recusa trabalho. O 429 conta como erro porque o limite é do host, não do cliente: quem passa dele gasta a cota de todos ([ADR 0006](adr/0006-rate-limit-global-por-host.md)). Os buckets do histograma ficam fixos em `traefik.tf` (`0.1,0.3,1.2,5.0`, os padrões do Traefik), porque a regra depende do bucket de 300 ms existir. A janela curta faz o alerta parar logo depois que o problema acaba. Cada par também exige um mínimo de 50 requisições na janela longa (na latência, 50 fora de 5xx, 499 e 429, porque a razão só olha essas), para um smoke com um 503 entre cinco chamadas não acordar ninguém. Uma falha contínua com pouco tráfego ainda dispara: com 30 requisições por hora, todas 5xx, o par de 6 h passa do piso depois de cerca de 1 h 40 min de falha, e o alerta rápido sai. O Prometheus guarda 3 dias, então o orçamento restante do mês não é calculado; os fatores de queima usam a conta de 30 dias.
+
+O CI roda `promtool check rules` e `promtool test rules` com `tests/prometheus/tasks-api.test.yml`: 10% de 5xx no prod dispara os dois alertas de disponibilidade, 2% dispara só o lento, 0,2% não dispara, 100% de 5xx com 30 requisições por hora fica abaixo do piso aos 70 min e dispara os dois às 7 h, 50% de 5xx no dev não alerta, um terço das requisições acima de 300 ms dispara os dois de latência, 50% de 503 rápidos não escondem 10% de requisições lentas entre as outras, 20% de 499 dispara os dois de disponibilidade e nenhum de latência, 80% de 429 rápidos disparam o rápido de disponibilidade sem esconder 25% de respostas 200 lentas, e dez vezes mais 302 no router de redirecionamento não escondem 10% de 5xx nem 20% de requisições lentas. Três casos olham o tempo. Depois de 2 h a 20 req/s, os erros começam entre os minutos 120 e 121 e o alerta rápido sai no minuto 126, 6 min depois. Depois de 7 h a 20 req/s, com a janela de 6 h sem erros, a razão de 6 h fica em 1,9% e só o par de 1 h dispara, no minuto 427, 7 min depois do primeiro erro. E depois de 10 min de queda, ele some entre 25 e 35 min após a volta (o teste confere os dois limites), quando a janela de 30 min esvazia, mesmo com a razão de 1 h ainda em 17%. Para outras taxas de erro, a condição do par de 1 h fica verdadeira depois de `0,072 × 60 min ÷ taxa de erro` (4,3 min com tudo falhando, 43 min com 10%), mais o `for` de 2 min. `TraefikMetricsDown` dispara como `critical` 5 min depois que o Prometheus para de coletar o Traefik, porque sem essa coleta nenhum alerta de SLO dispara e os pods da API continuam prontos; o teste derruba o `up` do Traefik e confere o alerta. `TasksApiTargetDown` passou de `critical` para `warning`: ele indica perda de coleta da API, e a perda de tráfego já aparece nos alertas de SLO. O `loadtest/hpa.js` usa as mesmas metas como limites do k6 (`p(99)<300` e `rate<0.005` de falhas). O painel de 5xx do dashboard também lê as métricas de router.
+
+Os outros alertas têm testes em `tests/prometheus/homelab.test.yml`: ausência das métricas do Argo e do cert-manager por 15 min, Application fora de sync por 1 h ou degradada por 10 min (`Progressing` não conta), certificado com 19 dias de validade (com 25 não), backup sem sucesso há 26 h no namespace que já teve sucesso e no que nunca teve, job de backup falhado só nas 26 h depois do início e pod em `CreateContainerError` por 10 min. Tirar da regra o filtro de 26 h do job falhado, ou o `unless` do backup que nunca teve sucesso, faz o teste falhar.
+
+Medido em 14/12/2026:
+
+- `loadtest/hpa.js` no prod, 300 req/s por 180 s: 0 erros e p99 de 299 ms no k6, com 46 iterações descartadas. No Prometheus, a janela de 5 min chegou a 3,15% de requisições acima de 300 ms; a de 1 h, com 54.488 requisições, ficou em 0,74%, dentro do orçamento de 1%. Nenhum alerta de SLO disparou. Foi uma rodada só; nas [cinco seguintes](medicoes.md#cinco-rodadas-com-o-liveness-atual), o p99 variou de 62 ms a 7,7 s e o alerta lento de latência disparou.
+- Primeira queda no prod, com 20 req/s: a API foi escalada a zero às 11:25:34 UTC e o `TasksApiAvailabilityBudgetBurnFast` chegou ao sink 177 s depois. A série de router do Traefik tinha sido criada às 11:21:58, 3,6 min antes, então todas as janelas, de 5 min a 1 dia, viam a mesma história curta, e esse número não mede a detecção numa série estável. O alerta rápido chegou como `resolved` com `endsAt` às 11:58:29, 29,5 min depois da volta da API, quando a queda saiu da janela de 30 min.
+- Segunda queda, às 14:54:05 UTC, depois de 1 h a 20 req/s (71.981 requisições na janela de 1 h):
+
+  | Evento | Horário (UTC) | Desde o início |
+  | --- | --- | --- |
+  | API escalada a zero; o Traefik passa a responder 503 | 14:54:05 | 0 |
+  | `TasksApiAvailabilityBudgetBurnFast` em `pending` | 14:55:30 | 1 min 25 s |
+  | `...BurnFast` em `firing` | 14:57:30 | 3 min 25 s |
+  | `TasksApiNoReplicasAvailable` (`critical`) no sink | 14:57:34 | 3 min 29 s |
+  | `...BurnFast` no sink | 14:58:29 | 4 min 24 s |
+  | API de volta com 2 réplicas | 14:58:59 | 4 min 54 s |
+  | `...BurnSlow` ativo e calado pelo `...BurnFast` no Alertmanager (`suppressed`, nada no sink) | 15:10:29 | 16 min 24 s |
+  | `...BurnFast` resolvido (`endsAt`) | 15:28:29 | 29,5 min depois da volta da API |
+  | `...BurnSlow` chega ao sink, sem o `critical` para calar | 15:31:28 | |
+  | `...BurnFast` chega ao sink como `resolved` | 15:33:28 | preso no `group_interval` de 5 min |
+
+  Quem disparou foi o par de 6 h: a primeira queda ainda estava na janela de 6 h (razão de 5,6% às 14:55:30), e a de 30 min passou de 3% em 1,5 min. O par de 1 h chegou a 6,8% às 14:58:30, abaixo dos 7,2%, quando a API voltou. Então 4 min 24 s é o tempo para uma segunda queda dentro de 6 h. Numa primeira queda, com a janela de 6 h limpa, vale o caso do promtool com 7 h de tráfego: 7 min do primeiro erro ao `firing`, mais a coleta e o `group_wait` de 30 s até o receiver. Nos dois casos, o alerta da causa (`TasksApiNoReplicasAvailable`, `for: 2m`) chega antes do de SLO. O k6 contou 108.301 requisições, 5.745 delas fora de 2xx, todas na janela da queda.
+- A primeira tentativa desse teste usou as métricas de service do Traefik e não disparou nada, como descrito no começo desta seção.
+
+### Roteamento de alertas
+
+O Alertmanager do kube-prometheus-stack agrupa por `alertname` e `namespace`, aplica os `inhibit_rules` padrão do chart (um `critical` cala o `warning` do mesmo alerta) e mais um para os SLOs: os alertas de burn rate levam o label `slo` (`availability` ou `latency`), e o `...BudgetBurnFast` cala o `...BudgetBurnSlow` do mesmo SLO e namespace enquanto está ativo. Uma queda ainda chega como dois alertas, a causa (`TasksApiNoReplicasAvailable`) e o sintoma (`...BurnFast`), e o `...BurnSlow` pode chegar depois que o rápido resolve, como na tabela acima. Tudo vai para um único receiver, `sink`: um webhook em Python da biblioteca padrão (`infra/terraform/files/alert-sink.py`) que grava cada alerta como uma linha JSON no próprio log. O Loki coleta esse log como o de qualquer pod. `Watchdog` e `InfoInhibitor` vão para o receiver `null`. `TasksApiNoReplicasAvailable` é `critical` no prod e `warning` no dev, onde os alertas de SLO não valem. O receiver é um log dentro do cluster: ninguém recebe mensagem e, se o Prometheus ou o Alertmanager pararem, nada de fora percebe.
+
+O CI valida a configuração com `amtool check-config` e testa as rotas com `amtool config routes test`: os alertas de backup e de API caem no `sink` e o `Watchdog` no `null`.
+
+Medido em 14/12/2026 no dev, com a API escalada a zero às 10:35:38 UTC:
+
+| Evento | Horário (UTC) | Depois do passo anterior |
+| --- | --- | --- |
+| `TasksApiNoReplicasAvailable` chega ao sink como `firing` | 10:38:40 | 182 s: o `for: 2m` da regra, mais a coleta e a avaliação a cada 30 s e o `group_wait` de 30 s |
+| API de volta com 1 réplica | 10:38:43 | 3 s |
+| O mesmo alerta chega como `resolved` | 10:43:39 | 296 s, preso no `group_interval` de 5 min |
+
+```bash
+kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab
+```

@@ -4,7 +4,7 @@ Status: Aceita
 
 Data: 2026-12-14
 
-> Atualizada depois: o 499, de cliente que desiste antes da resposta, e o 429 do rate limit passaram a contar como erro de disponibilidade e saíram da razão de latência ([SLOs](../../README.md#slos)). Com isso, um cliente que desiste cedo demais também gasta o orçamento de disponibilidade; a série `code="499"` do `traefik_router_requests_total` separa essa parte dos 5xx. O passo de promoção do README passou a rodar `scripts/slo-gate.sh`, que sai com erro se houver queima rápida disparada no prod, a menos que `SLO_GATE_REASON` registre a correção, e mostra a queima lenta sem bloquear, e a volta para a revisão anterior é seguida do PR que reverte a promoção.
+> Atualizada depois: o 499, de cliente que desiste antes da resposta, e o 429 do rate limit passaram a contar como erro de disponibilidade e saíram da razão de latência ([SLOs](../observabilidade.md#slos)). Com isso, um cliente que desiste cedo demais também gasta o orçamento de disponibilidade; a série `code="499"` do `traefik_router_requests_total` separa essa parte dos 5xx. O passo de promoção do README passou a rodar `scripts/slo-gate.sh`, que sai com erro se houver queima rápida disparada no prod, a menos que `SLO_GATE_REASON` registre a correção, e mostra a queima lenta sem bloquear, e a volta para a revisão anterior é seguida do PR que reverte a promoção.
 
 ## Contexto
 
@@ -35,7 +35,7 @@ O Prometheus guarda 3 dias, então o orçamento restante do mês não é calcula
 ## Consequências
 
 - O congelamento é uma regra de operação. O `scripts/slo-gate.sh` do passo de promoção a confere, mas o sync do prod é manual ([ADR 0008](0008-argo-cd-so-no-prod-com-sync-manual.md)) e nada no Argo CD impede um sync com alerta disparado.
-- A meta de latência tinha sido conferida contra uma rodada só. Nas cinco rodadas seguintes a 300 req/s, o p99 do k6 passou de 300 ms em três, e o `BurnSlow` de latência disparou. Daqui em diante, a conferência de uma meta usa a mediana de cinco rodadas ([HPA sob carga](../../README.md#cinco-rodadas-com-o-liveness-atual)).
+- A meta de latência tinha sido conferida contra uma rodada só. Nas cinco rodadas seguintes a 300 req/s, o p99 do k6 passou de 300 ms em três, e o `BurnSlow` de latência disparou. Daqui em diante, a conferência de uma meta usa a mediana de cinco rodadas ([HPA sob carga](../medicoes.md#cinco-rodadas-com-o-liveness-atual)).
 - Em 15/12/2026, a regra "Meta violada sem defeito" foi aplicada às rodadas de 300 req/s, e a meta de 300 ms continua. O SLO é uma razão sobre o tráfego de 30 dias; a rodada de 180 s do k6, um degrau de 10 para 300 req/s, é um teste de estresse da elasticidade. As duas séries de rodadas separam capacidade de elasticidade. Com 4 réplicas prontas desde o início, o p99 ficou abaixo de 300 ms em 4 de 5 rodadas (mediana 234 ms). Com o HPA começando em 2, as réplicas 3 e 4 ficaram prontas de 36 a 91 s depois do início da carga, e o p99 passou da meta em 3 de 5 (mediana 351 ms). O que falta é velocidade de escala com o HPA por CPU, não capacidade; a ação prevista é a métrica de requisições por pod da [ADR 0004](0004-hpa-por-cpu-sem-limite-de-cpu.md), não uma meta mais frouxa nem `minReplicas` igual ao máximo, que tiraria o HPA do teste.
 - A queda simulada de 14/12/2026 (API do prod em zero réplicas a 20 req/s) é o tipo de teste que fica fora do congelamento: ela está registrada no README com horário e resultado.
 

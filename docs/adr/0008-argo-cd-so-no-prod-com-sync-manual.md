@@ -4,7 +4,7 @@ Status: Aceita
 
 Data: 2026-12-13
 
-> Atualizada depois: cada sync manual passou a levar `prune: true`, depois de um dry-run que lista o que sai. O Application continua sem `automated` e sem prune na política. O PVC dos backups também leva `Prune=false,Delete=false`. Sem prune, os ConfigMaps gerados pelo kustomize com hash antigo ficavam no cluster e deixavam o Application `OutOfSync`. Mais tarde, nenhuma das duas Roles ficou com `delete` em PVC (`argocd_undeletable_resources` no `argocd.tf`): o `delete` do server, na lista abaixo, vale para todos os tipos menos PVC. O que isso segura e o que não segura está no [README, seção Argo CD](../../README.md#argo-cd).
+> Atualizada depois: cada sync manual passou a levar `prune: true`, depois de um dry-run que lista o que sai. O Application continua sem `automated` e sem prune na política. O PVC dos backups também leva `Prune=false,Delete=false`. Sem prune, os ConfigMaps gerados pelo kustomize com hash antigo ficavam no cluster e deixavam o Application `OutOfSync`. Mais tarde, nenhuma das duas Roles ficou com `delete` em PVC (`argocd_undeletable_resources` no `argocd.tf`): o `delete` do server, na lista abaixo, vale para todos os tipos menos PVC. O que isso segura e o que não segura está no [README, seção Argo CD](../entrega.md#argo-cd).
 
 ## Contexto
 
@@ -34,8 +34,8 @@ Argo CD instalado pelo Terraform (chart `argo-cd` 10.20.9, Argo CD v3.6.6, e `ar
 
 ## Alternativas
 
-- Sync automático (`automated`) com `selfHeal`: não adotado. A promoção para o prod é um PR com `newTag` e `digest` ([README, seção Promover de dev para prod](../../README.md#promover-de-dev-para-prod)), e o sync da `main` é um passo deliberado depois do merge. Com `automated`, o merge já aplicaria no cluster. A ausência de *self-heal* está registrada nas consequências.
-- Flux: o repositório não registra comparação nem medição entre os dois. O Argo CD foi escolhido pela interface e pela API que o [README, seção Argo CD](../../README.md#argo-cd) usa: interface por port-forward e manifesto, logs e árvore do app pela API.
+- Sync automático (`automated`) com `selfHeal`: não adotado. A promoção para o prod é um PR com `newTag` e `digest` ([README, seção Promover de dev para prod](../entrega.md#promover-de-dev-para-prod)), e o sync da `main` é um passo deliberado depois do merge. Com `automated`, o merge já aplicaria no cluster. A ausência de *self-heal* está registrada nas consequências.
+- Flux: o repositório não registra comparação nem medição entre os dois. O Argo CD foi escolhido pela interface e pela API que o [README, seção Argo CD](../entrega.md#argo-cd) usa: interface por port-forward e manifesto, logs e árvore do app pela API.
 - Manter `kubectl apply -k` no prod: era o estado anterior, em que nada impedia aplicar uma branch local que nunca passou por PR, e o cluster não mostrava se o que rodava era igual à `main`.
 
 ## Consequências

@@ -1,6 +1,6 @@
 # Runbook: plataforma
 
-Alertas dos grupos `pods`, `admission`, `certificates` e `argocd` em `infra/terraform/values/kube-prometheus-stack.yaml`. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log ([Roteamento de alertas](../../README.md#roteamento-de-alertas)):
+Alertas dos grupos `pods`, `admission`, `certificates` e `argocd` em `infra/terraform/values/kube-prometheus-stack.yaml`. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log ([Roteamento de alertas](../observabilidade.md#roteamento-de-alertas)):
 
 ```bash
 kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab --tail=20
@@ -18,7 +18,7 @@ O script lista os pods nesse estado, inclusive por init container, mostra o even
 
 ## NamespaceAdmissionLabelMissing
 
-Há 30 min o `tasks-prod` está sem `pod-security.kubernetes.io/enforce=restricted` ou `policy.sigstore.dev/include=true`, ou o `tasks-dev` está sem o primeiro. Pods que já rodam continuam, mas os novos entram sem o Pod Security ou sem a verificação de imagem. O caso esperado é o break-glass do policy-controller ([Verificação de imagem](../../README.md#verificação-de-imagem)) sem a volta do label. Se não há incidente aberto, devolva os labels pelo manifesto:
+Há 30 min o `tasks-prod` está sem `pod-security.kubernetes.io/enforce=restricted` ou `policy.sigstore.dev/include=true`, ou o `tasks-dev` está sem o primeiro. Pods que já rodam continuam, mas os novos entram sem o Pod Security ou sem a verificação de imagem. O caso esperado é o break-glass do policy-controller ([Verificação de imagem](../entrega.md#verificação-de-imagem)) sem a volta do label. Se não há incidente aberto, devolva os labels pelo manifesto:
 
 ```bash
 kubectl get namespace tasks-prod tasks-dev --show-labels --context k3d-homelab
