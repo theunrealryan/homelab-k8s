@@ -12,9 +12,9 @@ O devops-api-flask foi o sandbox que montei durante o estágio de DevOps na Defe
 | --- | --- | --- |
 | Rollout sem erro sob carga | Sem `preStop`, 989 de 11.252 requisições falharam em três rodadas de `rollout restart`; com `preStop` e keep-alive do gunicorn ajustado, 0 | [Rollout sob carga](#rollout-sob-carga) |
 | Liveness que não mata pod saturado | A 300 req/s, com o liveness anterior, uma de três rodadas teve 6 restarts e 27% das respostas fora de 2xx; com timeout e limite de falhas maiores, nenhum restart em 8 rodadas com o HPA começando em 2 réplicas nem em 5 com 4 réplicas desde o início, e só uma rodada com erro (70 de 51.448 requisições, todos timeout ou conexão fechada, nenhum 5xx) | [HPA sob carga](#hpa-sob-carga) |
-| Recuperação do cluster do zero | Cluster apagado, recriado e com backup restaurado em 552 s; o ensaio achou três problemas de ordem, corrigidos e testados no CI | [Ensaio de recuperação do zero](#ensaio-de-recuperação-do-zero) |
+| Recuperação do cluster do zero | Um segundo cluster, criado do zero ao lado do principal, ficou com o backup restaurado e verificado em 552 s; o ensaio achou três problemas de ordem, corrigidos e testados no CI | [Ensaio de recuperação do zero](#ensaio-de-recuperação-do-zero) |
 | Só imagem do CI no prod | O policy-controller nega no `tasks-prod` imagem da API sem a atestação de proveniência do CI; uma imagem sem atestação e o busybox foram negados | [Verificação de imagem](#verificação-de-imagem) |
-| Backup que se prova | O job restaura o próprio dump numa instância efêmera e compara a contagem com a origem antes de manter o arquivo; uma cópia cifrada com age sai do cluster todo dia | [Backup e restore](#backup-e-restore) |
+| Backup que se prova | O job restaura o próprio dump numa instância efêmera e compara a contagem com a origem antes de manter o arquivo; uma cópia cifrada com age sai do cluster todo dia, quando o host está ligado, com o usuário logado e o Docker de pé | [Backup e restore](#backup-e-restore) |
 | SLOs com burn rate | Disponibilidade e latência do prod medidas no Traefik, alertas de várias janelas testados com `promtool` e com uma queda real | [SLOs](#slos) |
 
 ## Escopo
@@ -235,7 +235,7 @@ flowchart TB
 | `GET` | `/health` | *Liveness*: só confirma que o processo responde, sem tocar no banco |
 | `GET` | `/ready` | *Readiness*: testa o Postgres e confere se o schema está na versão que o código espera |
 
-As métricas Prometheus ficam em `:9100/metrics`, uma porta fora do Service exposto pelo Ingress. Corpos acima de 16 KiB recebem 413.
+As métricas Prometheus ficam em `:9100/metrics`, na porta `metrics` do mesmo Service. O Ingress só encaminha para a porta `http`, e a NetworkPolicy só deixa o Prometheus chegar na `metrics`. Corpos acima de 16 KiB recebem 413.
 
 As rotas e o formato das respostas são os da versão Swarm; a validação de entrada ficou mais estrita (tamanho do título e `done` booleano).
 
@@ -278,7 +278,7 @@ certutil -user -delstore Root "homelab local CA"
 
 ### Ensaio de recuperação do zero
 
-Para conferir que o bloco acima funciona sem nada do cluster antigo, um segundo cluster (`homelab-dr`, portas 9080, 9443 e 6551) subiu a partir de um `git worktree` separado, com state do Terraform vazio e `-var kube_context=k3d-homelab-dr`. Depois do prod no ar, os dumps mais recentes do OneDrive foram decifrados e restaurados com o `restore.sh` ([Cópia fora do cluster](#cópia-fora-do-cluster)).
+O ensaio veio antes do `bootstrap.sh`: seguiu à mão os passos do "Subir do zero" daquela época, que o script automatizou depois, num segundo cluster (`homelab-dr`, portas 9080, 9443 e 6551) ao lado do principal, a partir de um `git worktree` separado, com state do Terraform vazio e `-var kube_context=k3d-homelab-dr`. O nome, as portas e o contexto mudaram para os dois clusters rodarem juntos. O script fixa o contexto `k3d-homelab` e a porta 8443, e quem o roda sem mudança, num runner vazio, é o workflow `bootstrap`. Depois do prod no ar, os dumps mais recentes do OneDrive foram decifrados e restaurados com o `restore.sh` ([Cópia fora do cluster](#cópia-fora-do-cluster)).
 
 A primeira tentativa travou no sync do prod, por três motivos que só aparecem num cluster vazio:
 
@@ -288,7 +288,7 @@ A primeira tentativa travou no sync do prod, por três motivos que só aparecem 
 | O PVC `postgres-backups` (local-path, `WaitForFirstConsumer`) fica `Pending` até o primeiro job; o Argo trata PVC `Pending` como `Progressing` e não sai da wave 0 | Health check em Lua no `argocd-cm`: PVC do `local-path` em `Pending` e ainda sem nó escolhido conta como saudável; depois que o scheduler escolhe o nó, volta a ser `Progressing` até o bind |
 | O HPA, na wave 0, apontava para o Deployment da wave 2 e ficou `Degraded`, o que derrubou o sync | PDB na wave 2, junto com o Deployment, e HPA na wave 3 |
 
-Com as correções, do `k3d cluster create` ao backup do prod verificado. Fora do bloco acima, os passos manuais foram decifrar os dumps com age e rodar o `restore.sh` em cada namespace:
+Com as correções, do `k3d cluster create` ao backup do prod verificado. Além dos passos de subir o cluster, o ensaio decifrou os dumps com age e rodou o `restore.sh` em cada namespace:
 
 | Etapa | Tempo acumulado |
 | --- | --- |
@@ -313,7 +313,7 @@ Os dois ambientes vivem no mesmo cluster, em namespaces separados ([ADR 0003](do
 
 1. Aplicar e validar no `tasks-dev` (`smoke.sh` e o dashboard).
 2. Abrir PR. O CI roda testes com Postgres real, valida os manifests, sobe um K3s descartável, faz o smoke test e um teste de carga curto.
-3. Depois do merge, o CI escaneia e publica a imagem `ghcr.io/<OWNER>/homelab-k8s/tasks-api:sha-<SHA>`.
+3. Depois do merge, o CI escaneia e publica a imagem `ghcr.io/<OWNER>/homelab-k8s/tasks-api:sha-<SHA>`. É outro build do mesmo commit: o dev e o e2e testaram a `tasks-api:dev` construída na hora, e o digest publicado roda pela primeira vez no prod.
 4. Conferir a origem da imagem com o `gh attestation verify` de [Verificação de imagem](#verificação-de-imagem) (repositório, workflow `ci.yml` e `refs/heads/main`, os mesmos que a política de admissão exige) e, em outro PR, atualizar `newTag` e `digest` em `k8s/overlays/prod/kustomization.yaml`. O digest vem de `docker buildx imagetools inspect <imagem>:sha-<SHA>`. O Kustomize gera `tag@digest`, e o kubelet usa o digest, então um novo push na mesma tag não muda o que roda.
 5. Depois do merge, rodar `bash scripts/slo-gate.sh`, que confere os alertas de SLO disparados no prod pela [ADR 0013](docs/adr/0013-politica-de-orcamento-de-erro.md). Com queima rápida de orçamento (`critical`), o script lista o alerta e sai com 1. A exceção da ADR é a própria correção: com `SLO_GATE_REASON="<motivo>"`, o script lista o alerta e sai com 0, e o motivo vai no PR. Se a consulta ao Prometheus falhar, também sai com 1, e a promoção espera. Queima lenta (`warning`) aparece na saída sem erro: a promoção segue se a causa for conhecida, estiver registrada no PR e não estiver no que vai ser promovido. Em seguida, sincronizar o Application `tasks-prod` no Argo CD (pela UI ou pelo comando em [Argo CD](#argo-cd)) e rodar o smoke:
 
@@ -322,7 +322,7 @@ kubectl -n tasks-prod rollout status deployment/tasks-api --context k3d-homelab
 bash scripts/smoke.sh https://127.0.0.1:8443 tasks.localhost homelab-ca.crt
 ```
 
-O prod tem HPA de 2 a 4 réplicas por CPU ([ADR 0004](docs/adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)), `PodDisruptionBudget` e mais memória. Para voltar uma versão, sincronizar o Application na revisão anterior da `main` (o mesmo comando, com o SHA anterior em `revision`) e, em seguida, abrir o PR que reverte a promoção. Até o merge desse PR, o Application aparece `OutOfSync`, o `ArgoAppOutOfSync` dispara depois de 1 h, e um sync da `main` traria a versão com defeito de volta. No ensaio de 15/12/2026, a volta de `sha-ac762aa` para `sha-e150d38` levou 88 s até o rollout terminar, e o avanço de novo, 70 s; uma sonda em `GET /tasks`, com 0,2 s de pausa entre as requisições, teve 466 respostas 200 e nenhuma falha nas duas trocas. Um `kubectl rollout undo` seria desfeito no próximo sync.
+O prod tem HPA de 2 a 4 réplicas por CPU ([ADR 0004](docs/adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)), `PodDisruptionBudget` e mais memória. Para voltar uma versão, sincronizar o Application na revisão anterior da `main` (o mesmo comando, com o SHA anterior em `revision`) e, em seguida, abrir o PR que reverte a promoção. Até o merge desse PR, o Application aparece `OutOfSync`, o `ArgoAppOutOfSync` dispara depois de 1 h, e um sync da `main` traria a versão com defeito de volta. No ensaio de 15/12/2026 (UTC), a volta de `sha-ac762aa` para `sha-e150d38` levou 88 s até o rollout terminar, e o avanço de novo, 70 s; uma sonda em `GET /tasks`, com 0,2 s de pausa entre as requisições, teve 466 respostas 200 e nenhuma falha nas duas trocas. Um `kubectl rollout undo` seria desfeito no próximo sync.
 
 ## Argo CD
 
@@ -391,7 +391,7 @@ Medido com pods em `--dry-run=server`, que passam pela admissão sem criar nada:
 - `sha-9484d6d`, uma imagem antiga do próprio CI sem bundle no registry, foi negada com `no valid bundles exist in registry`. `busybox` foi negada por não ter política.
 - O webhook também cobre `pods/ephemeralcontainers`, o subrecurso que o `kubectl debug` usa. Num pod da API do prod, um container efêmero com busybox foi barrado primeiro pelo Pod Security `restricted`; com o securityContext que o `restricted` exige, o webhook negou `busybox:1.36` por não ser digest e, com o digest, por não ter política.
 - Um `rollout restart` da API no prod com a política ligada: 231 requisições pela sonda, nenhuma falha.
-- O webhook roda com 2 réplicas, de cerca de 52 MiB cada. O PDB do chart exige 1 disponível, e com uma réplica só o drain do nó dela travaria.
+- O webhook roda com 2 réplicas, que somavam 162 MiB em [Consumo medido](#consumo-medido). O PDB do chart exige 1 disponível, e com uma réplica só o drain do nó dela travaria.
 - A CRD do chart (0.10.8, app 0.13.1) e a da v0.15.1 têm os mesmos 94 campos em `v1alpha1` e `v1beta1`, então rodar a imagem nova sobre ela não descarta nenhum campo das políticas.
 
 ### Quebra de vidro
@@ -422,6 +422,8 @@ Sem o label, um pod de teste no prod passou pelo webhook e foi barrado só pelo 
 bash scripts/backup.sh tasks-prod
 bash scripts/restore.sh tasks-prod backups/tasks-prod-<DATA>.dump
 ```
+
+No `tasks-prod`, o restore deixa a API sem réplica enquanto roda. Nesse intervalo o Traefik responde 503 (`no available server`), que conta contra o SLO de disponibilidade ([SLOs](#slos)), e com mais de 2 min sem réplica o `TasksApiNoReplicasAvailable` dispara, como `critical` no prod ([Roteamento de alertas](#roteamento-de-alertas) mede esse caminho no dev). O 503 vem do `allowEmptyServices=true` com que o K3s instala o Traefik; sem essa opção, o Traefik não cria a rota para um Service sem endpoint, e a queda some das métricas do router.
 
 O dump preserva o dono das tabelas, então o papel `tasks` precisa existir no destino. Num volume novo, o initdb do Postgres cria esse papel antes do restore.
 
@@ -468,6 +470,7 @@ Medido:
 O PVC fica no disco do notebook, junto com o banco. `scripts/offsite-backup.sh` roda no host, fora do cluster ([ADR 0012](docs/adr/0012-copia-do-backup-fora-do-cluster-com-age.md)). Ele copia por `docker cp` os dumps que ainda não estão no destino, cifra cada um com [age](https://age-encryption.org) para uma chave pública e grava em `OFFSITE_DIR`. O `terraform.tfstate` vai junto, também cifrado, só quando o hash muda. Ficam os 14 mais recentes de cada tipo. Nenhuma credencial entra no cluster: o destino é uma pasta local que o cliente do OneDrive sincroniza.
 
 ```bash
+mkdir -p ~/.config/homelab-k8s
 age-keygen -o ~/.config/homelab-k8s/age-identity.txt
 age-keygen -y ~/.config/homelab-k8s/age-identity.txt > ~/.config/homelab-k8s/age-recipient.txt
 mkdir -p ~/OneDrive/homelab-backups
@@ -565,7 +568,7 @@ kubectl get secret postgres -n "$ns" --context k3d-homelab -o go-template='{{ind
 | Dashboard da API | Grafana, "Tasks API": req/s por rota, % de 5xx, latência p95, pods prontos e logs, com seletor de ambiente |
 | Métricas da API | `prometheus-flask-exporter` na porta 9100, agrupadas por rota (`url_rule`) para não criar uma série por id |
 | Métricas do Ingress | Traefik, por `PodMonitor` |
-| Alertas | 152 regras de alerta em 15/12/2026, com o chart 94.5.0: 134 padrão do kube-prometheus-stack, como `KubePodCrashLooping` e `KubePersistentVolumeFillingUp`, com `runbook_url` para os runbooks do prometheus-operator; e 18 deste projeto, em `additionalPrometheusRulesMap`: a queima do orçamento de erro dos SLOs do prod ([SLOs](#slos)), `TasksApiNoReplicasAvailable`, `TasksApiTargetDown`, `TraefikMetricsDown`, `PodStuckCreateContainerError`, `CertificateExpiringSoon` e `CertManagerMetricsAbsent` ([TLS](#tls)), os três do Argo CD ([Argo CD](#argo-cd)) e os cinco de backup ([Backup agendado](#backup-agendado) e [Cópia fora do cluster](#cópia-fora-do-cluster)). Todos aparecem em Alerting no Grafana e no Prometheus e passam pelo Alertmanager ([Roteamento de alertas](#roteamento-de-alertas)). Cada alerta do projeto leva a anotação `runbook_url`, que aponta para a seção dele em [`docs/runbooks`](docs/runbooks) |
+| Alertas | 152 regras de alerta em 15/12/2026 (UTC), com o chart 94.5.0: 134 padrão do kube-prometheus-stack, como `KubePodCrashLooping` e `KubePersistentVolumeFillingUp`, com `runbook_url` para os runbooks do prometheus-operator; e 18 deste projeto, em `additionalPrometheusRulesMap`: a queima do orçamento de erro dos SLOs do prod ([SLOs](#slos)), `TasksApiNoReplicasAvailable`, `TasksApiTargetDown`, `TraefikMetricsDown`, `PodStuckCreateContainerError`, `CertificateExpiringSoon` e `CertManagerMetricsAbsent` ([TLS](#tls)), os três do Argo CD ([Argo CD](#argo-cd)) e os cinco de backup ([Backup agendado](#backup-agendado) e [Cópia fora do cluster](#cópia-fora-do-cluster)). Todos aparecem em Alerting no Grafana e no Prometheus e passam pelo Alertmanager ([Roteamento de alertas](#roteamento-de-alertas)). Cada alerta do projeto leva a anotação `runbook_url`, que aponta para a seção dele em [`docs/runbooks`](docs/runbooks) |
 | Logs | Alloy lê os logs de todos os pods pela API do Kubernetes e envia ao Loki com os labels `namespace`, `pod`, `container` e `app` |
 
 Consultas úteis no Explore:
@@ -658,7 +661,7 @@ kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab
 | Aplicação | SQL parametrizado, validação de entrada, limite de 16 KiB por requisição, erros de banco viram 503 sem detalhe interno, métricas fora do Ingress |
 | Segredos | Nenhuma senha no Git nem no state do Terraform (campos *write-only*); Secrets cifrados no datastore do K3s (`--secrets-encryption`). Os charts do Alloy, do Grafana, do Loki e do kube-state-metrics davam às suas ServiceAccounts leitura de Secrets em todo o cluster, e o do Alloy também leitura dos nós e do `/metrics` do API server. O Alloy ficou só com pods, logs e namespaces; o sidecar do Grafana, com uma Role que lê só ConfigMaps do `monitoring`; o Loki, sem o sidecar de regras, que este projeto não usa; e o kube-state-metrics, sem os coletores de Secrets e ConfigMaps. Conferido com `kubectl auth can-i get secrets` e `list secrets` nos namespaces `tasks-prod`, `cert-manager`, `argocd` e `monitoring`: `no` para os quatro; para o Alloy, `no` também em `nodes`, `nodes/metrics`, `nodes/proxy` e `/metrics`. Continuam lendo Secrets em todo o cluster os componentes que dependem deles: Traefik e cert-manager (certificados TLS), prometheus-operator (configuração do Prometheus e do Alertmanager), policy-controller (só `get`), os controladores do próprio Kubernetes e as ServiceAccounts do helm-controller do K3s que instalam o Traefik, com `cluster-admin`. Em 14/12/2026, o gitleaks 8.30.1 varreu os 171 commits do histórico, sem contar os merges, e não achou segredo |
 | Imagem | No `tasks-prod`, a API só entra com a proveniência do CI deste repositório e o Postgres só com o digest dos manifestos ([Verificação de imagem](#verificação-de-imagem)). Base fixada por digest. Em cima dela, o Dockerfile atualiza glibc, OpenSSL e zstd pelo apt, porque o digest atual do `python:3.13-slim` ainda traz as versões com CVE; isso deixa o build dependente do espelho do Debian. A linha sai no PR do Dependabot que trouxer um digest da base com essas versões, conferido com o Trivy na base. Dependências Python diretas e transitivas com hash em `app/requirements.txt`, gerado pelo `pip-compile` e instalado com `--require-hashes --no-deps`; sem pip no runtime. O Trivy escaneia o digest depois do push; com vulnerabilidade HIGH ou CRITICAL que tenha correção, a imagem fica no GHCR sem atestado e o prod a recusa. A proveniência SLSA e um SBOM SPDX gerado pelo syft a partir do digest publicado são atestados e assinados via Sigstore pelo mesmo workflow, e o CI confere os dois com `gh attestation verify`. A proveniência vai para o GHCR, onde o policy-controller a lê; o SBOM fica no armazenamento de atestados do GitHub; o SBOM do BuildKit também fica no registry, sem assinatura |
-| Repositório | Actions fixadas por SHA; `GITHUB_TOKEN` só leitura, menos no `image` (`packages: write`) e no `attest` (`packages: write`, `id-token: write`, `attestations: write`); Dependabot para pip, Dockerfile, imagens do `k8s/base`, Actions e providers, com 3 dias de espera (`cooldown`) antes de propor uma versão nova; `renovate.json` para o que ele não vê (versões no `env` dos workflows, charts do Terraform, imagens dos testes e do K3s), cada uma marcada com um comentário `# renovate:`, só com o gerenciador regex para não duplicar PRs, e com a mesma espera de 3 dias (`minimumReleaseAge`). Versões sem data de publicação, como as do quay.io, passam sem esperar (`timestamp-optional`); com o padrão, o Renovate nunca as proporia. O regex foi conferido em Python contra os arquivos (20 versões, uma por comentário) e a config contra o schema do Renovate; o app do Renovate ainda não está instalado no repositório; CodeQL pelo *default setup* do GitHub, sem workflow no repositório; secret scanning com push protection e `main` protegida |
+| Repositório | Actions fixadas por SHA; `GITHUB_TOKEN` só leitura, menos no `image` (`packages: write`) e no `attest` (`packages: write`, `id-token: write`, `attestations: write`); Dependabot para pip, Dockerfile, imagens do `k8s/base`, Actions e providers, com 3 dias de espera (`cooldown`) antes de propor uma versão nova; `renovate.json` para o que ele não vê (versões no `env` dos workflows, charts do Terraform, imagens dos testes e do K3s), cada uma marcada com um comentário `# renovate:`, só com o gerenciador regex para não duplicar PRs, e com a mesma espera de 3 dias (`minimumReleaseAge`). Versões sem data de publicação, como as do quay.io, passam sem esperar (`timestamp-optional`); com o padrão, o Renovate nunca as proporia. O regex foi conferido em Python contra os arquivos (20 versões, uma por comentário) e a config contra o schema do Renovate; o app do Renovate ainda não está instalado no repositório, e até lá essas versões sobem à mão; CodeQL pelo *default setup* do GitHub, sem workflow no repositório; secret scanning com push protection e `main` protegida |
 
 Para verificar a origem de uma imagem publicada:
 
@@ -667,7 +670,7 @@ gh attestation verify oci://ghcr.io/theunrealryan/homelab-k8s/tasks-api:sha-<SHA
   --signer-workflow theunrealryan/homelab-k8s/.github/workflows/ci.yml --source-ref refs/heads/main
 ```
 
-Limites conhecidos: a API não tem autenticação, e o Grafana continua em HTTP. Como reportar uma vulnerabilidade está em [SECURITY.md](SECURITY.md).
+Limites conhecidos: a API não tem autenticação, e o Grafana continua em HTTP. A conexão da API com o Postgres não usa TLS: o Postgres roda com `ssl` em `off`, e as duas conexões do papel `tasks` aparecem sem SSL no `pg_stat_ssl`, no dev e no prod. Pela NetworkPolicy, só a API e o job de backup do mesmo namespace chegam na porta do Postgres. As senhas chegam aos containers como variáveis de ambiente vindas do Secret `postgres`; no container do Postgres, isso inclui a do superusuário. Como reportar uma vulnerabilidade está em [SECURITY.md](SECURITY.md).
 
 ## CI
 
@@ -772,7 +775,7 @@ Em 14/12/2026, por HTTPS na 8443, com o mesmo `hpa.js` e as NetworkPolicies de s
 | 5 | 54.001 | 0 | 0 | 6 ms | 33 ms | 62 ms | 4 | 0 |
 | Mediana (mín. a máx.) | 53.948 (51.448 a 54.001) | 0 (0 a 70) | 53 (0 a 2.552) | 11 ms (6 a 12) | 127 ms (33 ms a 4,8 s) | 351 ms (62 ms a 7,7 s) | 4 | 0 |
 
-Os 70 erros da rodada 3 foram 41 timeouts de 10 s do k6 e 29 conexões fechadas (EOF). No Traefik, nenhuma rodada teve resposta 5xx; na rodada 3 apareceu a série do código 499, de cliente que desistiu. A razão de requisições acima de 300 ms na janela de 1 h chegou a 14,4%, e o `TasksApiLatencyBudgetBurnSlow` disparou às 19:38:30 UTC e chegou ao sink; o `BurnFast` não disparou. Com as regras de hoje, que tiram o 499 da latência, a razão no momento do disparo fica igual (3,8% em 1 d e 5,9% em 2 h): a série do 499 nasceu durante a rodada, e o `rate` não conta o primeiro valor de uma série. Foi queima planejada, como prevê a [ADR 0013](docs/adr/0013-politica-de-orcamento-de-erro.md).
+Os 70 erros da rodada 3 foram 41 timeouts de 10 s do k6 e 29 conexões fechadas (EOF). No Traefik, nenhuma rodada teve resposta 5xx; na rodada 3 apareceu a série do código 499, de cliente que desistiu. A razão de requisições acima de 300 ms gravada pelas regras chegou a 14,45% nas janelas de 5 min a 2 h às 19:03:30 UTC, no começo da rodada 1, quando elas só tinham o tráfego dela, e caiu para 9,64% na avaliação seguinte. O `BurnFast` pede as janelas de 1 h e de 5 min acima de 14,4% por 2 min e não disparou; na outra dupla dele, a janela de 6 h estava em 2,15%, abaixo dos 6%. Na rodada 3, a de 1 h chegou a 8,65%, às 19:24 UTC. O `TasksApiLatencyBudgetBurnSlow` disparou às 19:38:30 UTC e chegou ao sink. Com as regras de hoje, que tiram o 499 da latência, a razão no momento do disparo fica igual (3,8% em 1 d e 5,9% em 2 h): a série do 499 nasceu durante a rodada, e o `rate` não conta o primeiro valor de uma série. Foi queima planejada, como prevê a [ADR 0013](docs/adr/0013-politica-de-orcamento-de-erro.md).
 
 Nada mudou na configuração entre as rodadas, e o p99 do k6 passou de 300 ms em três das cinco. A rodada única de 299 ms citada nos SLOs não bastava para dizer se 300 req/s cabem na meta de latência neste notebook: a mediana de cinco é 351 ms, com faixa de 62 ms a 7,7 s.
 
