@@ -292,3 +292,59 @@ tests:
             exp_annotations:
               summary: "tasks-prod sem os labels de admissão há 30 min; Pod Security ou a verificação de imagem não valem para pods novos"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#namespaceadmissionlabelmissing"
+
+  - name: dev que perde o enforce e prod com enforce=baseline alertam cada um
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_labels{namespace="tasks-prod", label_pod_security_kubernetes_io_enforce="baseline", label_policy_sigstore_dev_include="true"}'
+        values: '1x60'
+      - series: 'kube_namespace_labels{namespace="tasks-dev", label_pod_security_kubernetes_io_enforce="restricted"}'
+        values: '1x10 _x50'
+      - series: 'kube_namespace_labels{namespace="tasks-dev"}'
+        values: '_x10 1x50'
+    alert_rule_test:
+      - eval_time: 48m
+        alertname: NamespaceAdmissionLabelMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: tasks-prod
+              label_pod_security_kubernetes_io_enforce: restricted
+              label_policy_sigstore_dev_include: "true"
+            exp_annotations:
+              summary: "tasks-prod sem os labels de admissão há 30 min; Pod Security ou a verificação de imagem não valem para pods novos"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#namespaceadmissionlabelmissing"
+          - exp_labels:
+              severity: warning
+              namespace: tasks-dev
+              label_pod_security_kubernetes_io_enforce: restricted
+            exp_annotations:
+              summary: "tasks-dev sem os labels de admissão há 30 min; Pod Security ou a verificação de imagem não valem para pods novos"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#namespaceadmissionlabelmissing"
+
+  - name: sem o kube-state-metrics o alerta dispara para os dois namespaces
+    interval: 1m
+    input_series:
+      - series: 'up{job="unrelated"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: NamespaceAdmissionLabelMissing
+      - eval_time: 31m
+        alertname: NamespaceAdmissionLabelMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: tasks-prod
+              label_pod_security_kubernetes_io_enforce: restricted
+              label_policy_sigstore_dev_include: "true"
+            exp_annotations:
+              summary: "tasks-prod sem os labels de admissão há 30 min; Pod Security ou a verificação de imagem não valem para pods novos"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#namespaceadmissionlabelmissing"
+          - exp_labels:
+              severity: warning
+              namespace: tasks-dev
+              label_pod_security_kubernetes_io_enforce: restricted
+            exp_annotations:
+              summary: "tasks-dev sem os labels de admissão há 30 min; Pod Security ou a verificação de imagem não valem para pods novos"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#namespaceadmissionlabelmissing"
