@@ -4,7 +4,7 @@ Alertas definidos em `infra/terraform/values/kube-prometheus-stack.yaml`, grupos
 
 ## TasksApiAvailabilityBudgetBurnFast
 
-O prod está devolvendo 5xx ou 499 num ritmo que gasta o orçamento de 30 dias do SLO de 99,5% em 2 a 5 dias. É `critical` e cala o `...BurnSlow` do mesmo SLO.
+O prod está devolvendo 5xx, 499 ou 429 num ritmo que gasta o orçamento de 30 dias do SLO de 99,5% em 2 a 5 dias. É `critical` e cala o `...BurnSlow` do mesmo SLO.
 
 Primeiro olhar:
 
@@ -14,7 +14,7 @@ kubectl get events -n tasks-prod --context k3d-homelab --sort-by=.lastTimestamp 
 kubectl logs deploy/tasks-api -n tasks-prod --context k3d-homelab --tail=100
 ```
 
-No Grafana, o dashboard da API mostra a taxa de 5xx da aplicação, os 5xx do Traefik por código e a latência por rota. Se só o Traefik tem 5xx, as requisições nem chegam à API (nenhum pod pronto no Service). No Prometheus, `tasks_api:slo_errors:ratio_rate5m{namespace="tasks-prod"}` diz se a queda continua.
+No Grafana, o dashboard da API mostra a taxa de 5xx da aplicação, os 5xx, 499 e 429 do Traefik por código e a latência por rota. Se só o Traefik tem 5xx, as requisições nem chegam à API (nenhum pod pronto no Service). No Prometheus, `tasks_api:slo_errors:ratio_rate5m{namespace="tasks-prod"}` diz se a queda continua.
 
 Causas já vistas:
 
@@ -22,17 +22,18 @@ Causas já vistas:
 | --- | --- | --- |
 | Nenhum pod pronto, Traefik responde 503 | Postgres fora (o `/ready` consulta o banco, e em uns 15 s, com 3 falhas a cada 5 s, o readiness tira todos os pods do Service), Deployment a zero, pods em `CreateContainerError` depois de reiniciar o host, ou imagem negada pelo policy-controller | `kubectl get pod postgres-0 -n tasks-prod` e os logs do Postgres; `kubectl scale`, `scripts/post-reboot.sh`, ou conferir a atestação da imagem (`gh attestation verify`) |
 | API responde 503 com pods prontos | Postgres caindo, nos segundos antes de o readiness tirar os pods; a API devolve 503 sem detalhe quando o banco falha | `kubectl get pod postgres-0 -n tasks-prod`, logs do Postgres |
+| 429 no painel de respostas do Traefik | Tráfego acima do rate limit de 400 req/s com *burst* de 200 por host ([ADR 0006](../adr/0006-rate-limit-global-por-host.md)); o limite é do host, então todos os clientes recebem 429 | Ver se há um teste de carga registrado (queima planejada pela ADR 0013). O 429 sai do Traefik e não chega à API, e o Traefik do K3s roda sem log de acesso. O limite fica em `k8s/base/api-ratelimit.yaml` |
 | 5xx logo depois de um sync | Versão nova com erro | Sincronizar o Application na revisão anterior da `main` ([Promover de dev para prod](../../README.md#promover-de-dev-para-prod)); no ensaio, 88 s até o rollout terminar, sem requisição perdida. Depois, o PR que reverte `newTag` e `digest`, para a `main` voltar a descrever o que roda |
 
 O alerta some quando nenhum dos dois pares vale mais. A janela de 5 min do par de 1 h limpa 5 min depois da volta. Se o par de 6 h também ficou verdadeiro (queda longa, ou outra queda nas últimas 6 h), o alerta só some quando a janela de 30 min limpa, uns 30 min depois da volta: nas duas quedas medidas no prod, 29,5 min.
 
 ## TasksApiAvailabilityBudgetBurnSlow
 
-Taxa de 5xx e 499 que, mantida, gasta 10% do orçamento de 30 dias por dia. É `warning`: não pede ação imediata. Compare no dashboard a taxa de 5xx da aplicação com a do Traefik e os logs da API no mesmo período. Se o `...BurnFast` disparar junto, siga o runbook dele.
+Taxa de 5xx, 499 e 429 que, mantida, gasta 10% do orçamento de 30 dias por dia. É `warning`: não pede ação imediata. Compare no dashboard a taxa de 5xx da aplicação com a do Traefik e os logs da API no mesmo período. Se o `...BurnFast` disparar junto, siga o runbook dele.
 
 ## TasksApiLatencyBudgetBurnFast
 
-Mais de 1% das requisições fora de 5xx e de 499 passam de 300 ms, num ritmo que gasta o orçamento de 30 dias em 2 a 5 dias.
+Mais de 1% das requisições fora de 5xx, 499 e 429 passam de 300 ms, num ritmo que gasta o orçamento de 30 dias em 2 a 5 dias.
 
 Primeiro olhar:
 
