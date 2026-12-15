@@ -771,7 +771,7 @@ Em 14/12/2026, por HTTPS na 8443, com o mesmo `hpa.js` e as NetworkPolicies de s
 | 5 | 54.001 | 0 | 0 | 6 ms | 33 ms | 62 ms | 4 | 0 |
 | Mediana (mín. a máx.) | 53.948 (51.448 a 54.001) | 0 (0 a 70) | 53 (0 a 2.552) | 11 ms (6 a 12) | 127 ms (33 ms a 4,8 s) | 351 ms (62 ms a 7,7 s) | 4 | 0 |
 
-Os 70 erros da rodada 3 foram 41 timeouts de 10 s do k6 e 29 conexões fechadas (EOF). No Traefik, nenhuma rodada teve resposta 5xx; na rodada 3 apareceu a série do código 499, de cliente que desistiu. A razão de requisições acima de 300 ms na janela de 1 h chegou a 14,4%, e o `TasksApiLatencyBudgetBurnSlow` disparou às 19:38:30 UTC e chegou ao sink; o `BurnFast` não disparou. Foi queima planejada, como prevê a [ADR 0013](docs/adr/0013-politica-de-orcamento-de-erro.md).
+Os 70 erros da rodada 3 foram 41 timeouts de 10 s do k6 e 29 conexões fechadas (EOF). No Traefik, nenhuma rodada teve resposta 5xx; na rodada 3 apareceu a série do código 499, de cliente que desistiu. A razão de requisições acima de 300 ms na janela de 1 h chegou a 14,4%, e o `TasksApiLatencyBudgetBurnSlow` disparou às 19:38:30 UTC e chegou ao sink; o `BurnFast` não disparou. Com as regras de hoje, que tiram o 499 da latência, a razão no momento do disparo fica igual (3,8% em 1 d e 5,9% em 2 h): a série do 499 nasceu durante a rodada, e o `rate` não conta o primeiro valor de uma série. Foi queima planejada, como prevê a [ADR 0013](docs/adr/0013-politica-de-orcamento-de-erro.md).
 
 Nada mudou na configuração entre as rodadas, e o p99 do k6 passou de 300 ms em três das cinco. A rodada única de 299 ms citada nos SLOs não bastava para dizer se 300 req/s cabem na meta de latência neste notebook: a mediana de cinco é 351 ms, com faixa de 62 ms a 7,7 s.
 

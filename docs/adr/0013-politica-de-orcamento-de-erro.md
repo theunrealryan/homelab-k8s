@@ -4,7 +4,7 @@ Status: Aceita
 
 Data: 2026-12-14
 
-> Atualizada depois: o 499, de cliente que desiste antes da resposta, passou a contar como erro de disponibilidade e saiu da razão de latência ([SLOs](../../README.md#slos)).
+> Atualizada depois: o 499, de cliente que desiste antes da resposta, passou a contar como erro de disponibilidade e saiu da razão de latência ([SLOs](../../README.md#slos)). Com isso, um cliente que desiste cedo demais também gasta o orçamento de disponibilidade; a série `code="499"` do `traefik_router_requests_total` separa essa parte dos 5xx.
 
 ## Contexto
 
