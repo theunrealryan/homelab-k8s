@@ -119,7 +119,7 @@ jobs:
               -schema-location "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/${K8S_SCHEMAS_REF}/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json" \
               -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/${CRDS_CATALOG_REF}/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
           done
-      - name: Trivy finds no HIGH or CRITICAL misconfiguration in the overlays or the Terraform
+      - name: Trivy finds no HIGH or CRITICAL misconfiguration in the overlays, the Terraform or the Dockerfile
         run: |
           mkdir -p "$RUNNER_TEMP/rendered"
           for env in dev prod; do kubectl kustomize "k8s/overlays/$env" > "$RUNNER_TEMP/rendered/$env.yaml"; done
@@ -127,6 +127,8 @@ jobs:
             config --quiet --severity HIGH,CRITICAL --exit-code 1 --ignorefile /repo/.trivyignore.yaml /rendered
           docker run --rm -v "$PWD:/repo:ro" "$TRIVY_IMAGE" \
             config --quiet --severity HIGH,CRITICAL --exit-code 1 --ignorefile /repo/.trivyignore.yaml /repo/infra/terraform
+          docker run --rm -v "$PWD:/repo:ro" "$TRIVY_IMAGE" \
+            config --quiet --severity HIGH,CRITICAL --exit-code 1 --ignorefile /repo/.trivyignore.yaml /repo/app
       - name: Trivy finds no secret in the repository
         run: docker run --rm -v "$PWD:/repo:ro" "$TRIVY_IMAGE" fs --quiet --scanners secret --exit-code 1 /repo
 
