@@ -30,7 +30,7 @@ def latest_version(directory=MIGRATIONS_DIR):
 def migrate(conninfo="", directory=MIGRATIONS_DIR):
     applied_now = []
     with psycopg.connect(conninfo) as conn:
-        conn.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
+        conn.execute("SELECT set_config('lock_timeout', %s, true)", (LOCK_TIMEOUT,))
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_ID,))
         conn.execute(
             "CREATE TABLE IF NOT EXISTS schema_migrations ("

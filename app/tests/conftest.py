@@ -51,14 +51,23 @@ def client(store):
     return create_app(store).test_client()
 
 
+TEST_DATABASE = "tasks_test"
+
+
 @pytest.fixture
 def empty_db():
     if not os.environ.get("PGHOST"):
+        refusal = "PGHOST not set"
+    elif os.environ["PGHOST"] not in ("localhost", "127.0.0.1"):
+        refusal = "destructive Postgres tests only run against localhost"
+    elif os.environ.get("PGDATABASE") != TEST_DATABASE:
+        refusal = f"destructive Postgres tests only run against the {TEST_DATABASE} database"
+    else:
+        refusal = None
+    if refusal:
         if os.environ.get("CI"):
-            pytest.fail("PGHOST not set in CI", pytrace=False)
-        pytest.skip("PGHOST not set")
-    if os.environ["PGHOST"] not in ("localhost", "127.0.0.1"):
-        pytest.skip("destructive Postgres tests only run against localhost")
+            pytest.fail(refusal, pytrace=False)
+        pytest.skip(refusal)
     with psycopg.connect(autocommit=True) as conn:
         conn.execute("DROP TABLE IF EXISTS tasks, schema_migrations")
     return ""
