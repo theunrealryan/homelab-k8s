@@ -304,16 +304,16 @@ Com as correções, do `k3d cluster create` ao backup do prod verificado. Além 
 | Dumps do OneDrive restaurados (dev com 6 tarefas, prod com 0) | 541 s |
 | Job de backup do prod com restore verificado | 552 s |
 
-O Terraform ocupa 347 dos 552 s. O dump do prod tinha 0 tarefas, então o restore do prod conferiu o caminho e o esquema, não dados. O mesmo caminho roda toda semana no workflow `bootstrap.yml`, num runner do GitHub, com um backup e um restore no dev no lugar dos dumps do OneDrive. O ensaio foi manual e único; o caminho repetível é esse workflow. Nos 9 runs com sucesso do job `from-scratch` (de 15/12 a 20/12/2026, UTC, todos em PR), o job levou de 225 s a 326 s, do início ao fim do job.
+O Terraform ocupa 347 dos 552 s. O dump do prod tinha 0 tarefas, então o restore do prod conferiu o caminho e o esquema, não dados. O mesmo caminho roda toda semana no workflow `bootstrap.yml`, num runner do GitHub, com um backup e um restore no dev no lugar dos dumps do OneDrive. O ensaio foi manual e único; o caminho repetível é esse workflow. Dos 55 runs do workflow (14/12 a 20/12/2026, UTC, todos de `pull_request`), 44 tiveram o job `from-scratch` com sucesso, e ele levou de 220 s a 326 s (mediana de 271 s), do início ao fim do job.
 
 | | Valor |
 | --- | --- |
 | Perda máxima de dados (RPO) | Meta de 24 h, quando as duas rodadas diárias acontecem: o CronJob às 21h e a cópia cifrada às 21h30, que só roda com o usuário logado e o Docker de pé. O cluster alerta quando o último dump tem mais de 26 h ([Backup agendado](#backup-agendado)). Fora do notebook, o alerta olha a idade do dump mais novo de cada namespace na pasta sincronizada e também dispara com 26 h ([Cópia fora do cluster](#cópia-fora-do-cluster)) |
-| Tempo medido para reconstruir tudo com restore | 552 s no ensaio manual, com os passos acima. No workflow `bootstrap`, o job `from-scratch` levou de 225 s a 326 s em 9 runs (15/12 a 20/12/2026, UTC), com backup e restore no dev em vez dos dumps do OneDrive |
+| Tempo medido para reconstruir tudo com restore | 552 s no ensaio manual, com os passos acima. No workflow `bootstrap`, o job `from-scratch` levou de 220 s a 326 s em 44 runs de PR com sucesso (14/12 a 20/12/2026, UTC), com backup e restore no dev em vez dos dumps do OneDrive |
 
 ## Cluster kubeadm em VMs
 
-Um segundo cluster, com o mesmo overlay dev, em duas VMs do VirtualBox instaladas com kubeadm: `kcp` (control plane) e `kw1` (worker), com Calico, local-path e Traefik. Ele não substitui o k3d, que segue como o cluster do repositório. A decisão e as medições estão na [ADR 0015](docs/adr/0015-cluster-kubeadm-em-vms.md).
+Um segundo cluster, com o mesmo overlay dev (K3s v1.35.5 no k3d, kubeadm 1.35.12 aqui), em duas VMs do VirtualBox instaladas com kubeadm: `kcp` (control plane) e `kw1` (worker), com Calico, local-path e Traefik. Ele não substitui o k3d, que segue como o cluster do repositório. A decisão e as medições estão na [ADR 0015](docs/adr/0015-cluster-kubeadm-em-vms.md).
 
 Pré-requisitos:
 
@@ -888,6 +888,8 @@ Coisas que quebraram durante a montagem e como ficaram resolvidas:
 ## Próximos passos
 
 - Aplicar no cluster kubeadm os add-ons do Terraform e o overlay prod, que a [ADR 0015](docs/adr/0015-cluster-kubeadm-em-vms.md) deixou de fora.
+- Até 29/12/2026, conferir se a chave do `pkgs.k8s.io` foi renovada com o mesmo fingerprint. Se trocar de chave, o `up.sh` falha no preparo dos nós até o fingerprint do script ser atualizado ([ADR 0015](docs/adr/0015-cluster-kubeadm-em-vms.md)).
+- Até 15/01/2027, rever a aceitação de risco dos 12 HIGH do `postgres:18.7`. Sem imagem oficial corrigida, a imagem do Postgres passa a ser construída neste repositório ([ADR 0002](docs/adr/0002-postgres-em-statefulset-sem-operador.md) e [ADR 0014](docs/adr/0014-digest-do-postgres-fixado-na-politica-de-admissao.md)).
 
 ## Licença
 
