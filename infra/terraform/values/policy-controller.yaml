@@ -1,7 +1,8 @@
 webhook:
   replicaCount: 2
   image:
-    version: sha256:0492bb264fb1d9bdc8e3f343ef542cc85b7dd7c7fd8d9524b453c2bd31a1d128
+    # renovate: datasource=docker depName=ghcr.io/sigstore/policy-controller/policy-controller
+    version: v0.15.1@sha256:0492bb264fb1d9bdc8e3f343ef542cc85b7dd7c7fd8d9524b453c2bd31a1d128
   podSecurityContext:
     enabled: true
     allowPrivilegeEscalation: false
@@ -22,7 +23,8 @@ cosign:
     mutating: 25
 leasescleanup:
   image:
-    version: sha256:c174a23536e69b71fd10836e9692161f7bd6f5caba5a334cb268345607354c11
+    # renovate: datasource=docker depName=cgr.dev/chainguard/kubectl
+    version: latest-dev@sha256:c174a23536e69b71fd10836e9692161f7bd6f5caba5a334cb268345607354c11
   podSecurityContext:
     enabled: true
     allowPrivilegeEscalation: false
