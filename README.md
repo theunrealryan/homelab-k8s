@@ -38,6 +38,7 @@ O projeto mostra cada capacidade uma vez, na forma que ela teria num ambiente de
 - [A API](#a-api)
 - [Pré-requisitos](#pré-requisitos)
 - [Subir do zero](#subir-do-zero)
+- [Cluster kubeadm em VMs](#cluster-kubeadm-em-vms)
 - [Promover de dev para prod](#promover-de-dev-para-prod)
 - [Argo CD](#argo-cd)
 - [TLS](#tls)
@@ -209,6 +210,7 @@ flowchart TB
 .
 ├─ app/                     # API Flask, testes (pytest) e Dockerfile multi-stage, usuário não root
 ├─ cluster/k3d.yaml         # Definição do cluster local
+├─ cluster/kubeadm/         # Cluster kubeadm em duas VMs do VirtualBox: up.sh, down.sh, cloud-init e teste de NetworkPolicy
 ├─ docs/adr/                # Decisões de arquitetura
 ├─ docs/runbooks/           # O que fazer quando cada alerta chega
 ├─ infra/terraform/         # kube-prometheus-stack, Loki, Alloy, Argo CD, cert-manager, policy-controller, alertas, Secrets, NetworkPolicies do monitoring e dashboard
@@ -308,6 +310,23 @@ O Terraform ocupa 347 dos 552 s. O dump do prod tinha 0 tarefas, então o restor
 | --- | --- |
 | Perda máxima de dados (RPO) | Meta de 24 h, quando as duas rodadas diárias acontecem: o CronJob às 21h e a cópia cifrada às 21h30, que só roda com o usuário logado e o Docker de pé. O cluster alerta quando o último dump tem mais de 26 h ([Backup agendado](#backup-agendado)). Fora do notebook, o alerta olha a idade do dump mais novo de cada namespace na pasta sincronizada e também dispara com 26 h ([Cópia fora do cluster](#cópia-fora-do-cluster)) |
 | Tempo medido para reconstruir tudo com restore | 552 s no ensaio manual, com os passos acima. No workflow `bootstrap`, o job `from-scratch` levou de 225 s a 326 s em 9 runs (15/12 a 20/12/2026, UTC), com backup e restore no dev em vez dos dumps do OneDrive |
+
+## Cluster kubeadm em VMs
+
+Um segundo cluster, com o mesmo overlay dev, em duas VMs do VirtualBox instaladas com kubeadm: `kcp` (control plane) e `kw1` (worker), com Calico, local-path e Traefik. Ele não substitui o k3d, que segue como o cluster do repositório. A decisão e as medições estão na [ADR 0015](docs/adr/0015-cluster-kubeadm-em-vms.md).
+
+Pré-requisitos, além do kubectl e do Helm:
+
+- VirtualBox com o adaptador host-only `VirtualBox Host-Only Ethernet Adapter` em 192.168.56.1.
+- Cerca de 5 GiB de RAM livre e cerca de 11 GB de disco (mais 578 MB do OVA em cache, em `~/.cache/homelab-kubeadm`).
+- As portas 2222, 2223 e 8000 do `127.0.0.1` livres.
+
+```bash
+bash cluster/kubeadm/up.sh
+bash cluster/kubeadm/down.sh
+```
+
+O `up.sh` baixa o OVA do Ubuntu 24.04 na primeira vez, sobe as VMs, instala o cluster, aplica o overlay dev, roda o smoke contra `http://192.168.56.11:30080` e testa a NetworkPolicy. No fim ele imprime o caminho do kubeconfig, que fica em `cluster/kubeadm/.work/kubeconfig` (ignorado pelo Git). Use sempre `kubectl --kubeconfig cluster/kubeadm/.work/kubeconfig ...`, para não tocar no contexto do k3d. O ciclo completo leva cerca de 9 minutos. O `down.sh` remove as VMs.
 
 ## Promover de dev para prod
 
@@ -841,10 +860,11 @@ Coisas que quebraram durante a montagem e como ficaram resolvidas:
 | [0012](docs/adr/0012-copia-do-backup-fora-do-cluster-com-age.md) | Cópia do backup fora do cluster, cifrada com age, por tarefa do Windows |
 | [0013](docs/adr/0013-politica-de-orcamento-de-erro.md) | Política de orçamento de erro do prod |
 | [0014](docs/adr/0014-digest-do-postgres-fixado-na-politica-de-admissao.md) | Digest do Postgres fixado na política de admissão do prod |
+| [0015](docs/adr/0015-cluster-kubeadm-em-vms.md) | Cluster kubeadm em VMs do VirtualBox |
 
 ## Próximos passos
 
-- Um cluster instalado com kubeadm, para praticar o *bootstrap* do control plane.
+- Aplicar no cluster kubeadm os add-ons do Terraform e o overlay prod, que a [ADR 0015](docs/adr/0015-cluster-kubeadm-em-vms.md) deixou de fora.
 
 ## Licença
 
