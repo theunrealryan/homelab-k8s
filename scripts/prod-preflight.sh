@@ -28,7 +28,7 @@ if ! grep -qxF "$wanted" <<<"$digests"; then
 fi
 echo "política de admissão do Postgres aceita o digest de $revision: $wanted"
 
-volumes=$(kubectl get pv --context "$ctx" -o jsonpath='{range .items[?(@.spec.claimRef.namespace=="tasks-prod")]}{.metadata.name}{" "}{.spec.persistentVolumeReclaimPolicy}{" "}{.spec.claimRef.name}{"\n"}{end}') ||
+volumes=$(kubectl get pv --context "$ctx" -o jsonpath='{range .items[?(@.spec.claimRef.namespace=="tasks-prod")]}{.metadata.name}{" "}{.spec.persistentVolumeReclaimPolicy}{" "}{.spec.claimRef.name}{" "}{.status.phase}{"\n"}{end}') ||
   { echo "não consegui listar os PVs no contexto $ctx" >&2; exit 1; }
 deleting=$(awk '$2 == "Delete" {print $1}' <<<"$volumes")
 if [ -n "$deleting" ]; then
@@ -50,5 +50,10 @@ if [ -n "$expected_claims" ]; then
     echo "PVs do tasks-prod sem reclaimPolicy Retain: $(tr '\n' ' ' <<<"$notretain")" >&2
     exit 1
   fi
-  echo "PVs do tasks-prod: exatamente $expected_claims, todos com Retain"
+  unbound=$(awk '$4 != "Bound" {print $1}' <<<"$volumes")
+  if [ -n "$unbound" ]; then
+    echo "PVs do tasks-prod fora de Bound: $(tr '\n' ' ' <<<"$unbound")" >&2
+    exit 1
+  fi
+  echo "PVs do tasks-prod: exatamente $expected_claims, todos Bound e com Retain"
 fi
