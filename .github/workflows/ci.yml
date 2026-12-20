@@ -31,6 +31,10 @@ env:
   SERVICEMONITOR_CRD_SHA256: 373fabaf6f5b68c5a155fa94486d4e8a2863c4aa6478b066a62d0767cd86ab1f
   # renovate: datasource=github-releases depName=hashicorp/terraform
   TERRAFORM_VERSION: 1.17.3
+  # renovate: datasource=docker depName=moby/buildkit
+  BUILDKIT_IMAGE: moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+  # renovate: datasource=docker depName=docker/buildkit-syft-scanner
+  SBOM_SCANNER_IMAGE: docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
 
 jobs:
   app:
@@ -96,6 +100,19 @@ jobs:
           policy=$(grep -ho 'library/postgres@sha256:[0-9a-f]*' infra/terraform/charts/image-policies/templates/policies.yaml)
           echo "$policy"
           test "${policy#*@}" = "${imgs#*@}"
+      - name: kubeadm script pins the same ServiceMonitor CRD as the e2e job
+        run: |
+          set -o pipefail
+          ci_version=$(sed -n 's/^  PROMETHEUS_OPERATOR_VERSION: //p' .github/workflows/ci.yml)
+          ci_sha=$(sed -n 's/^  SERVICEMONITOR_CRD_SHA256: //p' .github/workflows/ci.yml)
+          up_version=$(sed -n 's/^prometheus_operator_version=//p' cluster/kubeadm/up.sh)
+          up_sha=$(sed -n 's/^servicemonitor_crd_sha256=//p' cluster/kubeadm/up.sh)
+          echo "$ci_version $ci_sha"
+          echo "$up_version $up_sha"
+          test -n "$ci_version"
+          test -n "$ci_sha"
+          test "$ci_version" = "$up_version"
+          test "$ci_sha" = "$up_sha"
       - name: Alertmanager config passes amtool
         run: |
           yq '.alertmanager.config' infra/terraform/values/kube-prometheus-stack.yaml > "$RUNNER_TEMP/am.yml"
@@ -244,6 +261,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=${{ env.BUILDKIT_IMAGE }}
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -262,7 +281,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          sbom: true
+          attests: type=sbom,generator=${{ env.SBOM_SCANNER_IMAGE }}
           provenance: mode=max
       - name: Scan the pushed digest
         env:

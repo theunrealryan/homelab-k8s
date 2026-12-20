@@ -78,7 +78,7 @@ Medido no dev:
 
 ## Verificação de imagem
 
-No `tasks-prod`, só sobe pod com imagem que o CI deste repositório construiu e atestou ([ADR 0010](adr/0010-verificacao-de-imagem-no-prod.md)). O policy-controller do Sigstore (chart 0.10.8 com a imagem v0.15.1 fixada por digest, em `policy.tf`) vale só para namespaces com o label `policy.sigstore.dev/include: "true"`, e o `namespace.yaml` do prod é o único que tem. O job `manifests` do CI falha se o label sumir.
+No `tasks-prod`, só sobe pod com imagem que o CI deste repositório construiu e atestou ([ADR 0010](adr/0010-verificacao-de-imagem-no-prod.md)). O policy-controller do Sigstore (chart 0.10.8 com a imagem v0.15.1 fixada por tag e digest em `infra/terraform/values/policy-controller.yaml`, atualizada pelo Renovate) vale só para namespaces com o label `policy.sigstore.dev/include: "true"`, e o `namespace.yaml` do prod é o único que tem. O job `manifests` do CI falha se o label sumir.
 
 | Imagem | Política |
 | --- | --- |
