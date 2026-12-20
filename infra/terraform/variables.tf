@@ -96,6 +96,11 @@ variable "argocd_repo_url" {
   description = "Git repository Argo CD reads the prod overlay from."
   type        = string
   default     = "https://github.com/theunrealryan/homelab-k8s.git"
+
+  validation {
+    condition     = can(regex("^https://[^/]+/.+\\.git$", var.argocd_repo_url))
+    error_message = "Use an https URL ending in .git."
+  }
 }
 
 variable "alert_sink_image" {
@@ -108,4 +113,9 @@ variable "node_cidr" {
   description = "Docker network of the k3d nodes, fixed by subnet in cluster/k3d.yaml. Platform egress reaches the API server, kubelet and node-exporter here."
   type        = string
   default     = "172.20.0.0/16"
+
+  validation {
+    condition     = can(cidrnetmask(var.node_cidr))
+    error_message = "Use an IPv4 CIDR such as 172.20.0.0/16."
+  }
 }
