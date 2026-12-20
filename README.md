@@ -56,7 +56,7 @@ certutil -user -delstore Root "homelab local CA"
 - O liveness de 2 s e 3 falhas matava pod só saturado: em uma de três rodadas a 300 req/s houve 6 restarts e 27% das respostas fora de 2xx. Com 5 s e 6 falhas, 0 restart em 13 rodadas. Veja [HPA sob carga](docs/medicoes.md#hpa-sob-carga).
 - O ensaio de recuperação do zero restaurou o backup num segundo cluster em 552 s e achou três problemas de ordem, hoje corrigidos e testados no CI. Veja [Ensaio de recuperação do zero](docs/backup-dr.md#ensaio-de-recuperação-do-zero).
 - Depois de reiniciar o cluster, pods ficaram presos em `CreateContainerError`: em 3 ciclos, só um voltou sozinho (em 5 min 41 s) e os outros dois seguiam presos após 12 min. Veja [Problemas encontrados](docs/medicoes.md#problemas-encontrados).
-- O relógio do Windows 2 min 15 s adiantado fez o Prometheus guardar 1 amostra a cada 5 min e deixou os painéis de `rate()` vazios. Veja [Problemas encontrados](docs/medicoes.md#problemas-encontrados).
+- Com a API do prod escalada a zero, o alerta de SLO ficou mudo: a métrica por service do Traefik não registrava o 503. Com a métrica de router, o alerta chegou em 4 min 24 s numa segunda queda. Veja [SLOs](docs/observabilidade.md#slos).
 
 ## Limites conhecidos
 
