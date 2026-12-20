@@ -1,10 +1,8 @@
 # 0010. Verificação de proveniência da imagem no prod
 
-Status: Aceita
+Status: Aceita. Parcialmente substituída pela [ADR 0014](0014-digest-do-postgres-fixado-na-politica-de-admissao.md), na parte do Postgres
 
 Data: 2026-12-14
-
-> Atualizada depois: a política do Postgres passou a fixar o digest exato (`library/postgres@sha256:64c8…`), e o job `manifests` do CI falha se ele divergir do StatefulSet e do serviço do CI. As linhas abaixo sobre o Postgres, em Decisão, Alternativas e Consequências, descrevem a primeira versão: nela, a política aceitava qualquer digest de `library/postgres`, e fixar o digest exato era a alternativa recusada.
 
 ## Contexto
 
@@ -22,18 +20,16 @@ O CI publica a imagem da API no GHCR com proveniência SLSA assinada pelo Sigsto
 ## Alternativas
 
 - Manter só o `gh attestation verify` na promoção: não impedia rodar no `tasks-prod` uma imagem sem essa origem, como um `kubectl set image` ou uma imagem local importada no k3d.
-- Fixar o digest exato do Postgres na política: não adotado porque duplicaria o valor do StatefulSet e travaria o upgrade de versão.
 - `replace_triggered_by` no release das políticas: não adotado porque, no teste, recriou as políticas numa atualização *in-place* do chart e abriu uma janela em que nenhum pod novo do prod era admitido.
 
 ## Consequências
 
-- O primeiro padrão para o Postgres (`index.docker.io/library/postgres:*`) não casou. O policy-controller compara a glob com `ref.Name()`, que descarta a tag quando há digest. O padrão ficou `index.docker.io/library/postgres@sha256:*`. Uma referência só por tag passa porque o webhook de mutação resolve o digest antes da validação.
+- O primeiro padrão para o Postgres (`index.docker.io/library/postgres:*`) não casou. O policy-controller compara a glob com `ref.Name()`, que descarta a tag quando há digest. O padrão precisa casar com a forma `index.docker.io/library/postgres@sha256:<digest>`. Uma referência só por tag passa se o digest que o webhook de mutação resolve antes da validação for o fixado.
 - A imagem do prod foi admitida, e foi negada quando a identidade exigida mudou para outra branch. Uma imagem antiga do CI, de antes do `push-to-registry`, foi negada por não ter bundle no registry.
 - Webhook fora bloqueia todo pod novo no prod (`failurePolicy: Fail`).
 - Sem internet, o webhook reiniciado sobe, mas nega até a imagem que já roda, porque busca o bundle no GHCR a cada verificação. Conexões abertas antes do corte mantiveram a verificação funcionando: o primeiro teste com a NetworkPolicy aplicada passou, e a falha só apareceu depois do restart do webhook.
 - A CRD do chart e a da v0.15.1 foram comparadas campo a campo (94 caminhos em cada versão, sem diferença).
 - Se o release do policy-controller for destruído, as CRDs e as políticas somem com ele, e com `no-match-policy: deny` todo pod novo do prod é negado. O Terraform não percebe, porque o release das políticas não muda. Depois de recriar o chart, é preciso rodar `terraform apply -replace=helm_release.image_policies`. Um `replace_triggered_by` resolveria isso, mas no teste ele recriou as políticas numa atualização *in-place* do chart, e isso abria uma janela em que nenhum pod novo do prod era admitido. Num bootstrap, a janela vai do chart subir até as políticas existirem.
-- A política do Postgres aceita qualquer digest de `library/postgres`. Fixar o digest exato duplicaria o valor do StatefulSet e travaria o upgrade de versão.
 - Duas réplicas do webhook, porque o PDB do chart exige uma disponível e com uma só o drain do nó travaria.
 - A quebra de vidro é tirar o label do namespace. O Pod Security continua valendo.
 - Com `failurePolicy: Fail` e só o prod com opt-in, o custo de uma falha do controller fica restrito ao prod. Os outros namespaces não passam pelo webhook.
