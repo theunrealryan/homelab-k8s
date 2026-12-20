@@ -4,30 +4,31 @@
 
 ## Consumo medido
 
-Medido em 14/12/2026 com todos os add-ons, dev e prod rodando, cluster ocioso, no Docker Desktop (WSL2, 8 vCPUs e 16 GB para o Docker). Não inclui a memória da própria VM do WSL2.
+Medido em 20/12/2026 (21:00 UTC) com todos os add-ons, dev e prod rodando, cluster ocioso, no Docker Desktop (WSL2, 8 vCPUs e 16 GB para o Docker). O prod estava com 2 réplicas da API. Não inclui a memória da própria VM do WSL2.
 
-`docker stats`, por container do k3d:
+`docker stats --no-stream`, por container do k3d (cerca de 5,2 GiB no total):
 
 | Container k3d | Memória |
 | --- | --- |
-| server-0 (control plane) | 2,8 GiB |
-| agent-0 | 932 MiB |
-| agent-1 | 1,2 GiB |
-| load balancer | 10 MiB |
+| server-0 (control plane) | 2,88 GiB |
+| agent-0 | 1,15 GiB |
+| agent-1 | 1,18 GiB |
+| load balancer | 26 MiB |
 
-`kubectl top`, soma dos pods por namespace (2.125 MiB no total):
+`kubectl top pods -A`, soma dos pods por namespace (2.761 MiB no total, segunda leitura 40 s depois da primeira):
 
 | Namespace | Memória | Maiores |
 | --- | --- | --- |
-| monitoring | 1.409 MiB | Prometheus 681, Grafana 459, Loki 142 |
-| cosign-system | 162 MiB | 2 réplicas do webhook, ~80 cada |
-| argocd | 154 MiB | application-controller 110 |
-| tasks-prod | 138 MiB | 2 réplicas da API (53 cada) e Postgres (32) |
-| kube-system | 90 MiB | Traefik, CoreDNS, metrics-server |
-| tasks-dev | 87 MiB | API (53) e Postgres (34) |
-| cert-manager | 85 MiB | cainjector 42 |
+| monitoring | 1.703 MiB | Prometheus 727, Grafana 626, Alloy 113, Loki 104 |
+| argocd | 277 MiB | application-controller 147, repo-server 62, server 58 |
+| cosign-system | 204 MiB | 2 réplicas do webhook, ~102 cada |
+| kube-system | 179 MiB | Traefik 80, metrics-server 40, CoreDNS 37 |
+| tasks-prod | 135 MiB | 2 réplicas da API (51 cada) e Postgres (33) |
+| cert-manager | 121 MiB | cainjector 54 |
+| tasks-dev | 88 MiB | API (53) e Postgres (35) |
+| node-exporter | 54 MiB | 3 pods do DaemonSet, de 17 a 19 cada |
 
-A diferença entre os containers e os pods é do próprio K3s (API server, etcd/kine, kubelet) e do cache de páginas. Os pods do Argo CD somaram cerca de 200 MiB logo depois de subir; o chart não define limite de memória para nenhum deles.
+A diferença entre os containers e os pods é do próprio K3s (API server, etcd/kine, kubelet) e do cache de páginas. Os pods do Argo CD somaram cerca de 200 MiB logo depois de subir, em 14/12; em 20/12, ociosos, somavam 277 MiB. O chart não define limite de memória para nenhum deles.
 
 ## Rollout sob carga
 
@@ -38,7 +39,9 @@ A diferença entre os containers e os pods é do próprio K3s (API server, etcd/
 | Sem `preStop` | 3 | 11.252 | 989 (53, 458 e 478) |
 | `preStop` de 10 s, `terminationGracePeriodSeconds: 40` e `--keep-alive 95` no gunicorn | 3 | 11.252 | 0 |
 
-O k6 não descartou nenhuma iteração em nenhuma rodada.
+O k6 não descartou nenhuma iteração em nenhuma rodada. As rodadas foram registradas em 07/12/2026, e a saída bruta do k6 não está no repositório. O SHA da imagem não ficou no histórico: a configuração sem `preStop` é a anterior ao commit `963cd8c` e a com `preStop` é a posterior.
+
+O total de 11.252 é o mesmo nas duas configurações e fica 2 acima de 3 × 50 × 75 = 11.250. O `loadtest/rollout.js` usa o executor `constant-arrival-rate`, que conta iterações, e em 20/12/2026 três rodadas de 75 s dele contra o dev, sem restart, deram 3.751 requisições cada, ou seja, `taxa × duração + 1`. Três rodadas assim somam 11.253, uma a mais que os 11.252 registrados. Essa diferença de 1 não foi isolada: sem a saída bruta de 07/12, não há como saber qual rodada teve 3.750.
 
 As rodadas desta seção e da seguinte foram por HTTP na porta 8080, antes do TLS. Hoje os scripts vão por padrão para `https://<host>:8443`, com o host apontado para `127.0.0.1` pelo próprio k6 e sem verificar o certificado da CA local; `BASE` e `HOST` mudam o destino. Conferido com 10 s de cada um: `rollout.js` no dev, 500 de 500 respostas 2xx; `hpa.js` no prod, 3.301 requisições, nenhuma fora de 2xx.
 
@@ -78,7 +81,7 @@ Nada mudou na configuração entre as rodadas, e o p99 do k6 passou de 300 ms em
 
 ### Cinco rodadas com 4 réplicas desde o início
 
-Nas cinco rodadas acima, o maior p99 em janelas de 1 min foi de 241 ms dentro da aplicação e de 5 s no Traefik, o maior bucket do histograma, os dois na rodada 3. As réplicas 3 e 4 ficaram prontas de 36 a 91 s depois do início da carga, pelos horários de criação e de prontidão dos pods no kube-state-metrics. Para separar essa subida do resto, as cinco rodadas foram repetidas com o HPA do prod em `minReplicas: 4`, aplicado com `kubectl patch` às 20:50:56 UTC de 14/12/2026 e revertido às 00:30:29 UTC de 15/12. Foi uma janela de teste planejada, como prevê a [ADR 0013](adr/0013-politica-de-orcamento-de-erro.md): o Application ficou `OutOfSync`, e o `ArgoAppOutOfSync` disparou às 21:52 e resolveu às 00:32.
+Nas cinco rodadas acima, o maior p99 em janelas de 1 min foi de 241 ms dentro da aplicação e de 5 s no Traefik, o maior bucket do histograma, os dois na rodada 3. As réplicas 3 e 4 ficaram prontas de 36 a 91 s depois do degrau para 300 req/s, que começa 30 s depois do início do k6, pelos horários de criação e de prontidão dos pods no kube-state-metrics. Para separar essa subida do resto, as cinco rodadas foram repetidas com o HPA do prod em `minReplicas: 4`, aplicado com `kubectl patch` às 20:50:56 UTC de 14/12/2026 e revertido às 00:30:29 UTC de 15/12. Foi uma janela de teste planejada, como prevê a [ADR 0013](adr/0013-politica-de-orcamento-de-erro.md): o Application ficou `OutOfSync`, e o `ArgoAppOutOfSync` disparou às 21:52 e resolveu às 00:32.
 
 | Rodada | Requisições | Erros no k6 | Iterações descartadas | Mediana | p95 | p99 | Réplicas | Restarts |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -89,9 +92,9 @@ Nas cinco rodadas acima, o maior p99 em janelas de 1 min foi de 241 ms dentro da
 | 5 | 54.001 | 0 | 0 | 6 ms | 24 ms | 51 ms | 4 | 0 |
 | Mediana (mín. a máx.) | 53.974 (53.809 a 54.001) | 0 | 26 (0 a 191) | 7 ms (6 a 9) | 57 ms (24 a 242 ms) | 234 ms (51 a 615 ms) | 4 | 0 |
 
-Com as 4 réplicas prontas desde o início, o p99 do k6 passou de 300 ms em uma rodada de cinco, contra três de cinco com o HPA começando em 2, e a mediana caiu de 351 ms para 234 ms, sem erro nem restart. A variação diminuiu, mas continuou: três rodadas ainda descartaram iterações (191, 36 e 26), e, na rodada 1, o p99 de 1 min no Traefik chegou a 1,1 s, enquanto o da aplicação ficou em até 135 ms e a CPU da VM do Docker Desktop, onde rodam os nós, em até 66%. Esse tempo a mais passa fora do Flask: na rede até o pod, na fila do gunicorn ou no próprio Traefik.
+Com as 4 réplicas prontas desde o início, o p99 do k6 passou de 300 ms em uma rodada de cinco, contra três de cinco com o HPA começando em 2 na série de cima, e a mediana caiu de 351 ms para 234 ms, sem erro nem restart. As duas séries rodaram uma depois da outra, de 14/12 a 15/12, e é só esse par que dá para comparar; as faixas se sobrepõem (51 a 615 ms contra 62 ms a 7,7 s), e cinco rodadas por série não separam as duas configurações com folga. A variação diminuiu, mas continuou: três rodadas ainda descartaram iterações (191, 36 e 26), e, na rodada 1, o p99 de 1 min no Traefik chegou a 1,1 s, enquanto o da aplicação ficou em até 135 ms e a CPU da VM do Docker Desktop, onde rodam os nós, em até 66%. Esse tempo a mais passa fora do Flask: na rede até o pod, na fila do gunicorn ou no próprio Traefik.
 
-As séries com 4 réplicas e com o HPA começando em 2 medem coisas diferentes. Com 4 réplicas quentes, 300 req/s cabem na meta de latência em 4 de 5 rodadas: isso é capacidade. Com o HPA começando em 2, o resultado inclui o tempo até as réplicas 3 e 4 ficarem prontas: isso é a elasticidade do HPA por CPU, e o p99 passou da meta em 3 de 5 rodadas; nas cinco de 20/12, com o HPA começando em 2, foi 1 de 5 ([abaixo](#cinco-rodadas-em-2012-com-a-verificação-de-imagem)). A meta de 300 ms continua, porque o SLO mede 30 dias de tráfego e não uma rodada de 180 s; a alternativa registrada na [ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md), sem data, é escalar por requisições por pod ([ADR 0013](adr/0013-politica-de-orcamento-de-erro.md)).
+As séries com 4 réplicas e com o HPA começando em 2 medem coisas diferentes. Com 4 réplicas quentes, o resultado é o da capacidade; com o HPA começando em 2, inclui o tempo até as réplicas 3 e 4 ficarem prontas, que é a elasticidade do HPA por CPU. Só a comparação dentro do mesmo período vale: em 14/12 e 15/12, 4 réplicas ficaram dentro da meta de 300 ms em 4 de 5 rodadas, e o HPA começando em 2, em 2 de 5. Entre dias a comparação não vale. Com o HPA começando em 2 e o mesmo `hpa.js`, o p99 mediano foi de 351 ms em 14/12 para 49,1 ms em 20/12 ([abaixo](#cinco-rodadas-em-2012-com-a-verificação-de-imagem)), uma diferença maior que a de 351 para 234 ms entre as duas configurações no mesmo período. O HPA e o script não mudaram, mas a imagem da API mudou entre os dois dias (promoções de `sha-e150d38` e `sha-ac762aa` em 14/12 e de `sha-8449a52` em 19/12, com dependências novas e ajustes no gunicorn e no acesso ao banco), e o estado do host não foi controlado. Essas causas não foram separadas. Dentro de cada série, com a mesma configuração, o p99 varia de 62 ms a 7,7 s em 14/12 e de 43,2 ms a 2,17 s em 20/12, porque o k6 e o cluster dividem o notebook; esse ruído do host entre rodadas e entre dias domina a diferença entre as configurações. Os 234 ms de 14/12 com 4 réplicas e os 49,1 ms de 20/12 com o HPA começando em 2 não se comparam, e não há série de 4 réplicas em 20/12. A meta de 300 ms continua, porque o SLO mede 30 dias de tráfego e não uma rodada de 180 s; a alternativa registrada na [ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md), sem data, é escalar por requisições por pod ([ADR 0013](adr/0013-politica-de-orcamento-de-erro.md)).
 
 ### Cinco rodadas em 20/12 com a verificação de imagem
 
@@ -106,7 +109,9 @@ Em 20/12/2026, das 12:56 às 13:39 UTC, as cinco rodadas foram repetidas no prod
 | 5 | 13:35:51 | 54.000 | 0 | 0 | 16,1 ms | 43,2 ms | 45 s e 50 s |
 | Mediana (mín. a máx.) | | | 0 | 0 (0 a 779) | 19,5 ms (16,1 ms a 984 ms) | 49,1 ms (43,2 ms a 2,17 s) | 31 a 60 s |
 
-Só a rodada 1 passou de 300 ms. Nela, uma das duas réplicas novas foi para o `k3d-homelab-agent-1` e baixou a imagem (`Pulling` às 12:57:43, `Pulled` às 12:57:53); a outra e as oito das rodadas 2 a 5 rodaram no `k3d-homelab-server-0`, onde a imagem já estava. O degrau até `Ready` da rodada 1 (58 e 56 s) ficou na faixa das rodadas 2 e 3 (50 a 60 s). O p99 mediano ficou em 49,1 ms, contra 351 ms nas cinco rodadas de 14/12.
+Só a rodada 1 passou de 300 ms. Nela, uma das duas réplicas novas foi para o `k3d-homelab-agent-1` e baixou a imagem (`Pulling` às 12:57:43, `Pulled` às 12:57:53); a outra e as oito das rodadas 2 a 5 rodaram no `k3d-homelab-server-0`, onde a imagem já estava. O degrau até `Ready` da rodada 1 (58 e 56 s) ficou na faixa das rodadas 2 e 3 (50 a 60 s). O p99 mediano ficou em 49,1 ms. As cinco rodadas de 14/12, com o mesmo `hpa.js` e o HPA também começando em 2, deram 351 ms, mas são de outro dia, com outra imagem da API e outro estado do host, e a diferença não foi isolada (ver [acima](#cinco-rodadas-com-4-réplicas-desde-o-início)). Nos dois dias, o tempo do degrau até `Ready` conta do começo da fase de 300 req/s, 30 s depois do início do k6: 36 a 91 s em 14/12, pelo kube-state-metrics, e 31 a 60 s em 20/12, pelos eventos do Kubernetes.
+
+Durante a rodada 1, o `TasksApiLatencyBudgetBurnFast` (`critical`) disparou às 13:00:29 UTC e resolveu às 13:07:59 UTC (`startsAt` e `endsAt` no log do `alert-sink`); o sink recebeu o `firing` às 13:01:03 e o `resolved` às 13:11:03. Foi queima planejada, como prevê a [ADR 0013](adr/0013-politica-de-orcamento-de-erro.md): teste de carga no prod, registrado aqui com o horário, sem silenciar o alerta. As rodadas 2 a 5 não geraram alerta de SLO no sink.
 
 A validação do `policy.sigstore.dev` levou em média de 5,1 a 5,7 s por rodada, pela métrica do apiserver, nas criações de pod e nas atualizações do Deployment e do ReplicaSet, e de 2,5 a 3,1 s por imagem no log do webhook. Do `SuccessfulRescale` ao `PodScheduled` passaram 10 a 18 s, de 20% a 44% do degrau até `Ready`. As fases estão na [ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md).
 

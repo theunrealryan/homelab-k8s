@@ -63,6 +63,12 @@ def create_app(store=None, registry=None):
         excluded_paths=["/health", "/ready"],
     )
 
+    @app.after_request
+    def harden_headers(response):
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     @app.get("/health")
     def health():
         return jsonify({"status": "healthy"})

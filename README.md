@@ -4,14 +4,14 @@
 
 Homelab pessoal de Kubernetes: a API de tarefas do [devops-api-flask](https://github.com/theunrealryan/devops-api-flask), que rodava em Docker Swarm, migrada para K3s com Kustomize, Terraform, Prometheus, Loki e Grafana.
 
-O devops-api-flask foi o sandbox que montei durante o estágio de DevOps na Defensoria Pública do Estado do Pará (jun a nov/2025). Este repositório é a continuação pessoal dele, feita junto com os cursos de Kubernetes e Terraform da LINUXtips.
+O devops-api-flask foi o sandbox que montei durante o estágio de DevOps na Defensoria Pública do Estado do Pará (jun a nov/2025). Este repositório é a continuação pessoal dele.
 
 ## Destaques
 
 | O quê | Resultado medido | Onde |
 | --- | --- | --- |
 | Rollout sem erro sob carga | Sem `preStop`, 989 de 11.252 requisições falharam em três rodadas de `rollout restart`; com `preStop` e keep-alive do gunicorn ajustado, 0 | [Rollout sob carga](docs/medicoes.md#rollout-sob-carga) |
-| Liveness que não mata pod saturado | A 300 req/s, com o liveness anterior, uma de três rodadas teve 6 restarts e 27% das respostas fora de 2xx; com timeout e limite de falhas maiores, nenhum restart em 8 rodadas com o HPA começando em 2 réplicas nem em 5 com 4 réplicas desde o início, e só uma rodada com erro (70 de 51.448 requisições, todos timeout ou conexão fechada, nenhum 5xx) | [HPA sob carga](docs/medicoes.md#hpa-sob-carga) |
+| Liveness que não mata pod saturado | A 300 req/s, com o liveness anterior, uma de três rodadas teve 6 restarts e 27% das respostas fora de 2xx; com timeout e limite de falhas maiores, nenhum restart em 13 rodadas com o HPA começando em 2 réplicas nem em 5 com 4 réplicas desde o início, e só uma rodada com erro (70 de 51.448 requisições, todos timeout ou conexão fechada, nenhum 5xx) | [HPA sob carga](docs/medicoes.md#hpa-sob-carga) |
 | Recuperação do cluster do zero | Um segundo cluster, criado do zero ao lado do principal, ficou com o backup restaurado e verificado em 552 s; o ensaio achou três problemas de ordem, corrigidos e testados no CI | [Ensaio de recuperação do zero](docs/backup-dr.md#ensaio-de-recuperação-do-zero) |
 | Só imagem do CI no prod | O policy-controller nega no `tasks-prod` imagem da API sem a atestação de proveniência do CI; uma imagem sem atestação e o busybox foram negados | [Verificação de imagem](docs/entrega.md#verificação-de-imagem) |
 | Backup que se prova | O job restaura o próprio dump numa instância efêmera e compara a contagem com a origem antes de manter o arquivo; uma cópia cifrada com age sai do cluster todo dia, quando o host está ligado, com o usuário logado e o Docker de pé | [Backup e restore](docs/backup-dr.md#backup-e-restore) |
@@ -233,7 +233,7 @@ O schema vem de migrations SQL numeradas em `app/tasks_api/migrations/`, aplicad
 | --- | --- |
 | Docker (Desktop ou Engine) | 29.1 |
 | k3d | 5.9.0 |
-| kubectl | 1.34 (com Kustomize embutido) |
+| kubectl | 1.34.1 (com Kustomize 5.7.1 embutido); o K3s do `cluster/k3d.yaml` é o v1.35.5, uma minor acima, dentro da diferença que o kubectl aceita |
 | Terraform | 1.17 |
 | curl e jq | para o `smoke.sh` |
 | GitHub CLI (`gh`) | 2.105, autenticado, para o `gh attestation verify` do `prod-preflight.sh` |
@@ -249,7 +249,7 @@ bash scripts/bootstrap.sh
 
 O script faz, em ordem: cria o cluster com `cluster/k3d.yaml`, aplica os namespaces `tasks-dev` e `tasks-prod`, roda `terraform init`, `plan` e `apply`, roda o `plan` de novo com `-detailed-exitcode` para provar que o Terraform é idempotente, aplica o overlay dev (que puxa do GHCR a mesma imagem fixada no prod), cria o papel de backup, roda o smoke do dev em HTTPS, grava 3 tarefas no dev, roda um job a partir do CronJob de backup (que restaura o próprio dump e confere a contagem), tira um dump com o `backup.sh`, apaga as tarefas, restaura com o `restore.sh`, confere que a contagem voltou e roda o smoke de novo, confere com o `prod-preflight.sh` que a política de admissão aceita o Postgres da revisão e que o atestado dele passa no `gh attestation verify`, sincroniza o prod pelo Argo CD no SHA de `origin/main` (ou `SYNC_REVISION`), espera o sync terminar, cria o papel de backup do prod, roda um job de backup do prod, muda os PVs do `data-postgres-0` e do `postgres-backups` para `reclaimPolicy: Retain` (a `local-path` os cria com `Delete`), roda o `prod-preflight.sh` de novo exigindo que esses dois sejam os únicos PVs do `tasks-prod` e que ambos estejam com `Retain`, e roda o smoke do prod. O certificado da CA usado pelo smoke fica num diretório temporário.
 
-O workflow `bootstrap` roda esse script num runner vazio do GitHub toda segunda-feira às 09h UTC, sob demanda e em todo PR. Em PR, o job `changes` só libera o job pesado `from-scratch` quando o PR muda `cluster/k3d.yaml`, `infra/terraform/`, `k8s/`, `scripts/` ou o próprio workflow; a execução agendada e a manual rodam sempre. O `from-scratch` ainda não está nas regras da `main`, então não bloqueia o merge; passa a bloquear quando entrar. Na primeira execução, o script terminou em 232 s: 31 s para o cluster, 123 s de Terraform (33 recursos), 37 s do dev e 41 s do sync e do smoke do prod.
+O workflow `bootstrap` roda esse script num runner vazio do GitHub em todo PR, sob demanda e pelo cron `0 9 * * 1` (segunda-feira, 09h UTC). O cron entrou na `main` em 14/12/2026, depois das 09h UTC dessa segunda, então a primeira execução agendada é a de 21/12/2026: até 20/12/2026 (20:55 UTC), as 83 execuções do workflow vieram todas de PR. Em PR, o job `changes` só libera o job pesado `from-scratch` quando o PR muda `cluster/k3d.yaml`, `infra/terraform/`, `k8s/`, `scripts/` ou o próprio workflow; a execução agendada e a manual rodam sempre. O `from-scratch` ainda não está nas regras da `main`, então não bloqueia o merge; passa a bloquear quando entrar. Na primeira execução, o script terminou em 232 s: 31 s para o cluster, 123 s de Terraform (33 recursos), 37 s do dev e 41 s do sync e do smoke do prod.
 
 Os namespaces da aplicação vêm antes do Terraform porque ele grava o Secret `postgres` dentro deles e cria as Roles do Argo CD no `tasks-prod`. O Terraform também instala o Argo CD com o Application `tasks-prod`, sem sync automático: o prod só sobe no primeiro sync (ver [Argo CD](docs/entrega.md#argo-cd)). O Terraform vem antes do overlay porque o overlay inclui um `ServiceMonitor`, que depende das CRDs do Prometheus Operator.
 
@@ -326,6 +326,8 @@ Três coisas envelhecem sozinhas: a pasta datada do OVA (o Ubuntu mantém poucas
 
 ## Próximos passos
 
+- Mandar os alertas para o celular por um receiver do Telegram no Alertmanager. Hoje todos caem num receiver de log, e o Alertmanager está sem saída para a internet desde o PR #71.
+- Levar a cópia do backup e a chave do age para fora do notebook. Hoje a cópia cifrada vai para uma pasta sincronizada pelo próprio notebook, e a chave privada só existe nele ([ADR 0012](docs/adr/0012-copia-do-backup-fora-do-cluster-com-age.md)).
 - Aplicar no cluster kubeadm os add-ons do Terraform e o overlay prod, que a [ADR 0015](docs/adr/0015-cluster-kubeadm-em-vms.md) deixou de fora.
 - Até 29/12/2026, conferir se a chave do `pkgs.k8s.io` foi renovada com o mesmo fingerprint. Se trocar de chave, o `up.sh` falha no preparo dos nós até o fingerprint do script ser atualizado ([ADR 0015](docs/adr/0015-cluster-kubeadm-em-vms.md)).
 

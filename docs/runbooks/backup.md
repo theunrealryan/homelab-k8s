@@ -52,7 +52,7 @@ kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prom
 
 | No log | Causa | O que fazer |
 | --- | --- | --- |
-| Nenhuma linha desde o último sucesso, com resultado 0 ou sem execução no `schtasks /Query` | A tarefa não rodou: notebook desligado, usuário deslogado ou Docker parado às 21h30 | Rodar a tarefa à mão |
+| Nenhuma linha desde o último sucesso, com resultado 0 ou sem execução no `schtasks /Query` | A tarefa não rodou: notebook desligado, usuário deslogado ou Docker parado às 21h30; notebook na bateria às 21h30 (`DisallowStartIfOnBatteries`) ou passando para a bateria durante a execução (`StopIfGoingOnBatteries`); rodada perdida que a tarefa não recupera (`StartWhenAvailable` desligado). Para conferir as três opções: `powershell.exe -NoProfile -Command "Get-ScheduledTask -TaskName homelab-offsite-backup \| Select-Object -ExpandProperty Settings"` | Rodar a tarefa à mão |
 | Nenhuma linha em nenhum dos dois logs e resultado diferente de 0 no `schtasks /Query` | A pasta de destino sumiu (OneDrive desvinculado ou movido), e o wrapper não consegue abrir o `task-output.log` | Conferir a pasta; o script rodado à mão mostra `OFFSITE_DIR não existe` |
 | Rodadas recentes com `failed=0` e nenhuma linha `<ns>/tasks-...dump.age` copiada | A tarefa roda, mas o PVC do namespace não tem dump novo. O `PostgresBackupTooOld` do mesmo namespace também dispara, a não ser que um backup manual tenha rodado depois da tarefa | Seguir o [PostgresBackupTooOld](#postgresbackuptooold); com o dump novo no PVC, rodar a tarefa à mão |
 | `falha em <ns>` | PVC `postgres-backups` ausente, container do nó parado ou `kubectl` sem o contexto | `kubectl get pvc postgres-backups -n <ns> --context k3d-homelab` |

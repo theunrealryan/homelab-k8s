@@ -26,12 +26,12 @@ Com as correções, do `k3d cluster create` ao backup do prod verificado. Além 
 | Dumps do OneDrive restaurados (dev com 6 tarefas, prod com 0) | 541 s |
 | Job de backup do prod com restore verificado | 552 s |
 
-O Terraform ocupa 347 dos 552 s. O dump do prod tinha 0 tarefas, então o restore do prod conferiu o caminho e o esquema, não dados. O mesmo caminho roda toda semana no workflow `bootstrap.yml`, num runner do GitHub, com um backup e um restore no dev no lugar dos dumps do OneDrive. O ensaio foi manual e único; o caminho repetível é esse workflow. Dos 55 runs do workflow (14/12 a 20/12/2026, UTC, todos de `pull_request`), 44 tiveram o job `from-scratch` com sucesso, e ele levou de 220 s a 326 s (mediana de 271 s), do início ao fim do job.
+O Terraform ocupa 347 dos 552 s. O dump do prod tinha 0 tarefas, então o restore do prod conferiu o caminho e o esquema, não dados. O mesmo caminho roda no workflow `bootstrap.yml`, num runner do GitHub, com um backup e um restore no dev no lugar dos dumps do OneDrive: em todo PR que muda o que ele cobre e, a partir de 21/12/2026, toda segunda-feira. O ensaio foi manual e único; o caminho repetível é esse workflow. Com corte em 20/12/2026 às 20:55 UTC, dos 83 runs do workflow (14/12 a 20/12/2026, todos de `pull_request`), o job `from-scratch` rodou em 58: 51 passaram, 2 falharam e 5 foram canceladas. Nos 51 que passaram, ele levou de 220 s a 339 s, com mediana de 272 s, do início ao fim do job. Nos outros 25 runs o job foi pulado (24) ou o run foi cancelado antes de criar os jobs (1). Fonte: `gh api repos/theunrealryan/homelab-k8s/actions/runs/<ID>/jobs`, com `started_at` e `completed_at` do job.
 
 | | Valor |
 | --- | --- |
 | Perda máxima de dados (RPO) | Meta de 24 h, quando as duas rodadas diárias acontecem: o CronJob às 21h e a cópia cifrada às 21h30, que só roda com o usuário logado e o Docker de pé. O cluster alerta quando o último dump tem mais de 26 h ([Backup agendado](#backup-agendado)). Fora do notebook, o alerta olha a idade do dump mais novo de cada namespace na pasta sincronizada e também dispara com 26 h ([Cópia fora do cluster](#cópia-fora-do-cluster)) |
-| Tempo medido para reconstruir tudo com restore | 552 s no ensaio manual, com os passos acima. No workflow `bootstrap`, o job `from-scratch` levou de 220 s a 326 s em 44 runs de PR com sucesso (14/12 a 20/12/2026, UTC), com backup e restore no dev em vez dos dumps do OneDrive |
+| Tempo medido para reconstruir tudo com restore | 552 s no ensaio manual, com os passos acima. No workflow `bootstrap`, o job `from-scratch` levou de 220 s a 339 s (mediana de 272 s) em 51 runs de PR com sucesso, de 58 em que o job rodou (14/12 a 20/12/2026, corte às 20:55 UTC), com backup e restore no dev em vez dos dumps do OneDrive |
 
 ## Backup e restore
 
@@ -108,7 +108,7 @@ Uma falha num namespace (PVC ausente, container do nó parado) ou no state não 
 
 Ao fim de uma rodada sem falhas, o script grava duas séries em `/var/lib/node-exporter/textfile/offsite_backup.prom`, dentro do container do nó (`METRICS_NODE`, padrão `k3d-homelab-server-0`): o horário da rodada e, por namespace, o horário do dump mais novo que está no destino, lido do nome do arquivo. A escrita vai para um arquivo temporário e termina num `mv`, para o coletor nunca ler um arquivo pela metade. O node-exporter lê o diretório pelo coletor textfile, montado por `hostPath` só de leitura. O `OffsiteBackupTooOld` dispara quando o dump mais novo de um namespace no destino passa de 26 h; assim pega a tarefa que não rodou e também a que roda sem dump novo para copiar. O `OffsiteBackupMetricAbsent` dispara quando a série some por 1 h ([runbook](runbooks/backup.md#offsitebackuptooold)). As duas regras olham a pasta local, e o envio dela para a nuvem fica com o cliente do OneDrive. O arquivo vive no container do nó e some quando o cluster é recriado; rodar a tarefa à mão logo depois evita o segundo alerta. Se a cópia terminar e só a escrita da métrica falhar, o script registra isso no log, deixa o `last-success` no horário antigo e termina com código 1.
 
-No Windows, uma tarefa agendada roda o script todo dia às 21h30, meia hora depois do CronJob, e só com o usuário logado e o Docker de pé. A tarefa chama um wrapper local que exporta `OFFSITE_DIR` e o caminho do `age` e manda a saída para `task-output.log`:
+No Windows, uma tarefa agendada roda o script todo dia às 21h30, meia hora depois do CronJob, e só com o usuário logado e o Docker de pé. Em 20/12/2026, `Get-ScheduledTask` mostrou `DisallowStartIfOnBatteries` e `StopIfGoingOnBatteries` ligados e `StartWhenAvailable` desligado: com o notebook na bateria a tarefa não inicia, se ele passar para a bateria durante a execução ela é interrompida, e uma rodada perdida (notebook desligado ou em suspensão às 21h30) não é recuperada depois. A tarefa chama um wrapper local que exporta `OFFSITE_DIR` e o caminho do `age` e manda a saída para `task-output.log`:
 
 ```bash
 MSYS_NO_PATHCONV=1 schtasks /Create /TN homelab-offsite-backup /SC DAILY /ST 21:30 /TR "\"C:\Program Files\Git\bin\bash.exe\" -l \"<WRAPPER>\"" /F
@@ -141,7 +141,7 @@ Medido:
 
 ### Upgrade de versão major
 
-Ensaio de 18.7 para 19.0 num namespace descartável, com o 19 num PVC novo. A imagem do 18 em diante guarda os dados em `/var/lib/postgresql/<major>/docker`, então trocar só a tag sobre o mesmo PVC subiria um banco vazio em outro diretório. Antes de qualquer upgrade, confira os dois lados com `SHOW data_directory` e `SHOW data_checksums`. No ensaio, foram `18/docker` e `19/docker`, ambos com checksums ligados.
+Ensaio de 18.7 para 19.0 num namespace descartável, com o 19 num PVC novo. A imagem do 18 em diante guarda os dados em `/var/lib/postgresql/<major>/docker`, então trocar só a tag sobre o mesmo PVC subiria um banco vazio em outro diretório. Antes de qualquer upgrade, confira os dois lados com `SHOW data_directory` e `SHOW data_checksums`. No ensaio, foram `18/docker` e `19/docker`, ambos com checksums ligados. O ensaio foi feito antes da imagem de uma camada: o `images/postgres/Dockerfile` fixa `PATH`, `PG_MAJOR` e `PGDATA` em 18 e, numa troca de major, os três mudam à mão ([ADR 0016](adr/0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)).
 
 O dump usa o cliente da versão nova, rodando no pod do 19, e vai direto para o `pg_restore`:
 
