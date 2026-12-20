@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-revision="${1:?uso: prod-preflight.sh <revisão> [contexto]}"
+revision="${1:?uso: prod-preflight.sh <revisão> [contexto] [pvcs-esperados]}"
 ctx="${2:-k3d-homelab}"
+expected_claims="${3:-}"
 root=$(cd "$(dirname "$0")/.." && pwd)
 
 manifests=""
@@ -27,7 +28,7 @@ if ! grep -qxF "$wanted" <<<"$digests"; then
 fi
 echo "política de admissão do Postgres aceita o digest de $revision: $wanted"
 
-volumes=$(kubectl get pv --context "$ctx" -o jsonpath='{range .items[?(@.spec.claimRef.namespace=="tasks-prod")]}{.metadata.name}{" "}{.spec.persistentVolumeReclaimPolicy}{"\n"}{end}') ||
+volumes=$(kubectl get pv --context "$ctx" -o jsonpath='{range .items[?(@.spec.claimRef.namespace=="tasks-prod")]}{.metadata.name}{" "}{.spec.persistentVolumeReclaimPolicy}{" "}{.spec.claimRef.name}{"\n"}{end}') ||
   { echo "não consegui listar os PVs no contexto $ctx" >&2; exit 1; }
 deleting=$(awk '$2 == "Delete" {print $1}' <<<"$volumes")
 if [ -n "$deleting" ]; then
@@ -36,3 +37,18 @@ if [ -n "$deleting" ]; then
   exit 1
 fi
 echo "nenhum PV do tasks-prod com reclaimPolicy Delete ($(grep -c . <<<"$volumes" || true) PVs)"
+
+if [ -n "$expected_claims" ]; then
+  expected=$(tr ',' '\n' <<<"$expected_claims" | sort)
+  found=$(awk 'NF {print $3}' <<<"$volumes" | sort)
+  if [ "$found" != "$expected" ]; then
+    echo "PVCs com PV no tasks-prod: [$(tr '\n' ' ' <<<"$found")]; esperado: [$(tr '\n' ' ' <<<"$expected")]" >&2
+    exit 1
+  fi
+  notretain=$(awk '$2 != "Retain" {print $1}' <<<"$volumes")
+  if [ -n "$notretain" ]; then
+    echo "PVs do tasks-prod sem reclaimPolicy Retain: $(tr '\n' ' ' <<<"$notretain")" >&2
+    exit 1
+  fi
+  echo "PVs do tasks-prod: exatamente $expected_claims, todos com Retain"
+fi
