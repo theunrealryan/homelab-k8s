@@ -13,6 +13,7 @@ k8s/overlays/*/postgres.env
 *.key
 
 .terraform/
+infra/terraform/.helm/
 *.tfstate
 *.tfstate.*
 *.tfvars

@@ -34,4 +34,8 @@ O backup era manual (`scripts/backup.sh`), e o restore só tinha sido testado um
 - O dump fica no mesmo cluster e no mesmo disco do banco. O backup protege contra erro lógico e contra perder o volume do Postgres, mas não contra perder o notebook. A cópia externa ficou para quando houvesse destino fora dele e foi feita na [ADR 0012](0012-copia-do-backup-fora-do-cluster-com-age.md).
 - Com o notebook desligado às 21h, a rodada do dia se perde, e o alerta de 26 h avisa.
 
+O `Prune=false,Delete=false` do Argo CD só protege contra o Argo CD. A StorageClass `local-path` cria PVs com `reclaimPolicy: Delete`, então `kubectl delete pvc` ou `kubectl delete ns tasks-prod` apagaria o volume junto. Os PVs do `data-postgres-0` e do `postgres-backups` do `tasks-prod` ficam com `Retain`: o `scripts/bootstrap.sh` aplica o patch num cluster novo, depois do primeiro backup do prod (o PVC `postgres-backups` só liga a um PV quando o primeiro pod do job o usa), e o `scripts/prod-preflight.sh` falha se algum PV do `tasks-prod` estiver com `Delete`. Apagar o PVC deixa o PV em `Released`, com os dados no nó. Para ligá-lo a um PVC novo é preciso limpar o `spec.claimRef` do PV. O dev continua com `Delete`.
+
+O `Retain` não cobre `k3d cluster delete`: o PV do `local-path` vive dentro do container do nó k3d e some com ele ([ADR 0002](0002-postgres-em-statefulset-sem-operador.md)). Esse caso é o da cópia fora do cluster ([ADR 0012](0012-copia-do-backup-fora-do-cluster-com-age.md)).
+
 Reversão: remover `postgres-backup.yaml` da `k8s/base/kustomization.yaml` e voltar a rodar `scripts/backup.sh` à mão.
