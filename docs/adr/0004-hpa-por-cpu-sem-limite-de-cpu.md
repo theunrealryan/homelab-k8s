@@ -33,6 +33,7 @@ Manter o HPA por CPU e não definir limite de CPU. O request de 100m funciona co
   | Degrau até `Ready` | 29 a 47 |
 
   O degrau começa 30 s depois do início do k6, pelo aquecimento a 10 req/s. Contado do início do k6, a detecção foi de 41 a 56 s e o total, de 59 a 77 s. Entre o `SuccessfulRescale` e `PodScheduled`, o pod apareceu de 6 a 13 s depois do evento e foi agendado de 3 a 6 s depois disso. Nenhuma fase domina sozinha: a detecção foi a maior das duas primeiras em 2 réplicas, o agendamento em 3, e 1 empatou. Juntas, elas somam 23 a 41 s dos 29 a 47 s; a partida do pod, do `PodScheduled` até `Ready`, 5 a 16 s. Nessas três rodadas o p99 do k6 foi de 59 a 94 ms, sem erro, e a rodada 3 descartou 2 iterações.
+- Nessas três rodadas, o p99 do k6 ficou em 76,6, 59,1 e 93,6 ms, sem nenhuma falha (0 de 54.000 requisições em cada), e a terceira descartou 2 iterações. Os números ficaram bem abaixo das cinco rodadas de 15/12, que tiveram mediana de 351 ms.
 - Uma métrica mais próxima da carga, como requisições por segundo por pod via prometheus-adapter ou KEDA, é a alternativa quando o objetivo for medir capacidade de escala.
 
 Reversão: trocar a métrica do HPA em `k8s/overlays/prod/hpa.yaml` ou acrescentar `limits.cpu` ao Deployment em `k8s/base/api-deployment.yaml`.
