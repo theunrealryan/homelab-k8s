@@ -23,7 +23,7 @@ updates:
           - "*"
 
   - package-ecosystem: docker
-    directory: /k8s/base
+    directory: /images/postgres
     schedule:
       interval: weekly
     cooldown:
@@ -31,6 +31,19 @@ updates:
     ignore:
       - dependency-name: postgres
         update-types: ["version-update:semver-major"]
+    groups:
+      postgres-base-image:
+        patterns:
+          - "*"
+
+  - package-ecosystem: docker
+    directory: /k8s/base
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    ignore:
+      - dependency-name: ghcr.io/theunrealryan/homelab-k8s/postgres
     groups:
       kubernetes-images:
         patterns:

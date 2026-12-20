@@ -42,7 +42,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        image: ghcr.io/theunrealryan/homelab-k8s/postgres:sha-964e919@sha256:c088239cb76c11cce3c047194d0bd2b5dc6676bb27bc6170d119d8bdc5ea67d9
         env:
           POSTGRES_PASSWORD: ci
           POSTGRES_DB: tasks_test
@@ -92,14 +92,14 @@ jobs:
           curl -fsSL -o "$dir/kubeconform-linux-amd64.tar.gz" "$base/kubeconform-linux-amd64.tar.gz"
           echo "${KUBECONFORM_SHA256}  $dir/kubeconform-linux-amd64.tar.gz" | sha256sum -c -
           sudo tar xzf "$dir/kubeconform-linux-amd64.tar.gz" -C /usr/local/bin kubeconform
-      - name: One Postgres digest across the StatefulSet, the backup job, CI and the prod image policy
+      - name: One Postgres image across the StatefulSet, the backup job and CI, and a prod image policy for its repository
         run: |
-          imgs=$(grep -ho 'postgres:[^ ]*@sha256:[0-9a-f]*' k8s/base/*.yaml .github/workflows/ci.yml | sort -u)
+          imgs=$(grep -ho 'ghcr.io/[^ ]*/postgres:[^ ]*@sha256:[0-9a-f]*' k8s/base/*.yaml .github/workflows/ci.yml | sort -u)
           echo "$imgs"
           test "$(echo "$imgs" | wc -l)" -eq 1
-          policy=$(grep -ho 'library/postgres@sha256:[0-9a-f]*' infra/terraform/charts/image-policies/templates/policies.yaml)
-          echo "$policy"
-          test "${policy#*@}" = "${imgs#*@}"
+          test "${imgs%%:*}" = "ghcr.io/$GITHUB_REPOSITORY/postgres"
+          if grep -qE '^ +image: *["]?(docker\.io/|index\.docker\.io/)?(library/)?postgres[:@]' k8s/base/*.yaml .github/workflows/ci.yml; then exit 1; fi
+          grep -qF 'glob: ghcr.io/{{ .Values.repository }}/postgres@sha256:*' infra/terraform/charts/image-policies/templates/policies.yaml
       - name: kubeadm scripts pin the same ServiceMonitor CRD as the e2e job and one busybox digest
         run: |
           set -o pipefail
@@ -164,6 +164,8 @@ jobs:
             config --quiet --severity HIGH,CRITICAL --exit-code 1 --ignorefile /repo/.trivyignore.yaml /repo/infra/terraform
           docker run --rm -v "$PWD:/repo:ro" "$TRIVY_IMAGE" \
             config --quiet --severity HIGH,CRITICAL --exit-code 1 --ignorefile /repo/.trivyignore.yaml /repo/app
+          docker run --rm -v "$PWD:/repo:ro" "$TRIVY_IMAGE" \
+            config --quiet --severity HIGH,CRITICAL --exit-code 1 --ignorefile /repo/.trivyignore.yaml /repo/images
       - name: Trivy finds no secret in the repository
         run: docker run --rm -v "$PWD:/repo:ro" "$TRIVY_IMAGE" fs --quiet --scanners secret --exit-code 1 /repo
 
@@ -183,6 +185,27 @@ jobs:
       - run: terraform fmt -check -recursive
       - run: terraform init -backend=false -input=false -lockfile=readonly
       - run: terraform validate
+
+  postgres-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the Postgres image
+        run: docker build -t postgres-check images/postgres
+      - name: Trivy finds no fixed HIGH or CRITICAL vulnerability or secret in it
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+            image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 postgres-check
+      - name: It starts as UID 999 without gosu and accepts a connection
+        run: |
+          docker run -d --name pg-check -e POSTGRES_PASSWORD=ci postgres-check
+          timeout 60 bash -c 'until docker exec pg-check pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done'
+          test "$(docker exec pg-check id -u)" -eq 999
+          test "$(docker exec pg-check psql -h 127.0.0.1 -U postgres -tAc 'select 1')" = 1
+          if docker exec -u 0 pg-check sh -c 'command -v gosu || test -e /etc/ssl/private/ssl-cert-snakeoil.key'; then exit 1; fi
 
   e2e:
     needs: [app, manifests]
@@ -379,6 +402,140 @@ jobs:
             'length > 0 and all(.[]; .verificationResult.statement.predicateType == $t and (.verificationResult.statement.predicate.packages | length) > 0)' \
             sbom-verify.json
           jq -r '.[0].verificationResult.statement | "\(.predicateType) \(.predicate.packages | length) pacotes"' sbom-verify.json
+      - name: Log out of GHCR
+        if: always()
+        run: docker logout ghcr.io
+
+  postgres-image:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [e2e, terraform, postgres-check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=${{ env.BUILDKIT_IMAGE }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          tags: type=sha,format=short
+      - id: push
+        name: Push image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/postgres
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          attests: type=sbom,generator=${{ env.SBOM_SCANNER_IMAGE }}
+          provenance: mode=max
+      - name: Scan the pushed digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          docker pull "$IMAGE@$DIGEST"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+            image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE@$DIGEST"
+
+  postgres-sbom:
+    needs: postgres-image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}/postgres
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Generate the SBOM of the pushed digest
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGE }}@${{ needs.postgres-image.outputs.digest }}
+          format: spdx-json
+          output-file: postgres-sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: postgres-sbom
+          path: postgres-sbom.spdx.json
+          if-no-files-found: error
+          retention-days: 7
+
+  postgres-attest:
+    needs: [postgres-image, postgres-sbom]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}/postgres
+    steps:
+      - name: Log in to GHCR with the runner's Docker CLI
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ needs.postgres-image.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Verify the attestation like a promotion would
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.postgres-image.outputs.digest }}
+        run: gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml" --source-ref refs/heads/main
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: postgres-sbom
+      - name: Attest the SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ needs.postgres-image.outputs.digest }}
+          sbom-path: postgres-sbom.spdx.json
+          push-to-registry: false
+          create-storage-record: false
+      - name: Verify the SBOM attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.postgres-image.outputs.digest }}
+        run: |
+          version=$(jq -r '.spdxVersion' postgres-sbom.spdx.json)
+          gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml" --source-ref refs/heads/main \
+            --predicate-type "https://spdx.dev/Document/v${version#SPDX-}" --format json \
+            > postgres-sbom-verify.json
+          jq -e --arg t "https://spdx.dev/Document/v${version#SPDX-}" \
+            'length > 0 and all(.[]; .verificationResult.statement.predicateType == $t and (.verificationResult.statement.predicate.packages | length) > 0)' \
+            postgres-sbom-verify.json
+          jq -r '.[0].verificationResult.statement | "\(.predicateType) \(.predicate.packages | length) pacotes"' postgres-sbom-verify.json
       - name: Log out of GHCR
         if: always()
         run: docker logout ghcr.io

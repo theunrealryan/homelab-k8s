@@ -194,6 +194,7 @@ flowchart TB
 ├─ docs/                    # Entrega, backup e DR, observabilidade, segurança e CI, medições
 ├─ docs/adr/                # Decisões de arquitetura
 ├─ docs/runbooks/           # O que fazer quando cada alerta chega
+├─ images/postgres/         # Dockerfile da imagem do Postgres (a oficial sem o gosu nem a chave snakeoil)
 ├─ infra/terraform/         # kube-prometheus-stack, Loki, Alloy, Argo CD, cert-manager, policy-controller, alertas, Secrets, NetworkPolicies do monitoring e dashboard
 │  ├─ charts/               # Charts locais: CA do cert-manager (homelab-ca) e políticas de imagem (image-policies)
 │  ├─ values/               # Values dos charts
@@ -318,14 +319,14 @@ Três coisas envelhecem sozinhas: a pasta datada do OVA (o Ubuntu mantém poucas
 | [0011](docs/adr/0011-backup-agendado-com-restore-verificado.md) | Backup agendado com restore verificado no próprio job |
 | [0012](docs/adr/0012-copia-do-backup-fora-do-cluster-com-age.md) | Cópia do backup fora do cluster, cifrada com age, por tarefa do Windows |
 | [0013](docs/adr/0013-politica-de-orcamento-de-erro.md) | Política de orçamento de erro do prod |
-| [0014](docs/adr/0014-digest-do-postgres-fixado-na-politica-de-admissao.md) | Digest do Postgres fixado na política de admissão do prod |
+| [0014](docs/adr/0014-digest-do-postgres-fixado-na-politica-de-admissao.md) | Digest do Postgres fixado na política de admissão do prod (substituída pela 0016) |
 | [0015](docs/adr/0015-cluster-kubeadm-em-vms.md) | Cluster kubeadm em VMs do VirtualBox |
+| [0016](docs/adr/0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md) | Imagem do Postgres construída e atestada neste repositório |
 
 ## Próximos passos
 
 - Aplicar no cluster kubeadm os add-ons do Terraform e o overlay prod, que a [ADR 0015](docs/adr/0015-cluster-kubeadm-em-vms.md) deixou de fora.
 - Até 29/12/2026, conferir se a chave do `pkgs.k8s.io` foi renovada com o mesmo fingerprint. Se trocar de chave, o `up.sh` falha no preparo dos nós até o fingerprint do script ser atualizado ([ADR 0015](docs/adr/0015-cluster-kubeadm-em-vms.md)).
-- Até 15/01/2027, rever a aceitação de risco dos 12 HIGH do `postgres:18.7`. Sem imagem oficial corrigida, a imagem do Postgres passa a ser construída neste repositório ([ADR 0002](docs/adr/0002-postgres-em-statefulset-sem-operador.md) e [ADR 0014](docs/adr/0014-digest-do-postgres-fixado-na-politica-de-admissao.md)).
 
 ## Licença
 

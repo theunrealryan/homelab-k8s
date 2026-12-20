@@ -1,6 +1,6 @@
 # 0014. Digest do Postgres fixado na política de admissão
 
-Status: Aceita. Substitui a parte do Postgres da [ADR 0010](0010-verificacao-de-imagem-no-prod.md)
+Status: Substituída pela [ADR 0016](0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md). Substituiu a parte do Postgres da [ADR 0010](0010-verificacao-de-imagem-no-prod.md)
 
 Data: 2026-12-19
 
