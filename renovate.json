@@ -24,6 +24,16 @@
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: registryUrl=(?<registryUrl>\\S+))?(?: versioning=(?<versioning>\\S+))?\\n[^\\n]*?(?<currentValue>v?\\d+\\.\\d+\\.\\d+[\\w.+-]*)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?"
       ]
+    },
+    {
+      "customType": "regex",
+      "description": "Image tag plus digest in Helm values files. Each one has a '# renovate:' comment on the line above.",
+      "managerFilePatterns": [
+        "/^infra/terraform/values/[^/]+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: registryUrl=(?<registryUrl>\\S+))?(?: versioning=(?<versioning>\\S+))?\\n\\s*version: (?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ]
     }
   ],
   "packageRules": [
