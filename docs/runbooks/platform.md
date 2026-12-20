@@ -8,7 +8,7 @@ kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab --tail=20
 
 ## PodStuckCreateContainerError
 
-Um container está em `CreateContainerError` há 10 min. O caso visto neste cluster é o reinício do host ou do k3d: o containerd guarda o nome do container antigo e o novo falha com "failed to reserve container name".
+Um container, comum ou init, está em `CreateContainerError` há 10 min. O caso visto neste cluster é o reinício do host ou do k3d: o containerd guarda o nome do container antigo e o novo falha com "failed to reserve container name".
 
 ```bash
 bash scripts/post-reboot.sh
