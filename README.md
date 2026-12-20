@@ -266,7 +266,7 @@ bash scripts/bootstrap.sh
 
 O script faz, em ordem: cria o cluster com `cluster/k3d.yaml`, aplica os namespaces `tasks-dev` e `tasks-prod`, roda `terraform init`, `plan` e `apply`, aplica o overlay dev (que puxa do GHCR a mesma imagem fixada no prod), cria o papel de backup, roda o smoke do dev em HTTPS, grava 3 tarefas no dev, roda um job a partir do CronJob de backup (que restaura o próprio dump e confere a contagem), tira um dump com o `backup.sh`, apaga as tarefas, restaura com o `restore.sh`, confere que a contagem voltou e roda o smoke de novo, confere com o `prod-preflight.sh` que a política de admissão aceita o Postgres da revisão, sincroniza o prod pelo Argo CD no SHA de `origin/main` (ou `SYNC_REVISION`), espera o sync terminar, cria o papel de backup do prod e roda o smoke do prod. O certificado da CA usado pelo smoke fica num diretório temporário.
 
-O workflow `bootstrap` roda esse script num runner vazio do GitHub toda segunda-feira às 09h UTC, sob demanda e em todo PR. Em PR, o job `changes` só libera o job pesado `from-scratch` quando o PR muda `cluster/`, `infra/terraform/`, `k8s/`, `scripts/` ou o próprio workflow; a execução agendada e a manual rodam sempre. O `from-scratch` ainda não está nas regras da `main`, então não bloqueia o merge; passa a bloquear quando entrar. Na primeira execução, o script terminou em 232 s: 31 s para o cluster, 123 s de Terraform (33 recursos), 37 s do dev e 41 s do sync e do smoke do prod.
+O workflow `bootstrap` roda esse script num runner vazio do GitHub toda segunda-feira às 09h UTC, sob demanda e em todo PR. Em PR, o job `changes` só libera o job pesado `from-scratch` quando o PR muda `cluster/k3d.yaml`, `infra/terraform/`, `k8s/`, `scripts/` ou o próprio workflow; a execução agendada e a manual rodam sempre. O `from-scratch` ainda não está nas regras da `main`, então não bloqueia o merge; passa a bloquear quando entrar. Na primeira execução, o script terminou em 232 s: 31 s para o cluster, 123 s de Terraform (33 recursos), 37 s do dev e 41 s do sync e do smoke do prod.
 
 Os namespaces da aplicação vêm antes do Terraform porque ele grava o Secret `postgres` dentro deles e cria as Roles do Argo CD no `tasks-prod`. O Terraform também instala o Argo CD com o Application `tasks-prod`, sem sync automático: o prod só sobe no primeiro sync (ver [Argo CD](#argo-cd)). O Terraform vem antes do overlay porque o overlay inclui um `ServiceMonitor`, que depende das CRDs do Prometheus Operator.
 
@@ -315,10 +315,12 @@ O Terraform ocupa 347 dos 552 s. O dump do prod tinha 0 tarefas, então o restor
 
 Um segundo cluster, com o mesmo overlay dev, em duas VMs do VirtualBox instaladas com kubeadm: `kcp` (control plane) e `kw1` (worker), com Calico, local-path e Traefik. Ele não substitui o k3d, que segue como o cluster do repositório. A decisão e as medições estão na [ADR 0015](docs/adr/0015-cluster-kubeadm-em-vms.md).
 
-Pré-requisitos, além do kubectl e do Helm:
+Pré-requisitos:
 
-- VirtualBox com o adaptador host-only `VirtualBox Host-Only Ethernet Adapter` em 192.168.56.1.
-- Cerca de 5 GiB de RAM livre e cerca de 11 GB de disco (mais 578 MB do OVA em cache, em `~/.cache/homelab-kubeadm`).
+- Windows 11 com Git Bash e VirtualBox 7.1.x. Os scripts recusam rodar fora do Git Bash.
+- No `PATH`: `ssh`, `ssh-keygen`, `curl`, `openssl`, `sha256sum`, `kubectl`, `helm`, `python`, `awk`, `sed` e `cygpath` (o Git Bash traz a maioria). O `VBoxManage` é achado em `C:\Program Files\Oracle\VirtualBox` ou pela variável `VBOXMANAGE`.
+- O adaptador host-only `VirtualBox Host-Only Ethernet Adapter` com o IP 192.168.56.1.
+- Cerca de 6 GiB de RAM livre (abaixo disso o worker usa 2048 MiB em vez de 2560) e cerca de 11 GB de disco, mais 578 MB do OVA em cache.
 - As portas 2222, 2223 e 8000 do `127.0.0.1` livres.
 
 ```bash
@@ -326,7 +328,27 @@ bash cluster/kubeadm/up.sh
 bash cluster/kubeadm/down.sh
 ```
 
-O `up.sh` baixa o OVA do Ubuntu 24.04 na primeira vez, sobe as VMs, instala o cluster, aplica o overlay dev, roda o smoke contra `http://192.168.56.11:30080` e testa a NetworkPolicy. No fim ele imprime o caminho do kubeconfig, que fica em `cluster/kubeadm/.work/kubeconfig` (ignorado pelo Git). Use sempre `kubectl --kubeconfig cluster/kubeadm/.work/kubeconfig ...`, para não tocar no contexto do k3d. O ciclo completo leva cerca de 9 minutos. O `down.sh` remove as VMs.
+O `up.sh` baixa o OVA do Ubuntu 24.04 na primeira vez, sobe as VMs, instala o cluster, aplica o overlay dev, roda o smoke contra `http://192.168.56.11:30080` e testa um caminho negado e um permitido da NetworkPolicy. No fim ele imprime o caminho do kubeconfig, que fica em `cluster/kubeadm/.work/kubeconfig` (ignorado pelo Git). Use sempre `kubectl --kubeconfig cluster/kubeadm/.work/kubeconfig ...`, para não tocar no contexto do k3d. O ciclo completo leva cerca de 8 minutos. O `down.sh` remove as VMs, mas só as que o `up.sh` criou (as VMs levam a marca `homelab/kubeadm` nos dados extras do VirtualBox).
+
+Depois de reiniciar o host, as VMs não sobem sozinhas. `VBoxManage startvm kcp --type headless` e o mesmo para `kw1` as religam, e os nós voltam Ready sem outro passo, cerca de 45 s depois do `startvm` (medido na [ADR 0015](docs/adr/0015-cluster-kubeadm-em-vms.md#consequências)). O `prep-node.sh` desativa o cloud-init depois do provisionamento, então o reinício não procura a seed nem muda as chaves de host SSH. Se uma VM travar no boot (acontece com o VirtualBox sobre a WHP), desligue-a com `VBoxManage controlvm <vm> poweroff` e inicie de novo. Se o cluster não voltar, rode `down.sh` e `up.sh`.
+
+Variáveis de ambiente:
+
+| Variável | Padrão | Quando trocar |
+| --- | --- | --- |
+| `KUBEADM_CACHE` | `~/.cache/homelab-kubeadm` | Guardar o OVA em outro disco |
+| `K8S_VERSION` | `1.35.12` | Subir outra versão do Kubernetes (`x.y.z`) |
+| `CONTAINERD_VERSION` | `2.2.1-0ubuntu1~24.04.4` | O Ubuntu trocou o pacote em `noble-updates` e o pin deixou de existir |
+| `OVA_BASE` | `https://cloud-images.ubuntu.com/noble/20261215` | A pasta datada saiu do servidor do Ubuntu |
+| `OVA_SHA256` | SHA-256 do OVA dessa pasta | Sempre junto com `OVA_BASE` |
+| `VM_CPUS` | `1` | Repetir o teste com 2 vCPU (ver ADR) |
+| `HOSTONLY_ADAPTER` | `VirtualBox Host-Only Ethernet Adapter` | O adaptador tem outro nome (precisa estar em 192.168.56.1) |
+| `CP_MEMORY_MIB` | `2560` | Mais ou menos memória no control plane |
+| `WORKER_MEMORY_MIB` | 2560, ou 2048 com menos de 6 GiB livres | Forçar um valor |
+| `VBOXMANAGE` | achado no `PATH` ou em `C:\Program Files\Oracle\VirtualBox` | Instalação em outro lugar |
+| `NETPOL_PROBE_IMAGE` | `busybox:1.37@sha256:...` | Outra imagem de teste (precisa de digest) |
+
+Três coisas envelhecem sozinhas: a pasta datada do OVA (o Ubuntu mantém poucas), o pin do containerd (o Ubuntu substitui o pacote) e a chave do `pkgs.k8s.io`, que expira em 29/12/2026. O `up.sh` falha nesses casos, e as variáveis acima trocam os valores. Os certificados do cluster valem 1 ano; para renová-los, recrie o cluster com `down.sh` e `up.sh` ou rode `kubeadm certs renew all` no `kcp`. O job `manifests` do CI confere que o `up.sh` e o `ci.yml` fixam a mesma CRD do ServiceMonitor.
 
 ## Promover de dev para prod
 
@@ -711,7 +733,7 @@ Limites conhecidos: a API não tem autenticação, e o Grafana continua em HTTP.
 | `manifests` | Renderiza os dois overlays e valida com kubeconform (inclui o schema do `ServiceMonitor`); confere o label de verificação de imagem no namespace do prod e que o StatefulSet, o CronJob de backup e o serviço do CI usam a mesma imagem do Postgres. Também roda `promtool check rules` e os testes de regras de `tests/prometheus/` ([SLOs](#slos)), e o health check em Lua do PVC no CLI do Argo CD contra os manifestos de `tests/argocd-health/` e compara o status com o prefixo de cada arquivo. O shellcheck, fixado por digest, roda em todos os `.sh` versionados com `--severity=warning`, então só aviso ou erro reprova o job. O Trivy, na mesma imagem fixada por digest do scan da imagem, procura configuração insegura HIGH ou CRITICAL nos dois overlays renderizados, no `infra/terraform` e no Dockerfile da API, e segredos no repositório; qualquer achado reprova o job. As exceções ficam em `.trivyignore.yaml`, cada uma presa ao arquivo onde aparece e com validade até 14/06/2027, quando o achado volta a reprovar o job: o `KSV-0109` no ConfigMap do initdb dos dois overlays, que casa com a palavra `PASSWORD` do `CREATE ROLE`, e o `KUBE-0002` no `platform-internet-egress.tf`, a única saída para `0.0.0.0/0` (TCP 443, sem faixas privadas). O motivo de cada uma está no arquivo. A exceção vale para o arquivo todo: outro ConfigMap com `PASSWORD` nos overlays, ou outra saída para `0.0.0.0/0` naquele `.tf`, também passaria até a validade. O Dependabot atualiza os manifests, mas não o `services` do workflow; quando ele sobe a imagem do `k8s/base`, este passo falha até o `ci.yml` acompanhar. O PR que atualiza o digest da base Python também nasce vermelho: o passo que compara a base do `app/Dockerfile` com a do alert-sink exige o mesmo digest em `infra/terraform/variables.tf` |
 | `terraform` | `fmt -check`, `init -backend=false -lockfile=readonly` e `validate`; um provider ou hash que falte no `.terraform.lock.hcl` reprova o job em vez de mudar o arquivo |
 | `e2e` | Cria o cluster com o mesmo `cluster/k3d.yaml`, importa a imagem, aplica o overlay dev sem o component de TLS (o e2e fica em HTTP, sem cert-manager), roda o `smoke.sh` e depois 30 s de carga a 50 req/s com k6 (`loadtest/ci.js`), tudo pelo Traefik. O job falha se mais de 1% das requisições der erro ou se o k6 descartar iterações; a latência sai no log só como informação |
-| `bootstrap` (workflow separado) | Toda segunda-feira às 09h UTC, sob demanda e em todo PR. Em PR, o job `changes` só libera o job `from-scratch` se o PR muda `cluster/`, `infra/terraform/`, `k8s/`, `scripts/` ou o workflow. O `from-scratch` sobe tudo do zero num runner vazio com o `bootstrap.sh` e falha se o sync do prod ou um dos smokes falhar; em falha, imprime pods, o Application e os eventos. Ainda não é check obrigatório da `main`; vira bloqueante quando entrar nas regras |
+| `bootstrap` (workflow separado) | Toda segunda-feira às 09h UTC, sob demanda e em todo PR. Em PR, o job `changes` só libera o job `from-scratch` se o PR muda `cluster/k3d.yaml`, `infra/terraform/`, `k8s/`, `scripts/` ou o workflow. O `from-scratch` sobe tudo do zero num runner vazio com o `bootstrap.sh` e falha se o sync do prod ou um dos smokes falhar; em falha, imprime pods, o Application e os eventos. Ainda não é check obrigatório da `main`; vira bloqueante quando entrar nas regras |
 | `image` | Só na `main`: build e push no GHCR com a tag `sha-<SHA>` e SBOM, depois scan com Trivy do digest que foi publicado. Sem permissão de OIDC. O build não usa o cache do Actions: o conteúdo do cache não é assinado nem verificado, e qualquer job da `main` grava no escopo que o build leria. Uma camada vinda do cache entraria na imagem atestada sem o `RUN` rodar de novo |
 | `attest` | Só depois do `image` passar: atestado de proveniência do digest escaneado e `gh attestation verify` com o mesmo repositório e workflow que a promoção confere. Uma imagem reprovada no scan fica no GHCR sem atestado, e o policy-controller do prod a recusa. O SBOM chega como artefato do job `sbom` e é atestado aqui. Com `id-token: write` rodam só actions do próprio GitHub (`actions/attest` e `actions/download-artifact`) e ferramentas que já vêm no runner: `docker login` para o GHCR, `gh` e `jq` |
 | `sbom` | Gera o SBOM SPDX do digest publicado com o `anchore/sbom-action`, só com `packages: read`. Fica fora do `attest`, porque a identidade OIDC desse job é a que o policy-controller aceita |
