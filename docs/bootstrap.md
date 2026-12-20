@@ -1,0 +1,39 @@
+# Pré-requisitos e subida do zero
+
+[Voltar ao README](../README.md)
+
+## Pré-requisitos
+
+| Ferramenta | Versão usada |
+| --- | --- |
+| Docker (Desktop ou Engine) | 29.1 |
+| k3d | 5.9.0 |
+| kubectl | 1.34.1 (com Kustomize 5.7.1 embutido); o K3s do `cluster/k3d.yaml` é o v1.35.5, uma minor acima, dentro da diferença que o kubectl aceita |
+| Terraform | 1.17 |
+| curl e jq | para o `smoke.sh` |
+| GitHub CLI (`gh`) | 2.105, autenticado, para o `gh attestation verify` do `prod-preflight.sh` |
+| k6 | 2.4, só para os testes de carga |
+
+O cluster usa as portas 8080, 8443 e 6550 do `127.0.0.1` e cerca de 5 GiB de memória (ver [Consumo medido](medicoes.md#consumo-medido)). O Terraform baixa os charts da internet. No Windows os comandos abaixo rodam no Git Bash.
+
+## Subir do zero
+
+```bash
+bash scripts/bootstrap.sh
+```
+
+O script faz, em ordem: cria o cluster com `cluster/k3d.yaml`, aplica os namespaces `tasks-dev` e `tasks-prod`, roda `terraform init`, `plan` e `apply`, roda o `plan` de novo com `-detailed-exitcode` para provar que o Terraform é idempotente, aplica o overlay dev (que puxa do GHCR a mesma imagem fixada no prod), cria o papel de backup, roda o smoke do dev em HTTPS, grava 3 tarefas no dev, roda um job a partir do CronJob de backup (que restaura o próprio dump e confere a contagem), tira um dump com o `backup.sh`, apaga as tarefas, restaura com o `restore.sh`, confere que a contagem voltou e roda o smoke de novo, confere com o `prod-preflight.sh` que a política de admissão aceita o Postgres da revisão e que o atestado dele passa no `gh attestation verify`, sincroniza o prod pelo Argo CD no SHA de `origin/main` (ou `SYNC_REVISION`), espera o sync terminar, cria o papel de backup do prod, roda um job de backup do prod, muda os PVs do `data-postgres-0` e do `postgres-backups` para `reclaimPolicy: Retain` (a `local-path` os cria com `Delete`), roda o `prod-preflight.sh` de novo exigindo que esses dois sejam os únicos PVs do `tasks-prod` e que ambos estejam com `Retain`, e roda o smoke do prod. O certificado da CA usado pelo smoke fica num diretório temporário.
+
+O workflow `bootstrap` roda esse script num runner vazio do GitHub em todo PR, sob demanda e pelo cron `0 9 * * 1` (segunda-feira, 09h UTC). O cron entrou na `main` em 14/12/2026, depois das 09h UTC dessa segunda, então a primeira execução agendada é a de 21/12/2026: até 20/12/2026 (20:55 UTC), as 83 execuções do workflow vieram todas de PR. Em PR, o job `changes` só libera o job pesado `from-scratch` quando o PR muda `cluster/k3d.yaml`, `infra/terraform/`, `k8s/`, `scripts/` ou o próprio workflow; a execução agendada e a manual rodam sempre. O `from-scratch` ainda não está nas regras da `main`, então não bloqueia o merge; passa a bloquear quando entrar. Na primeira execução, o script terminou em 232 s: 31 s para o cluster, 123 s de Terraform (33 recursos), 37 s do dev e 41 s do sync e do smoke do prod.
+
+Os namespaces da aplicação vêm antes do Terraform porque ele grava o Secret `postgres` dentro deles e cria as Roles do Argo CD no `tasks-prod`. O Terraform também instala o Argo CD com o Application `tasks-prod`, sem sync automático: o prod só sobe no primeiro sync (ver [Argo CD](entrega.md#argo-cd)). O Terraform vem antes do overlay porque o overlay inclui um `ServiceMonitor`, que depende das CRDs do Prometheus Operator.
+
+Os hosts `*.localhost` resolvem para `127.0.0.1` em navegadores e no curl. O `smoke.sh` não depende disso: com o certificado da CA ele usa `--resolve`, e sem ele manda o host no cabeçalho `Host`.
+
+Para destruir tudo:
+
+```bash
+k3d cluster delete homelab
+rm -f infra/terraform/terraform.tfstate*
+certutil -user -delstore Root "homelab local CA"
+```
