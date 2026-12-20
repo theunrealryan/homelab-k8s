@@ -25,7 +25,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: postgres
-          image: ghcr.io/theunrealryan/homelab-k8s/postgres:sha-964e919@sha256:c088239cb76c11cce3c047194d0bd2b5dc6676bb27bc6170d119d8bdc5ea67d9
+          image: ghcr.io/theunrealryan/homelab-k8s/postgres:sha-40f4b71@sha256:811823c9d4b637bbb5e3023ec51f35cc129f61e4e53585e2d7f938d95404116e
           ports:
             - name: postgres
               containerPort: 5432

@@ -26,7 +26,7 @@ O glob `postgres@sha256:*` admitiria qualquer digest já publicado de `library/p
 
 O digest do Postgres aparece em quatro arquivos, e um bump mexe nos quatro: `k8s/base/postgres-statefulset.yaml`, `k8s/base/postgres-backup.yaml`, o serviço do job `app` em `.github/workflows/ci.yml` e a `postgres-official` em `infra/terraform/charts/image-policies/templates/policies.yaml`.
 
-O job `manifests` do CI (`.github/workflows/ci.yml`, passo "One Postgres digest across the StatefulSet, the backup job, CI and the prod image policy") falha se os quatro digests não forem o mesmo.
+O job `manifests` do CI (`.github/workflows/ci.yml`, passo "One Postgres digest across the StatefulSet, the backup job, CI and the prod image policy"; nome atual do passo: One Postgres image across…) falha se os quatro digests não forem o mesmo.
 
 A ordem do bump é fixa: o `terraform apply` da política vem antes do sync do prod no Argo CD. O StatefulSet apaga o `postgres-0` antes de criar o novo, e com a política ainda no digest antigo o pod novo seria barrado na admissão. O `scripts/prod-preflight.sh <SHA>` lê o digest do StatefulSet e do CronJob de backup nessa revisão, compara com o padrão da `ClusterImagePolicy` `postgres-official` no cluster e sai com 1 se a política ainda não o aceita.
 
