@@ -18,7 +18,9 @@ cache="${KUBEADM_CACHE:-$HOME/.cache/homelab-kubeadm}"
 k8s_version="${K8S_VERSION:-1.35.12}"
 [[ "$k8s_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "K8S_VERSION inválida: $k8s_version" >&2; exit 1; }
 k8s_minor="${k8s_version%.*}"
-k8s_key_fingerprint=DE15B14486CD377B9E876E1A234654DA9A296436
+k8s_key_fingerprint="${K8S_KEY_FINGERPRINT:-DE15B14486CD377B9E876E1A234654DA9A296436}"
+[[ "$k8s_key_fingerprint" =~ ^[0-9A-F]{40}$ ]] || { echo "K8S_KEY_FINGERPRINT inválido: use 40 dígitos hexadecimais maiúsculos, sem espaços" >&2; exit 1; }
+k8s_key_url="https://pkgs.k8s.io/core:/stable:/v${k8s_minor}/deb/Release.key"
 containerd_version="${CONTAINERD_VERSION:-2.2.1-0ubuntu1~24.04.4}"
 pod_cidr=10.244.0.0/16
 hostonly_cidr=192.168.56.0/24
@@ -104,9 +106,33 @@ for candidate in python python3; do
   fi
 done
 [ -n "$python_bin" ] || die "python não encontrado"
-for tool in ssh ssh-keygen curl openssl kubectl helm sha256sum awk sed tr stat grep cygpath; do
+for tool in ssh ssh-keygen curl openssl gpg kubectl helm sha256sum awk sed tr stat grep cygpath; do
   command -v "$tool" >/dev/null 2>&1 || die "ferramenta ausente: $tool"
 done
+
+check_k8s_key() {
+  local keyfile info pubs fpr expires now
+  keyfile=$(mktemp)
+  if ! curl -fsSL --retry 3 -o "$(wp "$keyfile")" "$k8s_key_url"; then
+    rm -f "$keyfile"
+    die "não consegui baixar a chave do pkgs.k8s.io: $k8s_key_url"
+  fi
+  info=$(gpg --show-keys --with-colons "$(wp "$keyfile")" 2>/dev/null) || info=""
+  rm -f "$keyfile"
+  pubs=$(grep -c '^pub:' <<<"$info") || true
+  [ "$pubs" -eq 1 ] || die "a chave de $k8s_key_url deveria ter 1 chave pública e tem $pubs"
+  fpr=$(awk -F: '/^fpr:/ {print $10; exit}' <<<"$info")
+  [ "$fpr" = "$k8s_key_fingerprint" ] || die "o fingerprint da chave do pkgs.k8s.io v$k8s_minor é $fpr e o esperado é $k8s_key_fingerprint; confira a troca de chave e ajuste K8S_KEY_FINGERPRINT"
+  expires=$(awk -F: '/^pub:/ {print $7; exit}' <<<"$info")
+  if [ -n "$expires" ]; then
+    now=$(date +%s)
+    [ "$expires" -gt $((now + 3600)) ] || die "a chave do pkgs.k8s.io v$k8s_minor expirou ou expira em menos de 1 h ($(date -u -d "@$expires" '+%Y-%m-%d %H:%M UTC')); o apt dos nós recusaria o repositório"
+    if [ "$expires" -lt $((now + 2592000)) ]; then
+      echo "aviso: a chave do pkgs.k8s.io v$k8s_minor expira em $(date -u -d "@$expires" '+%Y-%m-%d %H:%M UTC')" >&2
+    fi
+  fi
+}
+check_k8s_key
 
 for vm in "$cp_name" "$w_name"; do
   if vm_exists "$vm"; then
@@ -207,6 +233,8 @@ create_vm() {
   vbm import "$(wp "$ova")" --vsys 0 --vmname "$name" --cpus "$vm_cpus" --memory "$mem" >/dev/null
   vbm setextradata "$name" homelab/kubeadm 1
   dir=$(vbm showvminfo "$name" --machinereadable | sed -n 's/^CfgFile="\(.*\)"$/\1/p' | sed 's/\\\\/\\/g; s/\\[^\\]*$//')
+  [ -n "$dir" ] || die "não achei a pasta da VM $name"
+  printf '1\n' >"$(cygpath -u "$dir")/.homelab-kubeadm" || die "não consegui gravar a marca na pasta da VM $name"
   disk=$(vbm showvminfo "$name" --machinereadable | sed -n 's/^"SCSI-0-0"="\(.*\)"$/\1/p' | sed 's/\\\\/\\/g')
   vbm clonemedium disk "$disk" "$dir\\root.vdi" --format VDI >/dev/null
   vbm modifymedium disk "$dir\\root.vdi" --resize 20480 >/dev/null
@@ -311,11 +339,11 @@ fi
 sed -e "s|@NODE_IP@|$cp_ip|g" -e "s|@HOSTNAME@|$cp_name|g" -e "s|@K8S_VERSION@|$k8s_version|g" -e "s|@POD_CIDR@|$pod_cidr|g" -e "$preflight_expr" \
   "$here/kubeadm-config.tpl" | node_ssh "$cp_port" "cat >/tmp/kubeadm-config.yaml"
 token_lines='token'
-node_ssh "$cp_port" "sudo kubeadm init --config /tmp/kubeadm-config.yaml" >"$work/kubeadm-init.log" 2>&1 || {
-  grep -viE -e "$token_lines" "$work/kubeadm-init.log" | tail -40 >&2
+if ! node_ssh "$cp_port" "sudo kubeadm init --config /tmp/kubeadm-config.yaml" 2>&1 | sed -E "/$token_lines/Id" >"$work/kubeadm-init.log"; then
+  tail -40 "$work/kubeadm-init.log" >&2
   die "kubeadm init falhou; log em $work/kubeadm-init.log"
-}
-sed -i -E "/$token_lines/Id" "$work/kubeadm-init.log"
+fi
+node_ssh "$cp_port" "sudo kubeadm token list | awk 'NR>1 {print \$1}' | xargs -r -n1 sudo kubeadm token delete" >/dev/null || die "não consegui apagar o token do init"
 (umask 077; node_ssh "$cp_port" "sudo cat /etc/kubernetes/admin.conf" >"$kubeconfig")
 
 step "calico $calico_version"
@@ -336,11 +364,16 @@ grep -q "cidr=$hostonly_cidr" "$calico" || die "ajuste da autodetecção do Cali
 retry kc apply -f "$(wp "$calico")" >/dev/null
 
 step "join do worker"
-join=$(node_ssh "$cp_port" "sudo kubeadm token create --print-join-command")
-node_ssh "$w_port" "sudo $join" >"$work/kubeadm-join.log" 2>&1 || {
+join=$(node_ssh "$cp_port" "sudo kubeadm token create --ttl 10m --print-join-command")
+join_token=$(sed -n 's/.*--token \([^ ]*\).*/\1/p' <<<"$join")
+[[ "$join_token" =~ ^[a-z0-9]{6}\.[a-z0-9]{16}$ ]] || die "não reconheci o token no comando de join"
+join_ok=1
+node_ssh "$w_port" "sudo $join" 2>&1 | sed -E "/$token_lines/Id" >"$work/kubeadm-join.log" || join_ok=0
+node_ssh "$cp_port" "sudo kubeadm token delete $join_token" >/dev/null || echo "aviso: não consegui apagar o token do join; ele expira em 10 min" >&2
+if [ "$join_ok" -eq 0 ]; then
   tail -40 "$work/kubeadm-join.log" >&2
   die "kubeadm join falhou; log em $work/kubeadm-join.log"
-}
+fi
 kc wait --for=condition=Ready node --all --timeout=600s
 kc get nodes -o wide
 ready_at=$(( $(date +%s) - start ))
