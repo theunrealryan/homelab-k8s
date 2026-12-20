@@ -50,7 +50,7 @@ jobs:
           fi
   from-scratch:
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.run == 'true'
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
