@@ -1,4 +1,3 @@
-# touched without a Chart.yaml bump
 apiVersion: policy.sigstore.dev/v1beta1
 kind: ClusterImagePolicy
 metadata:
