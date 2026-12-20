@@ -43,7 +43,7 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if printf '%s\n' "$files" | grep -qE '^(\.github/workflows/bootstrap\.yml|scripts/|cluster/|infra/terraform/|k8s/)'; then
+          if printf '%s\n' "$files" | grep -qE '^(\.github/workflows/bootstrap\.yml|scripts/|cluster/k3d\.yaml|infra/terraform/|k8s/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
