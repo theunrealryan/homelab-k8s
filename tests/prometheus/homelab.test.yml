@@ -192,6 +192,25 @@ tests:
               summary: "tasks-prod/postgres-0 preso em CreateContainerError; rodar scripts/post-reboot.sh"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#podstuckcreatecontainererror"
 
+  - name: init container preso em CreateContainerError por 10 min alerta
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_init_container_status_waiting_reason{namespace="tasks-prod", pod="postgres-0", container="init-permissions", reason="CreateContainerError"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: PodStuckCreateContainerError
+      - eval_time: 11m
+        alertname: PodStuckCreateContainerError
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: tasks-prod
+              pod: postgres-0
+            exp_annotations:
+              summary: "tasks-prod/postgres-0 preso em CreateContainerError; rodar scripts/post-reboot.sh"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#podstuckcreatecontainererror"
+
   - name: dump fora do notebook com 26 h não alerta; com mais de 26 h por 10 min alerta só o namespace atrasado, mesmo com a tarefa rodando
     interval: 1m
     input_series:

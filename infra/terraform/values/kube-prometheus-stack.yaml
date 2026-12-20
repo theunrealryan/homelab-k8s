@@ -163,7 +163,10 @@ additionalPrometheusRulesMap:
       - name: pods
         rules:
           - alert: PodStuckCreateContainerError
-            expr: max by (namespace, pod) (kube_pod_container_status_waiting_reason{reason="CreateContainerError"}) == 1
+            expr: |
+              (max by (namespace, pod) (kube_pod_container_status_waiting_reason{reason="CreateContainerError"}) == 1)
+              or
+              (max by (namespace, pod) (kube_pod_init_container_status_waiting_reason{reason="CreateContainerError"}) == 1)
             for: 10m
             labels:
               severity: warning
