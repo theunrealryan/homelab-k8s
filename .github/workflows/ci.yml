@@ -109,6 +109,7 @@ jobs:
         run: |
           imgs=$(grep -ho 'python:[^ "]*@sha256:[0-9a-f]*' app/Dockerfile infra/terraform/variables.tf | sort -u)
           echo "$imgs"
+          test "$(grep -l 'python:[^ "]*@sha256:[0-9a-f]*' app/Dockerfile infra/terraform/variables.tf | wc -l)" -eq 2
           test "$(echo "$imgs" | wc -l)" -eq 1
       - name: Dev and prod pin the same API image
         run: |
@@ -124,6 +125,7 @@ jobs:
         run: bash tests/argocd-health/run.sh
       - name: Render and validate overlays
         run: |
+          set -o pipefail
           for env in dev prod; do
             kubectl kustomize "k8s/overlays/$env" | kubeconform -strict -summary \
               -kubernetes-version 1.35.0 \
