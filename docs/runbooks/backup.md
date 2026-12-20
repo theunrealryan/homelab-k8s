@@ -93,7 +93,7 @@ kubectl get pvc -n tasks-prod --context k3d-homelab
 kubectl get pv --context k3d-homelab -o custom-columns=PV:.metadata.name,FASE:.status.phase,PVC:.spec.claimRef.name,TAMANHO:.spec.capacity.storage,CLASSE:.spec.storageClassName
 ```
 
-Se o `kubectl get pvc` já mostra um PVC novo e vazio com o mesmo nome (o StatefulSet ou o Argo CD o recriam), apague-o: ele aponta para outro PV ou para nenhum. Escolha o PV `Released` que era do PVC apagado, limpe o `claimRef` e crie o PVC apontando para ele, com o nome, o tamanho e a classe que a última consulta mostra:
+Se o `kubectl get pvc` já mostra um PVC novo e vazio com o mesmo nome (o StatefulSet ou um sync manual do Argo CD o recriam), apague-o: ele aponta para outro PV ou para nenhum. Escolha o PV `Released` que era do PVC apagado, limpe o `claimRef` e crie o PVC apontando para ele, com o nome, o tamanho e a classe que a última consulta mostra:
 
 ```bash
 kubectl patch pv <PV> --context k3d-homelab --type json -p '[{"op":"remove","path":"/spec/claimRef"}]'
@@ -110,12 +110,13 @@ spec:
     requests:
       storage: <TAMANHO>
 YAML
-kubectl get pv <PV> --context k3d-homelab -o jsonpath='{.status.phase} {.spec.claimRef.name}{"\n"}'
+kubectl wait --for=jsonpath='{.status.phase}'=Bound pv/<PV> --timeout=60s --context k3d-homelab
 ```
 
 O PV volta a `Bound`. Para o `postgres-backups`, o PVC acima basta. Para o `data-postgres-0`, volte o StatefulSet a uma réplica e confira:
 
 ```bash
 kubectl scale statefulset postgres -n tasks-prod --replicas=1 --context k3d-homelab
+kubectl rollout status statefulset/postgres -n tasks-prod --context k3d-homelab
 bash scripts/prod-preflight.sh <REVISÃO> k3d-homelab data-postgres-0,postgres-backups
 ```
