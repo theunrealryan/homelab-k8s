@@ -82,3 +82,40 @@ kubectl get ds kube-prometheus-stack-prometheus-node-exporter -n node-exporter -
 | Arquivo ausente | Cluster recriado, porque o arquivo vive no container do nó, ou nenhuma rodada sem falhas desde a subida | Rodar a tarefa à mão |
 | `node_textfile_scrape_error` igual a 1 na linha com `nodename="k3d-homelab-server-0"` | Arquivo malformado ou sem permissão de leitura | Apagar o arquivo e rodar a tarefa |
 | Arquivo presente, erro igual a 0 e nenhum `--collector.textfile.directory` nos args | O DaemonSet perdeu o flag ou o mount | `terraform -chdir=infra/terraform plan` e aplicar |
+
+## PVC do prod apagado
+
+Os PVs do `data-postgres-0` e do `postgres-backups` do `tasks-prod` têm `reclaimPolicy: Retain` ([ADR 0011](../adr/0011-backup-agendado-com-restore-verificado.md)). Se alguém apaga o PVC, o PV fica `Released` com os dados no nó, e só aceita um PVC novo depois que o `spec.claimRef` é limpo. Para o `data-postgres-0`, o StatefulSet cria um PVC vazio com esse nome assim que o pod volta, então a primeira ação é pará-lo e listar o que existe:
+
+```bash
+kubectl scale statefulset postgres -n tasks-prod --replicas=0 --context k3d-homelab
+kubectl get pvc -n tasks-prod --context k3d-homelab
+kubectl get pv --context k3d-homelab -o custom-columns=PV:.metadata.name,FASE:.status.phase,PVC:.spec.claimRef.name,TAMANHO:.spec.capacity.storage,CLASSE:.spec.storageClassName
+```
+
+Se o `kubectl get pvc` já mostra um PVC novo e vazio com o mesmo nome (o StatefulSet ou o Argo CD o recriam), apague-o: ele aponta para outro PV ou para nenhum. Escolha o PV `Released` que era do PVC apagado, limpe o `claimRef` e crie o PVC apontando para ele, com o nome, o tamanho e a classe que a última consulta mostra:
+
+```bash
+kubectl patch pv <PV> --context k3d-homelab --type json -p '[{"op":"remove","path":"/spec/claimRef"}]'
+kubectl apply -n tasks-prod --context k3d-homelab -f - <<'YAML'
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: <PVC>
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: <CLASSE>
+  volumeName: <PV>
+  resources:
+    requests:
+      storage: <TAMANHO>
+YAML
+kubectl get pv <PV> --context k3d-homelab -o jsonpath='{.status.phase} {.spec.claimRef.name}{"\n"}'
+```
+
+O PV volta a `Bound`. Para o `postgres-backups`, o PVC acima basta. Para o `data-postgres-0`, volte o StatefulSet a uma réplica e confira:
+
+```bash
+kubectl scale statefulset postgres -n tasks-prod --replicas=1 --context k3d-homelab
+bash scripts/prod-preflight.sh <REVISÃO> k3d-homelab data-postgres-0,postgres-backups
+```
