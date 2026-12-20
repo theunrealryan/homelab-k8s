@@ -71,6 +71,7 @@ jobs:
           sudo install -m 0755 "$dir/k3d-linux-amd64" /usr/local/bin/k3d
       - name: Bring everything up from an empty runner
         env:
+          GH_TOKEN: ${{ github.token }}
           SYNC_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
         run: bash scripts/bootstrap.sh
       - name: Cluster state on failure
