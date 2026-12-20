@@ -224,6 +224,8 @@ jobs:
           persist-credentials: false
       - name: Build the Postgres image
         run: docker build -t postgres-check images/postgres
+      - name: The image is one layer, so no base layer still ships gosu or the snakeoil key
+        run: test "$(docker image inspect postgres-check --format '{{len .RootFS.Layers}}')" -eq 1
       - name: Trivy finds no fixed HIGH or CRITICAL vulnerability or secret in it
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
