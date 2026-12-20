@@ -79,6 +79,7 @@ for _ in $(seq 1 60); do
   case "$state" in *Complete* | *Failed*) break ;; esac
   sleep 5
 done
+kubectl logs job/bootstrap-backup -n tasks-prod --context "$ctx" --all-containers | tail -5 || true
 case "$state" in *Complete*) ;; *) echo "job de backup do prod terminou com '$state'" >&2; exit 1 ;; esac
 for pvc in data-postgres-0 postgres-backups; do
   pv=$(kubectl get pvc "$pvc" -n tasks-prod --context "$ctx" -o jsonpath='{.spec.volumeName}')
