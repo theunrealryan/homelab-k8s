@@ -236,6 +236,7 @@ O schema vem de migrations SQL numeradas em `app/tasks_api/migrations/`, aplicad
 | kubectl | 1.34 (com Kustomize embutido) |
 | Terraform | 1.17 |
 | curl e jq | para o `smoke.sh` |
+| GitHub CLI (`gh`) | 2.105, autenticado, para o `gh attestation verify` do `prod-preflight.sh` |
 | k6 | 2.4, só para os testes de carga |
 
 O cluster usa as portas 8080, 8443 e 6550 do `127.0.0.1` e cerca de 5 GiB de memória (ver [Consumo medido](docs/medicoes.md#consumo-medido)). O Terraform baixa os charts da internet. No Windows os comandos abaixo rodam no Git Bash.
@@ -246,7 +247,7 @@ O cluster usa as portas 8080, 8443 e 6550 do `127.0.0.1` e cerca de 5 GiB de mem
 bash scripts/bootstrap.sh
 ```
 
-O script faz, em ordem: cria o cluster com `cluster/k3d.yaml`, aplica os namespaces `tasks-dev` e `tasks-prod`, roda `terraform init`, `plan` e `apply`, roda o `plan` de novo com `-detailed-exitcode` para provar que o Terraform é idempotente, aplica o overlay dev (que puxa do GHCR a mesma imagem fixada no prod), cria o papel de backup, roda o smoke do dev em HTTPS, grava 3 tarefas no dev, roda um job a partir do CronJob de backup (que restaura o próprio dump e confere a contagem), tira um dump com o `backup.sh`, apaga as tarefas, restaura com o `restore.sh`, confere que a contagem voltou e roda o smoke de novo, confere com o `prod-preflight.sh` que a política de admissão aceita o Postgres da revisão, sincroniza o prod pelo Argo CD no SHA de `origin/main` (ou `SYNC_REVISION`), espera o sync terminar, cria o papel de backup do prod, roda um job de backup do prod, muda os PVs do `data-postgres-0` e do `postgres-backups` para `reclaimPolicy: Retain` (a `local-path` os cria com `Delete`), roda o `prod-preflight.sh` de novo exigindo que esses dois sejam os únicos PVs do `tasks-prod` e que ambos estejam com `Retain`, e roda o smoke do prod. O certificado da CA usado pelo smoke fica num diretório temporário.
+O script faz, em ordem: cria o cluster com `cluster/k3d.yaml`, aplica os namespaces `tasks-dev` e `tasks-prod`, roda `terraform init`, `plan` e `apply`, roda o `plan` de novo com `-detailed-exitcode` para provar que o Terraform é idempotente, aplica o overlay dev (que puxa do GHCR a mesma imagem fixada no prod), cria o papel de backup, roda o smoke do dev em HTTPS, grava 3 tarefas no dev, roda um job a partir do CronJob de backup (que restaura o próprio dump e confere a contagem), tira um dump com o `backup.sh`, apaga as tarefas, restaura com o `restore.sh`, confere que a contagem voltou e roda o smoke de novo, confere com o `prod-preflight.sh` que a política de admissão aceita o Postgres da revisão e que o atestado dele passa no `gh attestation verify`, sincroniza o prod pelo Argo CD no SHA de `origin/main` (ou `SYNC_REVISION`), espera o sync terminar, cria o papel de backup do prod, roda um job de backup do prod, muda os PVs do `data-postgres-0` e do `postgres-backups` para `reclaimPolicy: Retain` (a `local-path` os cria com `Delete`), roda o `prod-preflight.sh` de novo exigindo que esses dois sejam os únicos PVs do `tasks-prod` e que ambos estejam com `Retain`, e roda o smoke do prod. O certificado da CA usado pelo smoke fica num diretório temporário.
 
 O workflow `bootstrap` roda esse script num runner vazio do GitHub toda segunda-feira às 09h UTC, sob demanda e em todo PR. Em PR, o job `changes` só libera o job pesado `from-scratch` quando o PR muda `cluster/k3d.yaml`, `infra/terraform/`, `k8s/`, `scripts/` ou o próprio workflow; a execução agendada e a manual rodam sempre. O `from-scratch` ainda não está nas regras da `main`, então não bloqueia o merge; passa a bloquear quando entrar. Na primeira execução, o script terminou em 232 s: 31 s para o cluster, 123 s de Terraform (33 recursos), 37 s do dev e 41 s do sync e do smoke do prod.
 
@@ -315,7 +316,7 @@ Três coisas envelhecem sozinhas: a pasta datada do OVA (o Ubuntu mantém poucas
 | [0007](docs/adr/0007-senhas-do-postgres-pelo-terraform-write-only.md) | Senhas do Postgres pelo Terraform em campo *write-only* |
 | [0008](docs/adr/0008-argo-cd-so-no-prod-com-sync-manual.md) | Argo CD só no prod, com sync manual da `main` |
 | [0009](docs/adr/0009-tls-com-ca-local-na-porta-8443.md) | TLS com CA local do cert-manager na porta 8443 |
-| [0010](docs/adr/0010-verificacao-de-imagem-no-prod.md) | Verificação de proveniência da imagem no prod com o policy-controller |
+| [0010](docs/adr/0010-verificacao-de-imagem-no-prod.md) | Verificação de proveniência da imagem no prod com o policy-controller (Postgres na 0016) |
 | [0011](docs/adr/0011-backup-agendado-com-restore-verificado.md) | Backup agendado com restore verificado no próprio job |
 | [0012](docs/adr/0012-copia-do-backup-fora-do-cluster-com-age.md) | Cópia do backup fora do cluster, cifrada com age, por tarefa do Windows |
 | [0013](docs/adr/0013-politica-de-orcamento-de-erro.md) | Política de orçamento de erro do prod |
