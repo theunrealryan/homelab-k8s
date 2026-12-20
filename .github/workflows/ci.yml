@@ -35,6 +35,9 @@ env:
   BUILDKIT_IMAGE: moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
   # renovate: datasource=docker depName=docker/buildkit-syft-scanner
   SBOM_SCANNER_IMAGE: docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+  # renovate: datasource=github-releases depName=sigstore/policy-controller
+  POLICY_CONTROLLER_VERSION: v0.15.1
+  POLICY_TESTER_SHA256: bf9cd8d21dd17c2c1e890ee540ae19d36021d8d805db9c7754b391c405a41437
 
 jobs:
   app:
@@ -232,6 +235,85 @@ jobs:
           test "$(docker exec pg-check id -u)" -eq 999
           test "$(docker exec pg-check psql -h 127.0.0.1 -U postgres -tAc 'select 1')" = 1
           if docker exec -u 0 pg-check sh -c 'command -v gosu || test -e /etc/ssl/private/ssl-cert-snakeoil.key'; then exit 1; fi
+
+  admission-changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.filter.outputs.run }}
+    steps:
+      - id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            files=$(gh pr diff "$PR" --name-only --repo "$GITHUB_REPOSITORY") || files=
+          else
+            files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename') || files=
+          fi
+          if [ -z "$files" ] || printf '%s\n' "$files" | grep -qE '^(infra/terraform/charts/image-policies/|infra/terraform/values/policy-controller\.yaml$|\.github/workflows/ci\.yml$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  admission-policy:
+    needs: admission-changes
+    if: needs.admission-changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the policy-controller tester
+        run: |
+          base="https://github.com/sigstore/policy-controller/releases/download/${POLICY_CONTROLLER_VERSION}"
+          dir="$RUNNER_TEMP/tester"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/tester-linux-amd64" "$base/tester-linux-amd64"
+          curl -fsSL -o "$dir/policy-controller_checksums.txt" "$base/policy-controller_checksums.txt"
+          grep -qx "${POLICY_TESTER_SHA256}  tester-linux-amd64" "$dir/policy-controller_checksums.txt"
+          echo "${POLICY_TESTER_SHA256}  $dir/tester-linux-amd64" | sha256sum -c -
+          chmod +x "$dir/tester-linux-amd64"
+      - name: Render the image policies from the chart
+        run: |
+          out="$RUNNER_TEMP/policies"
+          mkdir -p "$out"
+          helm template image-policies infra/terraform/charts/image-policies --set "repository=$GITHUB_REPOSITORY" > "$out/all.yaml"
+          test "$(yq -N 'select(.kind == "ClusterImagePolicy") | .metadata.name' "$out/all.yaml" | wc -l)" -eq 2
+          for name in tasks-api postgres; do
+            yq "select(.kind == \"ClusterImagePolicy\" and .metadata.name == \"$name-provenance\")" "$out/all.yaml" > "$out/$name.yaml"
+            test -s "$out/$name.yaml"
+          done
+      - name: Prod images pass and an unattested one is denied, with enable-oci11 off
+        run: |
+          tester="$RUNNER_TEMP/tester/tester-linux-amd64"
+          policies="$RUNNER_TEMP/policies"
+          rendered=$(kubectl kustomize k8s/overlays/prod)
+          api=$(printf '%s\n' "$rendered" | grep -oE "ghcr\.io/$GITHUB_REPOSITORY/tasks-api:[^ ]+@sha256:[0-9a-f]{64}" | sort -u)
+          pg=$(printf '%s\n' "$rendered" | grep -oE "ghcr\.io/$GITHUB_REPOSITORY/postgres:[^ ]+@sha256:[0-9a-f]{64}" | sort -u)
+          test "$(printf '%s\n' "$api" | wc -l)" -eq 1
+          test "$(printf '%s\n' "$pg" | wc -l)" -eq 1
+          "$tester" -policy "$policies/tasks-api.yaml" -image "$api"
+          "$tester" -policy "$policies/postgres.yaml" -image "$pg"
+          # tasks-api:sha-9484d6d, built before the CI published bundles
+          unattested="ghcr.io/$GITHUB_REPOSITORY/tasks-api@sha256:c955d232b193d2349c95c29990a86ba8e142abd90c7255d1667f406a4bc60624"
+          if out=$("$tester" -policy "$policies/tasks-api.yaml" -image "$unattested" 2>&1); then
+            echo "$out"
+            echo "$unattested was admitted" >&2
+            exit 1
+          fi
+          printf '%s\n' "$out" | tail -n 3
+          printf '%s\n' "$out" | grep -q 'no valid bundles exist in registry'
 
   e2e:
     needs: [app, manifests]
