@@ -839,6 +839,7 @@ Coisas que quebraram durante a montagem e como ficaram resolvidas:
 | [0011](docs/adr/0011-backup-agendado-com-restore-verificado.md) | Backup agendado com restore verificado no próprio job |
 | [0012](docs/adr/0012-copia-do-backup-fora-do-cluster-com-age.md) | Cópia do backup fora do cluster, cifrada com age, por tarefa do Windows |
 | [0013](docs/adr/0013-politica-de-orcamento-de-erro.md) | Política de orçamento de erro do prod |
+| [0014](docs/adr/0014-digest-do-postgres-fixado-na-politica-de-admissao.md) | Digest do Postgres fixado na política de admissão do prod |
 
 ## Próximos passos
 
