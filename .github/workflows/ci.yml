@@ -100,7 +100,7 @@ jobs:
           policy=$(grep -ho 'library/postgres@sha256:[0-9a-f]*' infra/terraform/charts/image-policies/templates/policies.yaml)
           echo "$policy"
           test "${policy#*@}" = "${imgs#*@}"
-      - name: kubeadm script pins the same ServiceMonitor CRD as the e2e job
+      - name: kubeadm scripts pin the same ServiceMonitor CRD as the e2e job and one busybox digest
         run: |
           set -o pipefail
           ci_version=$(sed -n 's/^  PROMETHEUS_OPERATOR_VERSION: //p' .github/workflows/ci.yml)
@@ -113,6 +113,11 @@ jobs:
           test -n "$ci_sha"
           test "$ci_version" = "$up_version"
           test "$ci_sha" = "$up_sha"
+          up_busybox=$(grep -ohE 'busybox:[0-9.]+@sha256:[0-9a-f]{64}' cluster/kubeadm/up.sh)
+          netpol_busybox=$(grep -ohE 'busybox:[0-9.]+@sha256:[0-9a-f]{64}' cluster/kubeadm/netpol-check.sh)
+          echo "$up_busybox $netpol_busybox"
+          test -n "$up_busybox"
+          test "$up_busybox" = "$netpol_busybox"
       - name: Alertmanager config passes amtool
         run: |
           yq '.alertmanager.config' infra/terraform/values/kube-prometheus-stack.yaml > "$RUNNER_TEMP/am.yml"

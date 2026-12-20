@@ -46,7 +46,8 @@
         "prometheus-operator/prometheus-operator"
       ],
       "prBodyNotes": [
-        "Update the matching `*_SHA256` in the workflow env; CI fails until it matches the new release."
+        "Update the matching `*_SHA256` in the workflow env; CI fails until it matches the new release.",
+        "For prometheus-operator/prometheus-operator, also set `prometheus_operator_version` and `servicemonitor_crd_sha256` in `cluster/kubeadm/up.sh` to the same values; the manifests job fails until both files agree."
       ]
     },
     {
