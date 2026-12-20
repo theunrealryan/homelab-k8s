@@ -40,6 +40,20 @@ props=$(vbm list systemproperties)
 machine_folder=$(sed -n 's/^Default machine folder: *//p' <<<"$props")
 if command -v cygpath >/dev/null 2>&1 && [ -n "$machine_folder" ]; then machine_folder=$(cygpath -u "$machine_folder"); fi
 
+remove_vm_folder() {
+  local dir="$machine_folder/$1"
+  [ -n "$machine_folder" ] || return 0
+  if [ -f "$dir/.homelab-kubeadm" ]; then
+    if rm -rf "${dir:?}"; then
+      echo "pasta de $1 removida"
+    else
+      echo "aviso: não consegui apagar $dir; apague à mão" >&2
+    fi
+  elif [ -f "$dir/root.vdi" ]; then
+    echo "aviso: $dir tem root.vdi mas não tem a marca deste script; mantida" >&2
+  fi
+}
+
 for vm in kcp kw1; do
   vms=$(vbm list vms)
   if grep -q "^\"$vm\" " <<<"$vms"; then
@@ -56,11 +70,9 @@ for vm in kcp kw1; do
     done
     vbm unregistervm "$vm" --delete
     echo "VM $vm removida"
-  elif [ -n "$machine_folder" ] && [ -f "$machine_folder/$vm/root.vdi" ]; then
-    rm -rf "${machine_folder:?}/$vm"
-    echo "restos de $vm removidos"
   fi
+  remove_vm_folder "$vm"
 done
 
 rm -rf "$work/seed" "$work/kubeconfig" "$work/known_hosts" "$work/prep-node.indented"
-rm -f "$work"/kubeadm-init.log "$work"/kubeadm-join.log
+rm -f "$work"/kubeadm-init.log "$work"/kubeadm-join.log "$work"/calico.yaml "$work"/local-path-storage.yaml "$work"/servicemonitors.yaml "$work"/seed.log "$work"/serial-*.log || echo "aviso: não consegui apagar todos os arquivos de $work" >&2

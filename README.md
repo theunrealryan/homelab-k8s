@@ -318,7 +318,7 @@ Um segundo cluster, com o mesmo overlay dev (K3s v1.35.5 no k3d, kubeadm 1.35.12
 Pré-requisitos:
 
 - Windows 11 com Git Bash e VirtualBox 7.1.x. Os scripts recusam rodar fora do Git Bash.
-- No `PATH`: `ssh`, `ssh-keygen`, `curl`, `openssl`, `sha256sum`, `kubectl`, `helm`, `python`, `awk`, `sed` e `cygpath` (o Git Bash traz a maioria). O `VBoxManage` é achado em `C:\Program Files\Oracle\VirtualBox` ou pela variável `VBOXMANAGE`.
+- No `PATH`: `ssh`, `ssh-keygen`, `curl`, `openssl`, `gpg`, `sha256sum`, `kubectl`, `helm`, `python`, `awk`, `sed` e `cygpath` (o Git Bash traz a maioria). O `VBoxManage` é achado em `C:\Program Files\Oracle\VirtualBox` ou pela variável `VBOXMANAGE`.
 - O adaptador host-only `VirtualBox Host-Only Ethernet Adapter` com o IP 192.168.56.1.
 - Cerca de 6 GiB de RAM livre (abaixo disso o worker usa 2048 MiB em vez de 2560) e cerca de 11 GB de disco, mais 578 MB do OVA em cache.
 - As portas 2222, 2223 e 8000 do `127.0.0.1` livres.
@@ -341,6 +341,7 @@ Variáveis de ambiente:
 | `CONTAINERD_VERSION` | `2.2.1-0ubuntu1~24.04.4` | O Ubuntu trocou o pacote em `noble-updates` e o pin deixou de existir |
 | `OVA_BASE` | `https://cloud-images.ubuntu.com/noble/20261215` | A pasta datada saiu do servidor do Ubuntu |
 | `OVA_SHA256` | SHA-256 do OVA dessa pasta | Sempre junto com `OVA_BASE` |
+| `K8S_KEY_FINGERPRINT` | `DE15B14486CD377B9E876E1A234654DA9A296436` | O `pkgs.k8s.io` trocou a chave de assinatura da minor (40 dígitos hexadecimais maiúsculos) |
 | `VM_CPUS` | `1` | Repetir o teste com 2 vCPU (ver ADR) |
 | `HOSTONLY_ADAPTER` | `VirtualBox Host-Only Ethernet Adapter` | O adaptador tem outro nome (precisa estar em 192.168.56.1) |
 | `CP_MEMORY_MIB` | `2560` | Mais ou menos memória no control plane |
@@ -348,7 +349,7 @@ Variáveis de ambiente:
 | `VBOXMANAGE` | achado no `PATH` ou em `C:\Program Files\Oracle\VirtualBox` | Instalação em outro lugar |
 | `NETPOL_PROBE_IMAGE` | `busybox:1.37@sha256:...` | Outra imagem de teste (precisa de digest) |
 
-Três coisas envelhecem sozinhas: a pasta datada do OVA (o Ubuntu mantém poucas), o pin do containerd (o Ubuntu substitui o pacote) e a chave do `pkgs.k8s.io`, que expira em 29/12/2026. O `up.sh` falha nesses casos, e as variáveis acima trocam os valores. Os certificados do cluster valem 1 ano; para renová-los, recrie o cluster com `down.sh` e `up.sh` ou rode `kubeadm certs renew all` no `kcp`. O job `manifests` do CI confere que o `up.sh` e o `ci.yml` fixam a mesma CRD do ServiceMonitor.
+Três coisas envelhecem sozinhas: a pasta datada do OVA (o Ubuntu mantém poucas), o pin do containerd (o Ubuntu substitui o pacote) e a chave do `pkgs.k8s.io`, que expira em 29/12/2026. O `up.sh` falha nesses casos, e as variáveis acima trocam os valores. Antes de criar qualquer VM, ele baixa a `Release.key` no host (precisa do `gpg`, que o Git Bash traz) e aborta com a causa se o fingerprint diferir de `K8S_KEY_FINGERPRINT` ou se a chave expirou. Os certificados do cluster valem 1 ano; `kubeadm certs check-expiration` no `kcp` mostra as datas. Para renová-los, recrie o cluster com `down.sh` e `up.sh` ou rode `kubeadm certs renew all` no `kcp`; neste caso reinicie também os static pods do control plane (como root, mova os manifestos de `/etc/kubernetes/manifests` para fora, espere cerca de 30 s e devolva-os) e copie de novo o `/etc/kubernetes/admin.conf` para `cluster/kubeadm/.work/kubeconfig`. Os pins do `up.sh` (Kubernetes, containerd, Calico, local-path, busybox, Traefik) não passam pelo Renovate e mudam à mão. O job `manifests` do CI confere que o `up.sh` e o `ci.yml` fixam a mesma CRD do ServiceMonitor e que o `up.sh` e o `netpol-check.sh` usam o mesmo digest do busybox.
 
 ## Promover de dev para prod
 
