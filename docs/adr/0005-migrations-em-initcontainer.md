@@ -23,6 +23,6 @@ Migrations SQL numeradas em `app/tasks_api/migrations/`, aplicadas por um initCo
 - Todo pod novo executa o runner. Com 3 réplicas subindo juntas, uma aplicou a migration e as outras esperaram o lock e não aplicaram nada.
 - O rollout mantém pods da versão anterior servindo, então uma migration só acrescenta. Remover uma coluna leva duas releases: primeiro o código para de usá-la, depois uma migration a remove.
 - Por rodar numa transação, uma migration não pode usar `CREATE INDEX CONCURRENTLY` nem `VACUUM`.
-- Se o Postgres estiver fora do ar quando um pod sobe, o initContainer falha e o kubelet tenta de novo com backoff exponencial, de até 5 min entre tentativas.
+- Se o Postgres estiver fora do ar quando um pod sobe, o runner tenta conectar 10 vezes, com 1 s entre as tentativas, antes de falhar. Se o Postgres continuar fora, o initContainer falha e o kubelet tenta de novo com backoff exponencial, de até 5 min entre tentativas.
 
 Reversão: remover o initContainer `migrate` de `k8s/base/api-deployment.yaml` e rodar o runner num hook `Sync` do Argo CD, que só atende o prod.
