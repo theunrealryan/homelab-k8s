@@ -94,12 +94,38 @@ jobs:
           sudo tar xzf "$dir/kubeconform-linux-amd64.tar.gz" -C /usr/local/bin kubeconform
       - name: One Postgres image across the StatefulSet, the backup job and CI, and a prod image policy for its repository
         run: |
-          imgs=$(grep -ho 'ghcr.io/[^ ]*/postgres:[^ ]*@sha256:[0-9a-f]*' k8s/base/*.yaml .github/workflows/ci.yml | sort -u)
+          imgs=$(grep -hoE 'ghcr.io/[^ ]*/postgres:[^ ]*@sha256:[0-9a-f]{64}' k8s/base/*.yaml .github/workflows/ci.yml | sort -u)
           echo "$imgs"
           test "$(echo "$imgs" | wc -l)" -eq 1
           test "${imgs%%:*}" = "ghcr.io/$GITHUB_REPOSITORY/postgres"
-          if grep -qE '^ +image: *["]?(docker\.io/|index\.docker\.io/)?(library/)?postgres[:@]' k8s/base/*.yaml .github/workflows/ci.yml; then exit 1; fi
+          if grep -qE '^[ -]+image: *["]?(docker\.io/|index\.docker\.io/)?(library/)?postgres[:@]' k8s/base/*.yaml .github/workflows/ci.yml; then exit 1; fi
           grep -qF 'glob: ghcr.io/{{ .Values.repository }}/postgres@sha256:*' infra/terraform/charts/image-policies/templates/policies.yaml
+      - name: Prod admission keeps enable-oci11 off
+        run: |
+          values=infra/terraform/values/policy-controller.yaml
+          if grep -E '^[^#]*enable-oci11' "$values" | grep -vE 'enable-oci11: *["'"'"']?false["'"'"']? *(#.*)?$'; then
+            echo "enable-oci11 must stay \"false\": with it on, policy-controller v0.15.1 accepts an unsigned in-toto referrer as an attestation" >&2
+            exit 1
+          fi
+      - name: Changing the image-policies chart bumps its version
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          chart=infra/terraform/charts/image-policies
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          changed=$(git diff --name-only "$BASE_SHA" HEAD -- "$chart")
+          echo "$changed"
+          if printf '%s\n' "$changed" | grep -vx '' | grep -qvx "$chart/Chart.yaml"; then
+            old=$(git show "$BASE_SHA:$chart/Chart.yaml" | sed -n 's/^version: *//p')
+            new=$(sed -n 's/^version: *//p' "$chart/Chart.yaml")
+            echo "chart version: $old -> $new"
+            test -n "$new"
+            if [ "$old" = "$new" ]; then
+              echo "The Helm provider only applies a local chart change when Chart.yaml version goes up" >&2
+              exit 1
+            fi
+          fi
       - name: kubeadm scripts pin the same ServiceMonitor CRD as the e2e job and one busybox digest
         run: |
           set -o pipefail
