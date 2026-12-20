@@ -229,3 +229,34 @@ def test_query_bug_returns_500(client, store, exc):
     response = client.get("/tasks")
     assert response.status_code == 500
     assert response.get_json() == {"error": "Erro interno"}
+
+
+@pytest.mark.parametrize(
+    "method, path, kwargs, status",
+    [
+        ("get", "/health", {}, 200),
+        ("get", "/ready", {}, 200),
+        ("get", "/tasks", {}, 200),
+        ("post", "/tasks", {"json": {"title": "a"}}, 201),
+        ("post", "/tasks", {"json": {}}, 400),
+        ("put", "/tasks/99", {"json": {"done": True}}, 404),
+        ("get", "/nada", {}, 404),
+        ("patch", "/tasks", {}, 405),
+    ],
+)
+def test_every_response_has_hardening_headers(client, method, path, kwargs, status):
+    response = getattr(client, method)(path, **kwargs)
+    assert response.status_code == status
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_hardening_headers_on_server_error(client, store):
+    def broken(**_):
+        raise RuntimeError("boom")
+
+    store.list = broken
+    response = client.get("/tasks")
+    assert response.status_code == 500
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["Cache-Control"] == "no-store"
