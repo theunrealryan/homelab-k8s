@@ -85,6 +85,7 @@ for pvc in data-postgres-0 postgres-backups; do
   pv=$(kubectl get pvc "$pvc" -n tasks-prod --context "$ctx" -o jsonpath='{.spec.volumeName}')
   kubectl patch pv "$pv" --context "$ctx" -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
 done
+bash scripts/prod-preflight.sh "$revision" "$ctx" data-postgres-0,postgres-backups
 
 bash scripts/smoke.sh https://127.0.0.1:8443 tasks.localhost "$work/ca.crt"
 

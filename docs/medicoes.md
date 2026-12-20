@@ -91,7 +91,24 @@ Nas cinco rodadas acima, o maior p99 em janelas de 1 min foi de 241 ms dentro da
 
 Com as 4 réplicas prontas desde o início, o p99 do k6 passou de 300 ms em uma rodada de cinco, contra três de cinco com o HPA começando em 2, e a mediana caiu de 351 ms para 234 ms, sem erro nem restart. A variação diminuiu, mas continuou: três rodadas ainda descartaram iterações (191, 36 e 26), e, na rodada 1, o p99 de 1 min no Traefik chegou a 1,1 s, enquanto o da aplicação ficou em até 135 ms e a CPU da VM do Docker Desktop, onde rodam os nós, em até 66%. Esse tempo a mais passa fora do Flask: na rede até o pod, na fila do gunicorn ou no próprio Traefik.
 
-As duas séries medem coisas diferentes. Com 4 réplicas quentes, 300 req/s cabem na meta de latência em 4 de 5 rodadas: isso é capacidade. Com o HPA começando em 2, o degrau de 30 vezes queima orçamento enquanto as réplicas 3 e 4 sobem: isso é a elasticidade do HPA por CPU. A meta de 300 ms continua, porque o SLO mede 30 dias de tráfego e não uma rodada de 180 s; a alternativa registrada na [ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md), sem data, é escalar por requisições por pod ([ADR 0013](adr/0013-politica-de-orcamento-de-erro.md)).
+As séries com 4 réplicas e com o HPA começando em 2 medem coisas diferentes. Com 4 réplicas quentes, 300 req/s cabem na meta de latência em 4 de 5 rodadas: isso é capacidade. Com o HPA começando em 2, o resultado inclui o tempo até as réplicas 3 e 4 ficarem prontas: isso é a elasticidade do HPA por CPU, e o p99 passou da meta em 3 de 5 rodadas; nas cinco de 20/12, com o HPA começando em 2, foi 1 de 5 ([abaixo](#cinco-rodadas-em-2012-com-a-verificação-de-imagem)). A meta de 300 ms continua, porque o SLO mede 30 dias de tráfego e não uma rodada de 180 s; a alternativa registrada na [ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md), sem data, é escalar por requisições por pod ([ADR 0013](adr/0013-politica-de-orcamento-de-erro.md)).
+
+### Cinco rodadas em 20/12 com a verificação de imagem
+
+Em 20/12/2026, das 12:56 às 13:39 UTC, as cinco rodadas foram repetidas no prod com o mesmo `hpa.js`, por HTTPS na 8443, com o procedimento das cinco rodadas de 14/12: o HPA começando em 2 réplicas, 2 pods prontos e mais 30 s antes de cada rodada, sem tocar no HPA nem no Deployment. O cluster era o k3d do notebook, com a verificação de imagem na admissão do `tasks-prod` (policy-controller no `cosign-system`) e nenhuma VM do VirtualBox ligada (`VBoxManage list runningvms` vazio antes de cada rodada). Os números são da fase de carga, e as iterações descartadas contam a rodada inteira. O degrau começa 30 s depois do início do k6.
+
+| Rodada | Início (UTC) | Requisições | Falhas | Iterações descartadas | p95 | p99 | Degrau até `Ready`, réplicas 3 e 4 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 12:56:36 | 53.222 | 0 | 779 | 984 ms | 2,17 s | 58 s e 56 s |
+| 2 | 13:06:24 | 54.001 | 0 | 0 | 18,4 ms | 49,1 ms | 55 s e 60 s |
+| 3 | 13:16:14 | 54.001 | 0 | 0 | 19,5 ms | 52,2 ms | 50 s e 56 s |
+| 4 | 13:26:04 | 54.000 | 0 | 0 | 19,8 ms | 46,6 ms | 31 s e 36 s |
+| 5 | 13:35:51 | 54.000 | 0 | 0 | 16,1 ms | 43,2 ms | 45 s e 50 s |
+| Mediana (mín. a máx.) | | | 0 | 0 (0 a 779) | 19,5 ms (16,1 ms a 984 ms) | 49,1 ms (43,2 ms a 2,17 s) | 31 a 60 s |
+
+Só a rodada 1 passou de 300 ms. Nela, uma das duas réplicas novas foi para o `k3d-homelab-agent-1` e baixou a imagem (`Pulling` às 12:57:43, `Pulled` às 12:57:53); a outra e as oito das rodadas 2 a 5 rodaram no `k3d-homelab-server-0`, onde a imagem já estava. O degrau até `Ready` da rodada 1 (58 e 56 s) ficou na faixa das rodadas 2 e 3 (50 a 60 s). O p99 mediano ficou em 49,1 ms, contra 351 ms nas cinco rodadas de 14/12.
+
+A validação do `policy.sigstore.dev` levou em média de 5,1 a 5,7 s por rodada, pela métrica do apiserver, nas criações de pod e nas atualizações do Deployment e do ReplicaSet, e de 2,5 a 3,1 s por imagem no log do webhook. Do `SuccessfulRescale` ao `PodScheduled` passaram 10 a 18 s, de 20% a 44% do degrau até `Ready`. As fases estão na [ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md).
 
 ## O que mudou em relação ao Swarm
 

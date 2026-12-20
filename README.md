@@ -245,7 +245,7 @@ O cluster usa as portas 8080, 8443 e 6550 do `127.0.0.1` e cerca de 5 GiB de mem
 bash scripts/bootstrap.sh
 ```
 
-O script faz, em ordem: cria o cluster com `cluster/k3d.yaml`, aplica os namespaces `tasks-dev` e `tasks-prod`, roda `terraform init`, `plan` e `apply`, aplica o overlay dev (que puxa do GHCR a mesma imagem fixada no prod), cria o papel de backup, roda o smoke do dev em HTTPS, grava 3 tarefas no dev, roda um job a partir do CronJob de backup (que restaura o próprio dump e confere a contagem), tira um dump com o `backup.sh`, apaga as tarefas, restaura com o `restore.sh`, confere que a contagem voltou e roda o smoke de novo, confere com o `prod-preflight.sh` que a política de admissão aceita o Postgres da revisão, sincroniza o prod pelo Argo CD no SHA de `origin/main` (ou `SYNC_REVISION`), espera o sync terminar, cria o papel de backup do prod e roda o smoke do prod. O certificado da CA usado pelo smoke fica num diretório temporário.
+O script faz, em ordem: cria o cluster com `cluster/k3d.yaml`, aplica os namespaces `tasks-dev` e `tasks-prod`, roda `terraform init`, `plan` e `apply`, roda o `plan` de novo com `-detailed-exitcode` para provar que o Terraform é idempotente, aplica o overlay dev (que puxa do GHCR a mesma imagem fixada no prod), cria o papel de backup, roda o smoke do dev em HTTPS, grava 3 tarefas no dev, roda um job a partir do CronJob de backup (que restaura o próprio dump e confere a contagem), tira um dump com o `backup.sh`, apaga as tarefas, restaura com o `restore.sh`, confere que a contagem voltou e roda o smoke de novo, confere com o `prod-preflight.sh` que a política de admissão aceita o Postgres da revisão, sincroniza o prod pelo Argo CD no SHA de `origin/main` (ou `SYNC_REVISION`), espera o sync terminar, cria o papel de backup do prod, roda um job de backup do prod, muda os PVs do `data-postgres-0` e do `postgres-backups` para `reclaimPolicy: Retain` (a `local-path` os cria com `Delete`), roda o `prod-preflight.sh` de novo exigindo que esses dois sejam os únicos PVs do `tasks-prod` e que ambos estejam com `Retain`, e roda o smoke do prod. O certificado da CA usado pelo smoke fica num diretório temporário.
 
 O workflow `bootstrap` roda esse script num runner vazio do GitHub toda segunda-feira às 09h UTC, sob demanda e em todo PR. Em PR, o job `changes` só libera o job pesado `from-scratch` quando o PR muda `cluster/k3d.yaml`, `infra/terraform/`, `k8s/`, `scripts/` ou o próprio workflow; a execução agendada e a manual rodam sempre. O `from-scratch` ainda não está nas regras da `main`, então não bloqueia o merge; passa a bloquear quando entrar. Na primeira execução, o script terminou em 232 s: 31 s para o cluster, 123 s de Terraform (33 recursos), 37 s do dev e 41 s do sync e do smoke do prod.
 
@@ -263,12 +263,12 @@ certutil -user -delstore Root "homelab local CA"
 
 ## Cluster kubeadm em VMs
 
-Um segundo cluster, com o mesmo overlay dev, em duas VMs do VirtualBox instaladas com kubeadm: `kcp` (control plane) e `kw1` (worker), com Calico, local-path e Traefik. Ele não substitui o k3d, que segue como o cluster do repositório. A decisão e as medições estão na [ADR 0015](docs/adr/0015-cluster-kubeadm-em-vms.md).
+Um segundo cluster, com o mesmo overlay dev (K3s v1.35.5 no k3d, kubeadm 1.35.12 aqui), em duas VMs do VirtualBox instaladas com kubeadm: `kcp` (control plane) e `kw1` (worker), com Calico, local-path e Traefik. Ele não substitui o k3d, que segue como o cluster do repositório. A decisão e as medições estão na [ADR 0015](docs/adr/0015-cluster-kubeadm-em-vms.md).
 
 Pré-requisitos:
 
 - Windows 11 com Git Bash e VirtualBox 7.1.x. Os scripts recusam rodar fora do Git Bash.
-- No `PATH`: `ssh`, `ssh-keygen`, `curl`, `openssl`, `sha256sum`, `kubectl`, `helm`, `python`, `awk`, `sed` e `cygpath` (o Git Bash traz a maioria). O `VBoxManage` é achado em `C:\Program Files\Oracle\VirtualBox` ou pela variável `VBOXMANAGE`.
+- No `PATH`: `ssh`, `ssh-keygen`, `curl`, `openssl`, `gpg`, `sha256sum`, `kubectl`, `helm`, `python`, `awk`, `sed` e `cygpath` (o Git Bash traz a maioria). O `VBoxManage` é achado em `C:\Program Files\Oracle\VirtualBox` ou pela variável `VBOXMANAGE`.
 - O adaptador host-only `VirtualBox Host-Only Ethernet Adapter` com o IP 192.168.56.1.
 - Cerca de 6 GiB de RAM livre (abaixo disso o worker usa 2048 MiB em vez de 2560) e cerca de 11 GB de disco, mais 578 MB do OVA em cache.
 - As portas 2222, 2223 e 8000 do `127.0.0.1` livres.
@@ -291,6 +291,7 @@ Variáveis de ambiente:
 | `CONTAINERD_VERSION` | `2.2.1-0ubuntu1~24.04.4` | O Ubuntu trocou o pacote em `noble-updates` e o pin deixou de existir |
 | `OVA_BASE` | `https://cloud-images.ubuntu.com/noble/20261215` | A pasta datada saiu do servidor do Ubuntu |
 | `OVA_SHA256` | SHA-256 do OVA dessa pasta | Sempre junto com `OVA_BASE` |
+| `K8S_KEY_FINGERPRINT` | `DE15B14486CD377B9E876E1A234654DA9A296436` | O `pkgs.k8s.io` trocou a chave de assinatura da minor (40 dígitos hexadecimais maiúsculos) |
 | `VM_CPUS` | `1` | Repetir o teste com 2 vCPU (ver ADR) |
 | `HOSTONLY_ADAPTER` | `VirtualBox Host-Only Ethernet Adapter` | O adaptador tem outro nome (precisa estar em 192.168.56.1) |
 | `CP_MEMORY_MIB` | `2560` | Mais ou menos memória no control plane |
@@ -298,7 +299,7 @@ Variáveis de ambiente:
 | `VBOXMANAGE` | achado no `PATH` ou em `C:\Program Files\Oracle\VirtualBox` | Instalação em outro lugar |
 | `NETPOL_PROBE_IMAGE` | `busybox:1.37@sha256:...` | Outra imagem de teste (precisa de digest) |
 
-Três coisas envelhecem sozinhas: a pasta datada do OVA (o Ubuntu mantém poucas), o pin do containerd (o Ubuntu substitui o pacote) e a chave do `pkgs.k8s.io`, que expira em 29/12/2026. O `up.sh` falha nesses casos, e as variáveis acima trocam os valores. Os certificados do cluster valem 1 ano; para renová-los, recrie o cluster com `down.sh` e `up.sh` ou rode `kubeadm certs renew all` no `kcp`. O job `manifests` do CI confere que o `up.sh` e o `ci.yml` fixam a mesma CRD do ServiceMonitor.
+Três coisas envelhecem sozinhas: a pasta datada do OVA (o Ubuntu mantém poucas), o pin do containerd (o Ubuntu substitui o pacote) e a chave do `pkgs.k8s.io`, que expira em 29/12/2026. O `up.sh` falha nesses casos, e as variáveis acima trocam os valores. Antes de criar qualquer VM, ele baixa a `Release.key` no host (precisa do `gpg`, que o Git Bash traz) e aborta com a causa se o fingerprint diferir de `K8S_KEY_FINGERPRINT` ou se a chave expirou. Os certificados do cluster valem 1 ano; `kubeadm certs check-expiration` no `kcp` mostra as datas. Para renová-los, recrie o cluster com `down.sh` e `up.sh` ou rode `kubeadm certs renew all` no `kcp`; neste caso reinicie também os static pods do control plane (como root, mova os manifestos de `/etc/kubernetes/manifests` para fora, espere cerca de 30 s e devolva-os) e copie de novo o `/etc/kubernetes/admin.conf` para `cluster/kubeadm/.work/kubeconfig`. Os pins do `up.sh` (Kubernetes, containerd, Calico, local-path, busybox, Traefik) não passam pelo Renovate e mudam à mão. O job `manifests` do CI confere que o `up.sh` e o `ci.yml` fixam a mesma CRD do ServiceMonitor e que o `up.sh` e o `netpol-check.sh` usam o mesmo digest do busybox.
 
 ## Decisões registradas
 
@@ -323,6 +324,8 @@ Três coisas envelhecem sozinhas: a pasta datada do OVA (o Ubuntu mantém poucas
 ## Próximos passos
 
 - Aplicar no cluster kubeadm os add-ons do Terraform e o overlay prod, que a [ADR 0015](docs/adr/0015-cluster-kubeadm-em-vms.md) deixou de fora.
+- Até 29/12/2026, conferir se a chave do `pkgs.k8s.io` foi renovada com o mesmo fingerprint. Se trocar de chave, o `up.sh` falha no preparo dos nós até o fingerprint do script ser atualizado ([ADR 0015](docs/adr/0015-cluster-kubeadm-em-vms.md)).
+- Até 15/01/2027, rever a aceitação de risco dos 12 HIGH do `postgres:18.7`. Sem imagem oficial corrigida, a imagem do Postgres passa a ser construída neste repositório ([ADR 0002](docs/adr/0002-postgres-em-statefulset-sem-operador.md) e [ADR 0014](docs/adr/0014-digest-do-postgres-fixado-na-politica-de-admissao.md)).
 
 ## Licença
 

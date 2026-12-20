@@ -4,6 +4,8 @@ Status: Aceita
 
 Data: 2026-12-07
 
+> Atualizada depois (20/12/2026): o host tem 8 threads e 32 GiB de RAM, e a [ADR 0015](0015-cluster-kubeadm-em-vms.md) mediu nele um segundo cluster, com kubeadm em duas VMs do VirtualBox, em 5,2 GiB rodando só o overlay dev. A memória pesou menos do que o Contexto, as Alternativas e as Consequências abaixo estimam, que é a avaliação de 07/12/2026. Esse cluster também não ensaia as mudanças de escopo de cluster citadas nas Consequências: não tem o Terraform nem os add-ons, nem o overlay prod, e roda kubeadm 1.35.12 em vez do K3s do `cluster/k3d.yaml`. O ensaio continua sendo o workflow `bootstrap`.
+
 ## Contexto
 
 O homelab roda num notebook, com memória dividida com outras cargas. Um cluster k3d com a observabilidade e os dois ambientes usa perto de 3,5 GiB. Essa era a estimativa na hora da decisão. A medição de 14/12/2026, com todos os add-ons, dev e prod rodando, está no [README, seção Consumo medido](../medicoes.md#consumo-medido): os containers do k3d somam cerca de 4,9 GiB no `docker stats` (2,8 GiB no control plane, 932 MiB e 1,2 GiB nos agents) e os pods somam 2.125 MiB no `kubectl top`.
