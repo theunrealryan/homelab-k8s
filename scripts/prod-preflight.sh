@@ -11,13 +11,20 @@ for f in k8s/base/postgres-statefulset.yaml k8s/base/postgres-backup.yaml; do
   manifests+=$(git -C "$root" show "$revision:$f") || { echo "não consegui ler $f em $revision; a revisão foi buscada (git fetch)?" >&2; exit 1; }
   manifests+=$'\n'
 done
-wanted=$(grep -o 'ghcr.io/[^ ]*/postgres:[^ ]*@sha256:[0-9a-f]*' <<<"$manifests" | sort -u || true)
-if [ -z "$wanted" ] || [ "$(wc -l <<<"$wanted")" -ne 1 ]; then
-  echo "não achei uma única imagem do Postgres do GHCR no StatefulSet e no CronJob de backup em $revision" >&2
+refs=$(grep -hE '^[[:space:]]*(-[[:space:]]*)?image:' <<<"$manifests" |
+  sed -E 's/^.*image:[[:space:]]*//; s/[[:space:]]*#.*$//; s/["'"'"']//g' |
+  awk -F/ '$NF ~ /^postgres([:@]|$)/' | sort -u || true)
+if [ -z "$refs" ] || [ "$(wc -l <<<"$refs")" -ne 1 ]; then
+  echo "esperava uma única referência de imagem do Postgres no StatefulSet e no CronJob de backup em $revision; achei: [$(tr '\n' ' ' <<<"$refs")]" >&2
   exit 1
 fi
-repo="${wanted%%:*}"
-digest="${wanted##*@}"
+if ! grep -qE '^[^@]+/postgres(:[^@/]+)?@sha256:[0-9a-f]{64}$|^postgres(:[^@/]+)?@sha256:[0-9a-f]{64}$' <<<"$refs"; then
+  echo "a imagem do Postgres de $revision não está fixada por digest: $refs" >&2
+  exit 1
+fi
+repo="${refs%%@*}"
+repo="${repo%:*}"
+digest="${refs##*@}"
 
 allowed=$(kubectl get clusterimagepolicy postgres-provenance --context "$ctx" -o jsonpath='{.spec.images[*].glob}') ||
   { echo "não consegui ler a ClusterImagePolicy postgres-provenance no contexto $ctx" >&2; exit 1; }
@@ -30,6 +37,35 @@ if [ -z "$matched" ]; then
   exit 1
 fi
 echo "política de admissão do Postgres admite a imagem de $revision ($matched): $repo@$digest"
+
+mode=$(kubectl get clusterimagepolicy postgres-provenance --context "$ctx" -o jsonpath='{.spec.mode}') ||
+  { echo "não consegui ler o mode da ClusterImagePolicy postgres-provenance no contexto $ctx" >&2; exit 1; }
+if [ -n "$mode" ] && [ "$mode" != "enforce" ]; then
+  echo "a ClusterImagePolicy postgres-provenance está com mode: $mode; só enforce recusa imagem sem atestado" >&2
+  exit 1
+fi
+echo "postgres-provenance com mode: ${mode:-enforce (padrão da CRD)}"
+
+include=$(kubectl get namespace tasks-prod --context "$ctx" -o jsonpath='{.metadata.labels.policy\.sigstore\.dev/include}') ||
+  { echo "não consegui ler o namespace tasks-prod no contexto $ctx" >&2; exit 1; }
+if [ "$include" != "true" ]; then
+  echo "o namespace tasks-prod está sem o label policy.sigstore.dev/include=true; o policy-controller não valida as imagens dele" >&2
+  exit 1
+fi
+echo "namespace tasks-prod com policy.sigstore.dev/include=true"
+
+if [[ ! "$repo" =~ ^ghcr\.io/([^/]+/[^/]+)/postgres$ ]]; then
+  echo "a imagem $repo não é do GHCR deste repositório, então não tem atestado do CI para conferir" >&2
+  exit 1
+fi
+slug="${BASH_REMATCH[1]}"
+if ! gh attestation verify "oci://$repo@$digest" --repo "$slug" \
+  --signer-workflow "$slug/.github/workflows/ci.yml" --source-ref refs/heads/main \
+  --predicate-type https://slsa.dev/provenance/v1 >/dev/null; then
+  echo "o gh attestation verify recusou $repo@$digest: sem atestado de proveniência de $slug (ci.yml em refs/heads/main); o policy-controller também o recusaria" >&2
+  exit 1
+fi
+echo "atestado de proveniência verificado para $repo@$digest ($slug, ci.yml, refs/heads/main)"
 
 volumes=$(kubectl get pv --context "$ctx" -o jsonpath='{range .items[?(@.spec.claimRef.namespace=="tasks-prod")]}{.metadata.name}{" "}{.spec.persistentVolumeReclaimPolicy}{" "}{.spec.claimRef.name}{" "}{.status.phase}{"\n"}{end}') ||
   { echo "não consegui listar os PVs no contexto $ctx" >&2; exit 1; }
