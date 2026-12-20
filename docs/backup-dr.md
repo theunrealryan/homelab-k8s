@@ -26,12 +26,12 @@ Com as correções, do `k3d cluster create` ao backup do prod verificado. Além 
 | Dumps do OneDrive restaurados (dev com 6 tarefas, prod com 0) | 541 s |
 | Job de backup do prod com restore verificado | 552 s |
 
-O Terraform ocupa 347 dos 552 s. O dump do prod tinha 0 tarefas, então o restore do prod conferiu o caminho e o esquema, não dados. O mesmo caminho roda toda semana no workflow `bootstrap.yml`, num runner do GitHub, com um backup e um restore no dev no lugar dos dumps do OneDrive.
+O Terraform ocupa 347 dos 552 s. O dump do prod tinha 0 tarefas, então o restore do prod conferiu o caminho e o esquema, não dados. O mesmo caminho roda toda semana no workflow `bootstrap.yml`, num runner do GitHub, com um backup e um restore no dev no lugar dos dumps do OneDrive. O ensaio foi manual e único; o caminho repetível é esse workflow. Nos 9 runs com sucesso do job `from-scratch` (de 15/12 a 20/12/2026, UTC, todos em PR), o job levou de 225 s a 326 s, do início ao fim do job.
 
 | | Valor |
 | --- | --- |
 | Perda máxima de dados (RPO) | Meta de 24 h, quando as duas rodadas diárias acontecem: o CronJob às 21h e a cópia cifrada às 21h30, que só roda com o usuário logado e o Docker de pé. O cluster alerta quando o último dump tem mais de 26 h ([Backup agendado](#backup-agendado)). Fora do notebook, o alerta olha a idade do dump mais novo de cada namespace na pasta sincronizada e também dispara com 26 h ([Cópia fora do cluster](#cópia-fora-do-cluster)) |
-| Tempo medido para reconstruir tudo com restore | 552 s, com os passos manuais acima |
+| Tempo medido para reconstruir tudo com restore | 552 s no ensaio manual, com os passos acima. No workflow `bootstrap`, o job `from-scratch` levou de 225 s a 326 s em 9 runs (15/12 a 20/12/2026, UTC), com backup e restore no dev em vez dos dumps do OneDrive |
 
 ## Backup e restore
 

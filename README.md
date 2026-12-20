@@ -23,6 +23,7 @@ O projeto mostra cada capacidade uma vez, na forma que ela teria num ambiente de
 
 - Os três nós do k3d são containers no mesmo host e no mesmo disco. Topology spread, PDB e réplicas mostram a configuração; uma falha do notebook derruba tudo.
 - Postgres, Alertmanager, Prometheus e o Traefik (o padrão do K3s) têm uma réplica cada. O Prometheus guarda 3 dias.
+- O `local-path` do K3s não impõe o tamanho do PVC: o kubelet reporta a capacidade do disco do host (cerca de 1 TB em `kubelet_volume_stats_capacity_bytes`, nos PVCs do Postgres, do Loki e do Prometheus). Os 1, 2 e 5 GiB do diagrama são só declarativos, e o `KubePersistentVolumeFillingUp` não dispara pelo crescimento do volume.
 - Os alertas vão para um receiver que grava em log dentro do cluster. Ninguém recebe mensagem.
 - Os Secrets do K3s são cifrados no datastore com uma chave que fica no mesmo nó. Isso protege uma cópia vazada do arquivo do datastore, não o nó.
 - O repositório tem um mantenedor. Os PRs passam pelos checks obrigatórios e por commits assinados, e quem aprova o merge é o mesmo autor.
@@ -245,7 +246,7 @@ bash scripts/bootstrap.sh
 
 O script faz, em ordem: cria o cluster com `cluster/k3d.yaml`, aplica os namespaces `tasks-dev` e `tasks-prod`, roda `terraform init`, `plan` e `apply`, aplica o overlay dev (que puxa do GHCR a mesma imagem fixada no prod), cria o papel de backup, roda o smoke do dev em HTTPS, grava 3 tarefas no dev, roda um job a partir do CronJob de backup (que restaura o próprio dump e confere a contagem), tira um dump com o `backup.sh`, apaga as tarefas, restaura com o `restore.sh`, confere que a contagem voltou e roda o smoke de novo, confere com o `prod-preflight.sh` que a política de admissão aceita o Postgres da revisão, sincroniza o prod pelo Argo CD no SHA de `origin/main` (ou `SYNC_REVISION`), espera o sync terminar, cria o papel de backup do prod e roda o smoke do prod. O certificado da CA usado pelo smoke fica num diretório temporário.
 
-O workflow `bootstrap` roda esse script num runner vazio do GitHub toda segunda-feira, a cada PR que muda o script, o workflow, o `cluster/k3d.yaml`, o `infra/terraform/` ou os manifestos em `k8s/`, e sob demanda. Na primeira execução, o script terminou em 232 s: 31 s para o cluster, 123 s de Terraform (33 recursos), 37 s do dev e 41 s do sync e do smoke do prod.
+O workflow `bootstrap` roda esse script num runner vazio do GitHub toda segunda-feira às 09h UTC, sob demanda e em todo PR. Em PR, o job `changes` só libera o job pesado `from-scratch` quando o PR muda `cluster/`, `infra/terraform/`, `k8s/`, `scripts/` ou o próprio workflow; a execução agendada e a manual rodam sempre. O `from-scratch` ainda não está nas regras da `main`, então não bloqueia o merge; passa a bloquear quando entrar. Na primeira execução, o script terminou em 232 s: 31 s para o cluster, 123 s de Terraform (33 recursos), 37 s do dev e 41 s do sync e do smoke do prod.
 
 Os namespaces da aplicação vêm antes do Terraform porque ele grava o Secret `postgres` dentro deles e cria as Roles do Argo CD no `tasks-prod`. O Terraform também instala o Argo CD com o Application `tasks-prod`, sem sync automático: o prod só sobe no primeiro sync (ver [Argo CD](docs/entrega.md#argo-cd)). O Terraform vem antes do overlay porque o overlay inclui um `ServiceMonitor`, que depende das CRDs do Prometheus Operator.
 
@@ -276,6 +277,7 @@ certutil -user -delstore Root "homelab local CA"
 | [0011](docs/adr/0011-backup-agendado-com-restore-verificado.md) | Backup agendado com restore verificado no próprio job |
 | [0012](docs/adr/0012-copia-do-backup-fora-do-cluster-com-age.md) | Cópia do backup fora do cluster, cifrada com age, por tarefa do Windows |
 | [0013](docs/adr/0013-politica-de-orcamento-de-erro.md) | Política de orçamento de erro do prod |
+| [0014](docs/adr/0014-digest-do-postgres-fixado-na-politica-de-admissao.md) | Digest do Postgres fixado na política de admissão do prod |
 
 ## Próximos passos
 
