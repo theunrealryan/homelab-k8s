@@ -11,22 +11,25 @@ for f in k8s/base/postgres-statefulset.yaml k8s/base/postgres-backup.yaml; do
   manifests+=$(git -C "$root" show "$revision:$f") || { echo "não consegui ler $f em $revision; a revisão foi buscada (git fetch)?" >&2; exit 1; }
   manifests+=$'\n'
 done
-wanted=$(grep -o 'postgres:[^ ]*@sha256:[0-9a-f]*' <<<"$manifests" | sed 's/.*@//' | sort -u || true)
+wanted=$(grep -o 'ghcr.io/[^ ]*/postgres:[^ ]*@sha256:[0-9a-f]*' <<<"$manifests" | sort -u || true)
 if [ -z "$wanted" ] || [ "$(wc -l <<<"$wanted")" -ne 1 ]; then
-  echo "não achei um único digest do Postgres no StatefulSet e no CronJob de backup em $revision" >&2
+  echo "não achei uma única imagem do Postgres do GHCR no StatefulSet e no CronJob de backup em $revision" >&2
   exit 1
 fi
+repo="${wanted%%:*}"
+digest="${wanted##*@}"
 
-allowed=$(kubectl get clusterimagepolicy postgres-official --context "$ctx" -o jsonpath='{.spec.images[*].glob}') ||
-  { echo "não consegui ler a ClusterImagePolicy postgres-official no contexto $ctx" >&2; exit 1; }
+allowed=$(kubectl get clusterimagepolicy postgres-provenance --context "$ctx" -o jsonpath='{.spec.images[*].glob}') ||
+  { echo "não consegui ler a ClusterImagePolicy postgres-provenance no contexto $ctx" >&2; exit 1; }
 
-digests=$(tr ' ' '\n' <<<"$allowed" | sed 's/.*@//')
-if ! grep -qxF "$wanted" <<<"$digests"; then
-  echo "o cluster admite [${allowed}] e $revision pede $wanted;" >&2
+matched=""
+if grep -qxF "$repo@sha256:*" <<<"${allowed// /$'\n'}"; then matched="$repo@sha256:*"; fi
+if [ -z "$matched" ]; then
+  echo "o cluster admite [${allowed}] e $revision pede $repo@$digest;" >&2
   echo "rode o terraform apply antes do sync, senão o postgres-0 do tasks-prod é recriado e barrado na admissão" >&2
   exit 1
 fi
-echo "política de admissão do Postgres aceita o digest de $revision: $wanted"
+echo "política de admissão do Postgres admite a imagem de $revision ($matched): $repo@$digest"
 
 volumes=$(kubectl get pv --context "$ctx" -o jsonpath='{range .items[?(@.spec.claimRef.namespace=="tasks-prod")]}{.metadata.name}{" "}{.spec.persistentVolumeReclaimPolicy}{" "}{.spec.claimRef.name}{" "}{.status.phase}{"\n"}{end}') ||
   { echo "não consegui listar os PVs no contexto $ctx" >&2; exit 1; }

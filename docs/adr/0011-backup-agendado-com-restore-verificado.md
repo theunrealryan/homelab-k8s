@@ -8,6 +8,8 @@ Data: 2026-12-14
 
 > Atualizada depois (20/12/2026): os PVs do `data-postgres-0` e do `postgres-backups` do `tasks-prod` passaram a ficar com `Retain`. O `Prune=false,Delete=false` do Argo CD só protege contra o Argo CD, e a StorageClass `local-path` cria PVs com `reclaimPolicy: Delete`, então `kubectl delete pvc` ou `kubectl delete ns tasks-prod` apagaria o volume junto. O `scripts/bootstrap.sh` aplica o patch num cluster novo, depois do primeiro backup do prod (o PVC `postgres-backups` só liga a um PV quando o primeiro pod do job o usa), e o `scripts/prod-preflight.sh` falha se algum PV do `tasks-prod` estiver com `Delete`. Apagar o PVC deixa o PV em `Released`, com os dados no nó; para ligá-lo a um PVC novo é preciso limpar o `spec.claimRef` do PV. O dev continua com `Delete`. O `Retain` não cobre `k3d cluster delete`: o PV do `local-path` vive dentro do container do nó k3d e some com ele ([ADR 0002](0002-postgres-em-statefulset-sem-operador.md)). Esse caso é o da cópia fora do cluster ([ADR 0012](0012-copia-do-backup-fora-do-cluster-com-age.md)).
 
+> Atualizada depois (20/12/2026): a imagem do job passou a ser a do Postgres construída neste repositório e atestada pelo CI, a mesma do StatefulSet ([ADR 0016](0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)). A imagem não tem o `gosu`, e o job já rodava como UID 999.
+
 ## Contexto
 
 O backup era manual (`scripts/backup.sh`), e o restore só tinha sido testado uma vez. Um dump que nunca foi restaurado não prova nada. O cluster roda num notebook que nem sempre está ligado, e não há armazenamento fora do cluster por enquanto.
@@ -15,7 +17,7 @@ O backup era manual (`scripts/backup.sh`), e o restore só tinha sido testado um
 ## Decisão
 
 - CronJob por ambiente, às 21h de `America/Belem`, com `concurrencyPolicy: Forbid`, `startingDeadlineSeconds: 3600`, `activeDeadlineSeconds: 900` e `backoffLimit: 1`.
-- Mesma imagem do Postgres, fixada pelo mesmo digest, porque ela já tem `pg_dump`, `pg_restore` e `initdb`, e no prod já é admitida pela política de imagem. Não há imagem própria para o job.
+- Mesma imagem do Postgres, fixada pelo mesmo digest, porque ela já tem `pg_dump`, `pg_restore` e `initdb`, e no prod já é admitida pela política de imagem. Não há imagem só para o job.
 - O job grava o dump como `.partial` no PVC `postgres-backups`, sobe um Postgres efêmero no `/tmp` do pod, restaura o `.partial` e conta as linhas. Só um dump restaurado recebe o nome final, e restore com erro faz o job falhar. Ficam os 7 dumps mais recentes.
 - Papel `backup` com `pg_read_all_data`, criado por `scripts/backup-role.sh` (idempotente, como superuser, com a senha lida por stdin). A senha fica num Secret próprio do Terraform, porque mudar o `data_wo` do Secret `postgres` gera senhas novas para todas as chaves.
 - NetworkPolicy própria para o pod do backup, só com saída para o Postgres e o DNS, e entrada no Postgres liberada para ele.

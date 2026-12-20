@@ -10,7 +10,7 @@ A versão Swarm guardava as tarefas em memória. A migração precisava de um ba
 
 ## Decisão
 
-Um `StatefulSet` de uma réplica por ambiente, imagem `postgres:18.7`, PVC do `local-path` montado em `/var/lib/postgresql`. A aplicação conecta com o papel `tasks`, sem superuser, criado pelo script `k8s/base/postgres-initdb.sh` na primeira inicialização. O superuser tem senha própria no mesmo Secret.
+Um `StatefulSet` de uma réplica por ambiente, imagem do Postgres 18.7 construída em `images/postgres` a partir da oficial, PVC do `local-path` montado em `/var/lib/postgresql`. A aplicação conecta com o papel `tasks`, sem superuser, criado pelo script `k8s/base/postgres-initdb.sh` na primeira inicialização. O superuser tem senha própria no mesmo Secret.
 
 ## Alternativas
 
@@ -22,7 +22,7 @@ Um `StatefulSet` de uma réplica por ambiente, imagem `postgres:18.7`, PVC do `l
 - O script de initdb só roda com o volume vazio. Trocar a senha depois exige `ALTER ROLE` no banco além de atualizar o Secret.
 - Na imagem oficial, a partir do 18 o `PGDATA` inclui a versão (`/var/lib/postgresql/18/docker`). Uma imagem de major diferente inicializa um banco vazio em outro diretório; atualizar de major exige `pg_dump` e restore, ou `pg_upgrade`.
 - O PV do `local-path` vive dentro do container do nó k3d. `k3d cluster delete` apaga os dados.
-- A imagem oficial `postgres:18.7` fixada tinha 12 HIGH com correção no Debian (glibc, OpenSSL, zstd) em 15/12/2026, e a imagem da API recebe `apt upgrade` no build. O risco fica aceito até 15/01/2027. Se até lá não sair imagem oficial com as correções, a imagem do Postgres passa a ser construída neste repositório com `apt upgrade`, como a da API, e assinada pelo mesmo CI.
+- A imagem oficial `postgres:18.7` fixada tinha 12 HIGH com correção no Debian (glibc, OpenSSL, zstd) em 15/12/2026 (14 em 20/12/2026, pela [ADR 0016](0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)), e o risco foi aceito até 15/01/2027. Aceitação encerrada em 20/12/2026: a imagem passou a ser construída neste repositório, sem o `gosu` nem a chave `ssl-cert-snakeoil`, e atestada pelo CI ([ADR 0016](0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)). O Trivy não acha HIGH nem CRITICAL com correção nela.
 - Um operador passa a valer a pena quando houver necessidade de réplica, failover ou backup contínuo.
 
 Reversão: trocar o `StatefulSet` do Postgres por um operador e levar os dados com `pg_dump` e restore, o mesmo caminho que esta ADR cita para atualizar de major.

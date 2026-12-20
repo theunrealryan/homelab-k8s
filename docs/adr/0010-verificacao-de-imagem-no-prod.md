@@ -1,6 +1,6 @@
 # 0010. Verificação de proveniência da imagem no prod
 
-Status: Aceita. Parcialmente substituída pela [ADR 0014](0014-digest-do-postgres-fixado-na-politica-de-admissao.md), na parte do Postgres
+Status: Aceita. Parcialmente substituída, na parte do Postgres, pela [ADR 0014](0014-digest-do-postgres-fixado-na-politica-de-admissao.md), que a [ADR 0016](0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md) substituiu
 
 Data: 2026-12-14
 
