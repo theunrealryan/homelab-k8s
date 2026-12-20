@@ -1,0 +1,42 @@
+digraph G {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=30, labelloc=t, label="Fluxo de entrega: do PR ao prod\n", nodesep=0.45, ranksep=0.8, pad=0.5, dpi=130, bgcolor=white, newrank=true, splines=ortho];
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=17, margin="0.22,0.16", width=3.5, height=1.5, penwidth=1.6];
+  edge [color="#555555", penwidth=1.8, arrowsize=1.0];
+
+  n1  [label=<<B>1. Teste local no dev</B><BR/>docker build + k3d image import<BR/>smoke no tasks-dev<BR/>(manual, antes do PR)>, fillcolor="#fff1dc", color="#e0a05a"];
+  n2  [label=<<B>2. Pull request</B><BR/>commits assinados (ruleset)<BR/>checks obrigatórios: app,<BR/>manifests, terraform, e2e>, fillcolor="#fff1dc", color="#e0a05a"];
+  n3  [label=<<B>3. CI no PR</B><BR/>app · manifests · terraform · e2e<BR/>postgres-check · CodeQL<BR/>bootstrap from-scratch (PR de infra)<BR/>admission-policy (se mudar a política)>, fillcolor="#e8f1ff", color="#5b8fd1"];
+  n4  [label=<<B>4. Merge na main</B><BR/>só com os 4 checks verdes<BR/>e commits assinados>, fillcolor="#fff1dc", color="#e0a05a"];
+
+  n5  [label=<<B>5. jobs image e postgres-image</B><BR/>build e push no GHCR (API e Postgres)<BR/>tag sha-SHA, SBOM do BuildKit>, fillcolor="#e8f1ff", color="#5b8fd1"];
+  n6  [label=<<B>6. Trivy nos dois jobs</B><BR/>scan do digest publicado<BR/>HIGH/CRITICAL com correção reprova>, fillcolor="#fdeaea", color="#c0392b"];
+  n7  [label=<<B>7. jobs sbom</B><BR/>SBOM SPDX do digest publicado>, fillcolor="#fdeaea", color="#c0392b"];
+  n8  [label=<<B>8. jobs attest</B><BR/>proveniência SLSA + SBOM<BR/>gh attestation verify>, fillcolor="#fdeaea", color="#c0392b"];
+
+  n9  [label=<<B>9. PR de promoção</B><BR/>manual: tag@digest nos<BR/>overlays dev e prod>, fillcolor="#fff1dc", color="#e0a05a"];
+  n10 [label=<<B>10. Teste no dev</B><BR/>overlay da branch + smoke<BR/>depois, merge da promoção>, fillcolor="#fff1dc", color="#e0a05a"];
+  n11 [label=<<B>11. slo-gate + preflight</B><BR/>sem alerta de queima rápida<BR/>política enforce admite o Postgres<BR/>atestado do digest verificado<BR/>label do namespace; sem PV com Delete>, fillcolor="#fff1dc", color="#e0a05a"];
+  n12 [label=<<B>12. Sync manual no Argo CD</B><BR/>dry-run, depois sync com prune<BR/>no SHA do merge>, fillcolor="#fff1dc", color="#e0a05a"];
+
+  n13 [label=<<B>13. Admissão no tasks-prod</B><BR/>API e Postgres: atestado do<BR/>ci.yml na main<BR/>outra imagem: negada>, fillcolor="#fdeaea", color="#c0392b"];
+  n14 [label=<<B>14. tasks-prod</B><BR/>rollout, HPA 2 a 4<BR/>smoke em HTTPS>, fillcolor="#e6f6ea", color="#4aa564"];
+  leg [shape=plain, style="", label=<<TABLE BORDER="0" CELLSPACING="6" CELLPADDING="6">
+    <TR><TD BGCOLOR="#e8f1ff" BORDER="1" COLOR="#5b8fd1">automático</TD></TR>
+    <TR><TD BGCOLOR="#fff1dc" BORDER="1" COLOR="#e0a05a">manual ou decisão humana</TD></TR>
+    <TR><TD BGCOLOR="#fdeaea" BORDER="1" COLOR="#c0392b">segurança da cadeia, automática</TD></TR>
+    <TR><TD BGCOLOR="#e6f6ea" BORDER="1" COLOR="#4aa564">resultado</TD></TR></TABLE>>, fontsize=15];
+
+  {rank=same; n1; n2; n3; n4;}
+  {rank=same; n5; n6; n7; n8;}
+  {rank=same; n9; n10; n11; n12;}
+  {rank=same; n13; n14; leg;}
+
+  n1 -> n2 -> n3 -> n4;
+  n5 -> n6 -> n7 -> n8;
+  n9 -> n10 -> n11 -> n12;
+  n13 -> n14;
+  n1 -> n5 -> n9 -> n13 [style=invis, weight=100];
+  n4:s -> n5:n [constraint=false];
+  n8:s -> n9:n [constraint=false];
+  n12:s -> n13:n [constraint=false];
+}

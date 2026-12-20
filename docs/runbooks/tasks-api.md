@@ -1,6 +1,6 @@
 # Runbook: API de tarefas
 
-Alertas definidos em `infra/terraform/values/kube-prometheus-stack.yaml`, grupos `tasks-api-slo-alerts` e `tasks-api`; as regras de gravação ficam no grupo `tasks-api-slo`. Os comandos usam o contexto `k3d-homelab`; troque `<NS>` por `tasks-prod` ou `tasks-dev`. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log ([Roteamento de alertas](../../README.md#roteamento-de-alertas)):
+Alertas definidos em `infra/terraform/values/kube-prometheus-stack.yaml`, grupos `tasks-api-slo-alerts` e `tasks-api`; as regras de gravação ficam no grupo `tasks-api-slo`. Os comandos usam o contexto `k3d-homelab`; troque `<NS>` por `tasks-prod` ou `tasks-dev`. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log ([Roteamento de alertas](../observabilidade.md#roteamento-de-alertas)):
 
 ```bash
 kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab --tail=20
@@ -8,7 +8,7 @@ kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab --tail=20
 
 ## TasksApiAvailabilityBudgetBurnFast
 
-O prod está devolvendo 5xx, 499 ou 429 num ritmo que gasta o orçamento de 30 dias do SLO de 99,5% em 2 a 5 dias. A regra dispara depois de 2 min com mais de 7,2% de erros na última hora e nos últimos 5 min, ou mais de 3% nas últimas 6 h e nos últimos 30 min, que são 14,4 e 6 vezes o orçamento de 0,5%. A janela longa precisa ter pelo menos 50 requisições ([SLOs](../../README.md#slos)). É `critical` e cala o `...BurnSlow` do mesmo SLO.
+O prod está devolvendo 5xx, 499 ou 429 num ritmo que gasta o orçamento de 30 dias do SLO de 99,5% em 2 a 5 dias. A regra dispara depois de 2 min com mais de 7,2% de erros na última hora e nos últimos 5 min, ou mais de 3% nas últimas 6 h e nos últimos 30 min, que são 14,4 e 6 vezes o orçamento de 0,5%. A janela longa precisa ter pelo menos 50 requisições ([SLOs](../observabilidade.md#slos)). É `critical` e cala o `...BurnSlow` do mesmo SLO.
 
 Primeiro olhar:
 
@@ -33,7 +33,7 @@ Causas já vistas:
 | Nenhum pod pronto, Traefik responde 503 | Postgres fora (o `/ready` consulta o banco, e em uns 15 s, com 3 falhas a cada 5 s, o readiness tira todos os pods do Service), Deployment a zero, pods em `CreateContainerError` depois de reiniciar o host, ou imagem negada pelo policy-controller | Postgres: `kubectl get pod postgres-0 -n tasks-prod` e os logs dele. Deployment a zero: escalar de volta (abaixo). Pods presos depois do reinício: `scripts/post-reboot.sh`. Imagem negada: o evento do ReplicaSet (abaixo) e `gh attestation verify` |
 | API responde 503 com pods prontos | Postgres caindo, nos segundos antes de o readiness tirar os pods; a API devolve 503 sem detalhe quando o banco falha | `kubectl get pod postgres-0 -n tasks-prod`, logs do Postgres |
 | 429 no painel de respostas do Traefik | Tráfego acima do rate limit de 400 req/s com *burst* de 200 por host ([ADR 0006](../adr/0006-rate-limit-global-por-host.md)); o limite é do host, então todos os clientes recebem 429 | Ver se há um teste de carga registrado (queima planejada pela ADR 0013). O 429 sai do Traefik e não chega à API, e o Traefik do K3s roda sem log de acesso. O limite fica em `k8s/base/api-ratelimit.yaml` |
-| 5xx logo depois de um sync | Versão nova com erro | Sincronizar o Application na revisão anterior da `main` com o comando da seção [Argo CD](../../README.md#argo-cd) ([Promover de dev para prod](../../README.md#promover-de-dev-para-prod)); no ensaio, 88 s até o rollout terminar, sem requisição perdida. Depois, o PR que reverte `newTag` e `digest`, para a `main` voltar a descrever o que roda |
+| 5xx logo depois de um sync | Versão nova com erro | Sincronizar o Application na revisão anterior da `main` com o comando da seção [Argo CD](../entrega.md#argo-cd) ([Promover de dev para prod](../entrega.md#promover-de-dev-para-prod)); no ensaio, 88 s até o rollout terminar, sem requisição perdida. Depois, o PR que reverte `newTag` e `digest`, para a `main` voltar a descrever o que roda |
 
 Para o Deployment a zero e para a imagem negada:
 
@@ -42,7 +42,7 @@ kubectl scale deploy/tasks-api -n tasks-prod --replicas=2 --context k3d-homelab
 kubectl get events -n tasks-prod --field-selector involvedObject.kind=ReplicaSet,type=Warning --context k3d-homelab
 ```
 
-Com o Deployment a zero, o HPA para de ajustar as réplicas até alguém escalar de novo. Uma imagem negada aparece como `FailedCreate`, com o motivo do policy-controller, por exemplo `no matching CertificateIdentity found` ([Verificação de imagem](../../README.md#verificação-de-imagem)).
+Com o Deployment a zero, o HPA para de ajustar as réplicas até alguém escalar de novo. Uma imagem negada aparece como `FailedCreate`, com o motivo do policy-controller, por exemplo `no matching CertificateIdentity found` ([Verificação de imagem](../entrega.md#verificação-de-imagem)).
 
 O alerta some quando nenhum dos dois pares vale mais. A janela de 5 min do par de 1 h limpa 5 min depois da volta. Se o par de 6 h também ficou verdadeiro (queda longa, ou outra queda nas últimas 6 h), o alerta só some quando a janela de 30 min limpa, uns 30 min depois da volta: nas duas quedas medidas no prod, 29,5 min.
 

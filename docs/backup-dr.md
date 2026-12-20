@@ -1,0 +1,180 @@
+# Backup, restore e recuperação do zero
+
+[Voltar ao README](../README.md)
+
+## Ensaio de recuperação do zero
+
+O ensaio veio antes do `bootstrap.sh`: seguiu à mão os passos do "Subir do zero" daquela época, que o script automatizou depois, num segundo cluster (`homelab-dr`, portas 9080, 9443 e 6551) ao lado do principal, a partir de um `git worktree` separado, com state do Terraform vazio e `-var kube_context=k3d-homelab-dr`. O nome, as portas e o contexto mudaram para os dois clusters rodarem juntos. O script fixa o contexto `k3d-homelab` e a porta 8443, e quem o roda sem mudança, num runner vazio, é o workflow `bootstrap`. Depois do prod no ar, os dumps mais recentes do OneDrive foram decifrados e restaurados com o `restore.sh` ([Cópia fora do cluster](#cópia-fora-do-cluster)).
+
+A primeira tentativa travou no sync do prod, por três motivos que só aparecem num cluster vazio:
+
+| Problema | Correção |
+| --- | --- |
+| O Argo CD subiu antes das CRDs do cert-manager e falhou com `unable to resolve parseableType` para o `Certificate` | `helm_release.argocd` passa a depender do cert-manager e do kube-prometheus-stack |
+| O PVC `postgres-backups` (local-path, `WaitForFirstConsumer`) fica `Pending` até o primeiro job; o Argo trata PVC `Pending` como `Progressing` e não sai da wave 0 | Health check em Lua no `argocd-cm`: PVC do `local-path` em `Pending` e ainda sem nó escolhido conta como saudável; depois que o scheduler escolhe o nó, volta a ser `Progressing` até o bind |
+| O HPA, na wave 0, apontava para o Deployment da wave 2 e ficou `Degraded`, o que derrubou o sync | PDB na wave 2, junto com o Deployment, e HPA na wave 3 |
+
+Com as correções, do `k3d cluster create` ao backup do prod verificado. Além dos passos de subir o cluster, o ensaio decifrou os dumps com age e rodou o `restore.sh` em cada namespace:
+
+| Etapa | Tempo acumulado |
+| --- | --- |
+| Cluster criado | 27 s |
+| Terraform aplicado (28 recursos naquela versão) | 374 s |
+| Dev no ar, papel `backup` criado, smoke HTTPS ok | 456 s |
+| Primeiro sync do prod concluído pelo Argo | 538 s |
+| Prod no ar, papel `backup`, smoke HTTPS ok | 539 s |
+| Dumps do OneDrive restaurados (dev com 6 tarefas, prod com 0) | 541 s |
+| Job de backup do prod com restore verificado | 552 s |
+
+O Terraform ocupa 347 dos 552 s. O dump do prod tinha 0 tarefas, então o restore do prod conferiu o caminho e o esquema, não dados. O mesmo caminho roda no workflow `bootstrap.yml`, num runner do GitHub, com um backup e um restore no dev no lugar dos dumps do OneDrive: em todo PR que muda o que ele cobre e, a partir de 21/12/2026, toda segunda-feira. O ensaio foi manual e único; o caminho repetível é esse workflow. Com corte em 20/12/2026 às 20:55 UTC, dos 83 runs do workflow (14/12 a 20/12/2026, todos de `pull_request`), o job `from-scratch` rodou em 58: 51 passaram, 2 falharam e 5 foram canceladas. Nos 51 que passaram, ele levou de 220 s a 339 s, com mediana de 272 s, do início ao fim do job. Nos outros 25 runs o job foi pulado (24) ou o run foi cancelado antes de criar os jobs (1). Fonte: `gh api repos/theunrealryan/homelab-k8s/actions/runs/<ID>/jobs`, com `started_at` e `completed_at` do job.
+
+| | Valor |
+| --- | --- |
+| Perda máxima de dados (RPO) | Meta de 24 h, quando as duas rodadas diárias acontecem: o CronJob às 21h e a cópia cifrada às 21h30, que só roda com o usuário logado e o Docker de pé. O cluster alerta quando o último dump tem mais de 26 h ([Backup agendado](#backup-agendado)). Fora do notebook, o alerta olha a idade do dump mais novo de cada namespace na pasta sincronizada e também dispara com 26 h ([Cópia fora do cluster](#cópia-fora-do-cluster)) |
+| Tempo medido para reconstruir tudo com restore | 552 s no ensaio manual, com os passos acima. No workflow `bootstrap`, o job `from-scratch` levou de 220 s a 339 s (mediana de 272 s) em 51 runs de PR com sucesso, de 58 em que o job rodou (14/12 a 20/12/2026, corte às 20:55 UTC), com backup e restore no dev em vez dos dumps do OneDrive |
+
+## Backup e restore
+
+`backup.sh` gera um `pg_dump` em formato custom dentro de `backups/`, que fica fora do Git. `restore.sh` escala a API do namespace a zero, espera os pods saírem, aplica o dump com `pg_restore --clean --if-exists --single-transaction`, mostra quantas tarefas ficaram e devolve a API ao número de réplicas que tinha. Os `DROP` e os `CREATE` vão numa transação só: se o restore falha no meio, o Postgres desfaz tudo, o banco fica como estava e a API volta sobre os dados antigos. Para conferir, um event trigger num banco de teste do dev rejeitou o `CREATE TABLE` depois dos `DROP`: com `--exit-on-error` sozinho o banco ficou sem nenhuma tabela, com `--single-transaction` as 6 tarefas continuaram lá. Fora do `tasks-dev`, pede que o nome do namespace seja digitado antes de começar (ou `CONFIRM=<namespace>` no ambiente). Antes de parar a API, confere o arquivo com `pg_restore --list`: um arquivo que não é dump encerra o script com a API no ar. Se algum pod da API continua de pé 90 s depois da escala a zero, ou se o `kubectl` falha ao conferir, o script para antes do `pg_restore` e devolve as réplicas. Com essa espera reduzida para 1 s numa cópia do script, ele parou em 5 s, com a API de volta e o banco com as mesmas 6 tarefas. No `tasks-dev`, com um dump do `backup.sh`, o script levou 18 s do começo ao fim, voltou com as 6 tarefas, e o smoke passou em seguida:
+
+```bash
+bash scripts/backup.sh tasks-prod
+bash scripts/restore.sh tasks-prod backups/tasks-prod-<DATA>.dump
+```
+
+No `tasks-prod`, o restore deixa a API sem réplica enquanto roda. Nesse intervalo o Traefik responde 503 (`no available server`), que conta contra o SLO de disponibilidade ([SLOs](observabilidade.md#slos)), e com mais de 2 min sem réplica o `TasksApiNoReplicasAvailable` dispara, como `critical` no prod ([Roteamento de alertas](observabilidade.md#roteamento-de-alertas) mede esse caminho no dev). O 503 vem do `allowEmptyServices=true` com que o K3s instala o Traefik; sem essa opção, o Traefik não cria a rota para um Service sem endpoint, e a queda some das métricas do router.
+
+O dump preserva o dono das tabelas, então o papel `tasks` precisa existir no destino. Num volume novo, o initdb do Postgres cria esse papel antes do restore.
+
+Teste no `tasks-dev`: 3 tarefas criadas, dump de 2,5 KB, as 3 apagadas pela API, restore. As 3 voltaram com os mesmos ids, a tabela continuou com dono `tasks` e a tarefa criada em seguida recebeu o id 5, o que mostra que a sequência também foi restaurada.
+
+### Backup agendado
+
+O CronJob `postgres-backup` roda todo dia às 21h (`America/Belem`) nos dois ambientes ([ADR 0011](adr/0011-backup-agendado-com-restore-verificado.md)). Ele grava o dump como `.partial` no PVC `postgres-backups`, restaura esse arquivo numa instância efêmera do Postgres dentro do próprio pod e conta as linhas de `tasks`. A contagem é comparada com a da origem no mesmo snapshot: uma sessão do `psql` abre uma transação `REPEATABLE READ`, exporta o snapshot com `pg_export_snapshot()` e conta as linhas, e o `pg_dump --snapshot` lê exatamente esse estado. Se o restore tem outro número, o job falha, mesmo com escritas durante o dump. No dev, com 300 mil linhas e 400 inserts rodando durante o job, o snapshot tinha 300.043 linhas e o restore também; os inserts que chegaram depois do snapshot ficaram para o próximo dump. Só depois do restore o arquivo ganha o nome final. Se o restore falhar, o job falha e o `.partial` é apagado. Ficam os 7 dumps mais recentes.
+
+O job conecta com o papel `backup`, que só tem `pg_read_all_data`. A senha fica no Secret `postgres-backup`, gerado pelo Terraform por campo *write-only*, separado do Secret `postgres` para que trocar uma senha não mexa nas outras. O papel não vem do initdb, porque o initdb só roda num volume vazio. Ele é criado por um script idempotente, que lê a senha do Secret por stdin e roda `psql` dentro do `postgres-0`. Num ambiente novo, a ordem é `terraform apply` (cria o Secret), apply do overlay ou sync do Argo, esperar o `postgres-0` ficar pronto, `backup-role.sh` e um job manual:
+
+```bash
+bash scripts/backup-role.sh tasks-dev
+kubectl create job backup-manual -n tasks-dev --from=cronjob/postgres-backup --context k3d-homelab
+kubectl logs job/backup-manual -n tasks-dev --context k3d-homelab
+```
+
+Alertas: último sucesso há mais de 26 h, CronJob há 26 h sem nenhum sucesso, e job do CronJob falhado nas últimas 26 h. O CronJob não roda com o notebook desligado. Se o cluster voltar até 1 h depois das 21h, o `startingDeadlineSeconds` ainda dispara a rodada; depois disso ela é descartada e o alerta de 26 h avisa. Um job criado com `--from=cronjob` pertence ao CronJob e, quando termina, atualiza o `lastSuccessfulTime` dele: no dev, um job manual que terminou às 15:52:14 mudou o campo para 15:52:14. Então uma rodada manual com sucesso limpa os dois alertas de 26 h. O alerta de job falhado vale para qualquer job do CronJob, agendado ou manual, e some quando um job iniciado depois termina com sucesso.
+
+O PVC `postgres-backups` usa o local-path, que só cria o volume quando um pod o monta (`WaitForFirstConsumer`). Até o primeiro job, ele fica `Pending`. A saúde padrão do Argo CD trata isso como `Progressing` e prendia o sync; um health check em Lua no `argocd-cm` conta como saudável o PVC do `local-path` em `Pending` que ainda não tem nó escolhido ([Ensaio de recuperação do zero](#ensaio-de-recuperação-do-zero)). O `tests/argocd-health/run.sh` cobre os quatro casos (Bound, Lost, Pending antes e depois da escolha do nó) com a mesma imagem do Argo CD do cluster.
+
+Os dumps ficam no disco do nó do k3d que hospeda o volume. Para restaurar um deles, copie com `docker cp` e use o `restore.sh` (no Git Bash, `MSYS_NO_PATHCONV=1` evita que o caminho do container vire caminho do Windows):
+
+```bash
+ns=tasks-dev
+pv=$(kubectl get pvc postgres-backups -n $ns --context k3d-homelab -o jsonpath='{.spec.volumeName}')
+node=$(kubectl get pv $pv --context k3d-homelab -o jsonpath='{.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0]}')
+dir=$(kubectl get pv $pv --context k3d-homelab -o jsonpath='{.spec.local.path}')
+f=$(MSYS_NO_PATHCONV=1 docker exec $node sh -c "ls -1r $dir/tasks-*.dump | head -1")
+mkdir -p backups && MSYS_NO_PATHCONV=1 docker cp "$node:$f" backups/
+bash scripts/restore.sh $ns "backups/$(basename $f)"
+```
+
+No `tasks-dev`, o dump mais recente do PVC, copiado assim, voltou com as 6 tarefas, e o smoke passou em seguida.
+
+Medido:
+
+- No dev, os dois primeiros jobs falharam com `Connection refused`. A NetworkPolicy libera o pod do backup, mas o kube-router ainda não tinha o IP do pod novo quando a primeira conexão saiu. O script agora tenta o `pg_isready` até 30 vezes, com 1 s entre as tentativas; no job seguinte, bastou 1 nova tentativa.
+- Com o papel `backup`, `SELECT` funciona, `INSERT` dá `permission denied for table tasks` e `CREATE TABLE` dá `permission denied for schema public`.
+- Num Postgres 18 com 500 mil linhas (63 MB), o script gerou um dump de 14,6 MB e verificou o restore em 4 s, nas duas rodadas.
+
+### Cópia fora do cluster
+
+O PVC fica no disco do notebook, junto com o banco. `scripts/offsite-backup.sh` roda no host, fora do cluster ([ADR 0012](adr/0012-copia-do-backup-fora-do-cluster-com-age.md)). Ele copia por `docker cp` os dumps que ainda não estão no destino, cifra cada um com [age](https://age-encryption.org) para uma chave pública e grava em `OFFSITE_DIR`. O `terraform.tfstate` vai junto, também cifrado, só quando o hash muda. Ficam os 14 mais recentes de cada tipo. Nenhuma credencial entra no cluster: o destino é uma pasta local que o cliente do OneDrive sincroniza.
+
+```bash
+mkdir -p ~/.config/homelab-k8s
+age-keygen -o ~/.config/homelab-k8s/age-identity.txt
+age-keygen -y ~/.config/homelab-k8s/age-identity.txt > ~/.config/homelab-k8s/age-recipient.txt
+mkdir -p ~/OneDrive/homelab-backups
+OFFSITE_DIR=~/OneDrive/homelab-backups bash scripts/offsite-backup.sh
+```
+
+A chave privada fica fora do repositório e da pasta sincronizada. No Windows, a ACL dela fica só com o usuário atual:
+
+```bash
+powershell.exe -NoProfile -Command '$f = Join-Path $env:USERPROFILE ".config\homelab-k8s\age-identity.txt"; $who = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name; icacls $f /inheritance:r /grant:r "${who}:F"'
+```
+
+Sem uma cópia da chave fora do notebook, os arquivos do OneDrive não servem para nada se o notebook se perder. Na pasta sincronizada, só o log, o `last-success` e o sha256 do state ficam em texto claro.
+
+Uma falha num namespace (PVC ausente, container do nó parado) ou no state não impede o resto: o script registra `falha em <ns>` ou `falha no state do Terraform` no log, termina com código 1 e não atualiza o `last-success`. Arquivos `.partial` de uma rodada interrompida são apagados na seguinte. O script recusa um `OFFSITE_DIR` que não existe, para não gravar numa pasta fora da sincronização quando o OneDrive muda de lugar, e um `KEEP` que não seja inteiro maior que zero.
+
+Ao fim de uma rodada sem falhas, o script grava duas séries em `/var/lib/node-exporter/textfile/offsite_backup.prom`, dentro do container do nó (`METRICS_NODE`, padrão `k3d-homelab-server-0`): o horário da rodada e, por namespace, o horário do dump mais novo que está no destino, lido do nome do arquivo. A escrita vai para um arquivo temporário e termina num `mv`, para o coletor nunca ler um arquivo pela metade. O node-exporter lê o diretório pelo coletor textfile, montado por `hostPath` só de leitura. O `OffsiteBackupTooOld` dispara quando o dump mais novo de um namespace no destino passa de 26 h; assim pega a tarefa que não rodou e também a que roda sem dump novo para copiar. O `OffsiteBackupMetricAbsent` dispara quando a série some por 1 h ([runbook](runbooks/backup.md#offsitebackuptooold)). As duas regras olham a pasta local, e o envio dela para a nuvem fica com o cliente do OneDrive. O arquivo vive no container do nó e some quando o cluster é recriado; rodar a tarefa à mão logo depois evita o segundo alerta. Se a cópia terminar e só a escrita da métrica falhar, o script registra isso no log, deixa o `last-success` no horário antigo e termina com código 1.
+
+No Windows, uma tarefa agendada roda o script todo dia às 21h30, meia hora depois do CronJob, e só com o usuário logado e o Docker de pé. Em 20/12/2026, `Get-ScheduledTask` mostrou `DisallowStartIfOnBatteries` e `StopIfGoingOnBatteries` ligados e `StartWhenAvailable` desligado: com o notebook na bateria a tarefa não inicia, se ele passar para a bateria durante a execução ela é interrompida, e uma rodada perdida (notebook desligado ou em suspensão às 21h30) não é recuperada depois. A tarefa chama um wrapper local que exporta `OFFSITE_DIR` e o caminho do `age` e manda a saída para `task-output.log`:
+
+```bash
+MSYS_NO_PATHCONV=1 schtasks /Create /TN homelab-offsite-backup /SC DAILY /ST 21:30 /TR "\"C:\Program Files\Git\bin\bash.exe\" -l \"<WRAPPER>\"" /F
+```
+
+Restore sem o cluster, num Postgres avulso (no Linux, `-v "$PWD/dr:/dr:ro"` no lugar do `cygpath`):
+
+```bash
+mkdir -p dr
+age -d -i ~/.config/homelab-k8s/age-identity.txt -o dr/dev.dump ~/OneDrive/homelab-backups/tasks-dev/<ARQUIVO>.dump.age
+img=$(grep -ho 'ghcr.io/[^ ]*/postgres:[^ ]*@sha256:[0-9a-f]*' k8s/base/postgres-statefulset.yaml)
+docker run -d --name dr-test -e POSTGRES_HOST_AUTH_METHOD=trust -v "$(cygpath -w "$PWD/dr"):/dr:ro" "$img"
+until docker exec dr-test pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
+docker exec dr-test createdb -U postgres tasks
+MSYS_NO_PATHCONV=1 docker exec dr-test pg_restore -U postgres -d tasks --no-owner --no-acl --exit-on-error /dr/dev.dump
+docker rm -f dr-test
+rm -f dr/dev.dump && rmdir dr
+```
+
+O `.gitignore` ignora `dr/`, `*.dump`, `*.age` e `homelab-ca.crt`, para um dump decifrado ou o certificado da CA não entrarem num commit por engano.
+
+Medido:
+
+- A primeira execução cifrou 3 dumps (2 do dev, 1 do prod), de 3,5 KB cada, em arquivos `.age` de cerca de 5,2 KB. A segunda não copiou nada.
+- A tarefa agendada, disparada com `schtasks /Run`, terminou com resultado 0.
+- O dump do dev, decifrado do OneDrive, foi restaurado num container avulso em 6 s, contando a subida do Postgres. Voltou com 6 tarefas e id máximo 13, os mesmos números do banco vivo.
+- O state decifrado teve o mesmo sha256 do original.
+- Com `default` (sem PVC) e `tasks-dev` na mesma rodada, num destino com espaço no nome e `KEEP=1`: o `tasks-dev` e o state foram copiados, a retenção deixou só o dump mais novo, o `.partial` deixado de propósito sumiu e o script terminou com código 1.
+- Logo depois do apply que ligou o coletor, sem a série, o `OffsiteBackupMetricAbsent` ficou pending. A tarefa disparada com `schtasks /Run` copiou o state e 6 dumps, terminou com resultado 0 e gravou o mesmo horário do `last-success`. O Prometheus leu a série com 27 s de idade, e o alerta pendente saiu 1 min 25 s depois da gravação, sem disparar.
+
+### Upgrade de versão major
+
+Ensaio de 18.7 para 19.0 num namespace descartável, com o 19 num PVC novo. A imagem do 18 em diante guarda os dados em `/var/lib/postgresql/<major>/docker`, então trocar só a tag sobre o mesmo PVC subiria um banco vazio em outro diretório. Antes de qualquer upgrade, confira os dois lados com `SHOW data_directory` e `SHOW data_checksums`. No ensaio, foram `18/docker` e `19/docker`, ambos com checksums ligados. O ensaio foi feito antes da imagem de uma camada: o `images/postgres/Dockerfile` fixa `PATH`, `PG_MAJOR` e `PGDATA` em 18 e, numa troca de major, os três mudam à mão ([ADR 0016](adr/0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)).
+
+O dump usa o cliente da versão nova, rodando no pod do 19, e vai direto para o `pg_restore`:
+
+```bash
+kubectl exec -n <NS> <POD_19> --context k3d-homelab -- sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h <SERVICO_18> -U postgres -d tasks -Fc | pg_restore -U postgres -d tasks --exit-on-error'
+```
+
+Com 500 mil linhas (63 MB), as 3 rodadas levaram 2,2 s, 2,4 s e 2,4 s. Contagem e `md5` de todas as linhas ficaram iguais nos dois lados, e o próximo id no 19 foi 500001, o que mostra que a identidade foi copiada. Com as escritas paradas durante a cópia, o RPO é zero e o RTO é a cópia mais a troca do serviço.
+
+## Senhas do Postgres
+
+O Terraform gera as senhas dos papéis `tasks` e `postgres` de cada ambiente e grava no Secret `postgres` do namespace por campo *write-only* ([ADR 0007](adr/0007-senhas-do-postgres-pelo-terraform-write-only.md)). O initdb usa as senhas só na primeira inicialização do volume, então trocar a senha exige mudar os papéis no banco.
+
+Para trocar as senhas de um ambiente:
+
+1. Subir o número do ambiente em `postgres_password_revisions` (`infra/terraform/variables.tf`), abrir PR e, depois do merge, rodar `terraform apply`.
+2. Aplicar as senhas novas nos papéis e reiniciar a API no mesmo bloco. O valor sai do Secret e entra no `psql` por stdin, sem aparecer na tela. O `SET log_min_error_statement` evita que um `ALTER ROLE` com erro grave a senha no log do Postgres. Entre o `ALTER ROLE` e o fim do rollout, as conexões novas da API falham e o `/ready` responde 503.
+
+```bash
+ns=tasks-dev
+{ printf '%s\n' "SET log_min_error_statement = panic;"
+  kubectl get secret postgres -n "$ns" --context k3d-homelab -o go-template='\set app {{index .data "password" | base64decode}}{{"\n"}}\set su {{index .data "superuser-password" | base64decode}}{{"\n"}}'
+  printf '%s\n' "ALTER ROLE tasks PASSWORD :'app';" "ALTER ROLE postgres PASSWORD :'su';"
+} | kubectl exec -i -n "$ns" postgres-0 --context k3d-homelab -- psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres >/dev/null &&
+kubectl rollout restart deployment/tasks-api -n "$ns" --context k3d-homelab &&
+kubectl rollout status deployment/tasks-api -n "$ns" --context k3d-homelab
+```
+
+3. Rodar o `smoke.sh` do ambiente.
+
+O `pg_hba.conf` da imagem aceita conexões locais e por `127.0.0.1` sem senha. Para conferir a senha do Secret, conecte pelo IP do pod:
+
+```bash
+kubectl get secret postgres -n "$ns" --context k3d-homelab -o go-template='{{index .data "password" | base64decode}}' |
+  kubectl exec -i -n "$ns" postgres-0 --context k3d-homelab -- sh -c 'read -r p || true; PGPASSWORD="$p" psql -X -h "$(hostname -i)" -U tasks -d tasks -tAc "select current_user"'
+```

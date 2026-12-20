@@ -8,7 +8,7 @@ Data: 2026-12-07
 
 ## Contexto
 
-O homelab roda num notebook, com memória dividida com outras cargas. Um cluster k3d com a observabilidade e os dois ambientes usa perto de 3,5 GiB. Essa era a estimativa na hora da decisão. A medição de 20/12/2026, com todos os add-ons, dev e prod rodando, está no [README, seção Consumo medido](../../README.md#consumo-medido): os containers do k3d somam cerca de 5,2 GiB no `docker stats` (2,88 GiB no control plane, 1,15 GiB e 1,18 GiB nos agents) e os pods somam 2.761 MiB no `kubectl top`.
+O homelab roda num notebook, com memória dividida com outras cargas. Um cluster k3d com a observabilidade e os dois ambientes usa perto de 3,5 GiB. Essa era a estimativa na hora da decisão. A medição de 20/12/2026, com todos os add-ons, dev e prod rodando, está no [README, seção Consumo medido](../medicoes.md#consumo-medido): os containers do k3d somam cerca de 5,2 GiB no `docker stats` (2,88 GiB no control plane, 1,15 GiB e 1,18 GiB nos agents) e os pods somam 2.761 MiB no `kubectl top`.
 
 ## Decisão
 

@@ -1,0 +1,200 @@
+# Arquitetura, escolhas e limites
+
+[Voltar ao README](../README.md)
+
+## Escopo e limites
+
+O projeto mostra cada capacidade uma vez, na forma que ela teria num ambiente de produção, num único notebook. Isso define alguns limites:
+
+- Os três nós do k3d são containers no mesmo host e no mesmo disco. Topology spread, PDB e réplicas mostram a configuração; uma falha do notebook derruba tudo.
+- Postgres, Alertmanager, Prometheus e o Traefik (o padrão do K3s) têm uma réplica cada. O Prometheus guarda 3 dias.
+- O `local-path` do K3s não impõe o tamanho do PVC: o kubelet reporta a capacidade do disco do host (cerca de 1 TB em `kubelet_volume_stats_capacity_bytes`, nos PVCs do Postgres, do Loki e do Prometheus). Os 1, 2 e 5 GiB do diagrama são só declarativos, e o `KubePersistentVolumeFillingUp` não dispara pelo crescimento do volume.
+- Os alertas vão para um receiver que grava em log dentro do cluster. Ninguém recebe mensagem.
+- Os Secrets do K3s são cifrados no datastore com uma chave que fica no mesmo nó. Isso protege uma cópia vazada do arquivo do datastore, não o nó.
+- O repositório tem um mantenedor. Os PRs passam pelos checks obrigatórios e por commits assinados, e quem aprova o merge é o mesmo autor.
+
+## Arquitetura
+
+As duas imagens do [README](../README.md) mostram a arquitetura e o fluxo de entrega. Os diagramas abaixo têm mais detalhe: o primeiro segue uma requisição e a imagem até o cluster, o segundo mostra onde cada peça roda.
+
+### Fluxo de uma requisição
+
+```mermaid
+flowchart LR
+  U[curl / navegador] -->|127.0.0.1:8443 HTTPS<br/>8080 redireciona| LB[k3d load balancer]
+  LB --> T[Traefik]
+
+  subgraph cluster[K3s: 1 server + 2 agents]
+    T -->|tasks.dev.localhost| ADEV[tasks-api]
+    T -->|tasks.localhost| APROD[tasks-api x2..4]
+    T -->|grafana.localhost| G[Grafana]
+
+    subgraph dev[tasks-dev]
+      ADEV -->|papel sem superuser| PDEV[(Postgres)]
+    end
+
+    subgraph prod[tasks-prod]
+      APROD -->|papel sem superuser| PPROD[(Postgres)]
+    end
+
+    subgraph argocd[argocd]
+      AR[Argo CD] -->|sync manual da main| APROD
+    end
+
+    subgraph monitoring[monitoring]
+      P[Prometheus] -->|:9100| ADEV
+      P -->|:9100| APROD
+      P -->|métricas| T
+      AL[Alloy] -->|logs dos pods| L[Loki]
+      G --> P
+      G --> L
+    end
+  end
+
+  GH[GitHub Actions] -->|scan, SBOM, atestado| GHCR[(GHCR)]
+  GHCR -.->|pull| APROD
+```
+
+### Onde cada peça roda
+
+O diagrama abaixo mostra onde cada peça roda: os containers do k3d, os namespaces, os objetos de cada um, os volumes e quem cria cada parte (Terraform ou Kustomize). `tasks-dev` e `tasks-prod` saem da mesma `base`; as diferenças estão marcadas no próprio bloco.
+
+```mermaid
+flowchart TB
+  user["curl / navegador<br/>*.localhost"]
+  ops["Você no host<br/>kubectl apply -k · terraform apply"]
+
+  subgraph gha["GitHub Actions (ci.yml)"]
+    ci["app · manifests · terraform · e2e<br/>image: Trivy, SBOM e atestado"]
+  end
+  ghcr[("GHCR<br/>tasks-api:sha-SHA do commit")]
+
+  subgraph host["Docker no host"]
+    lb["Load balancer do k3d<br/>127.0.0.1:8080 → :80<br/>127.0.0.1:8443 → :443"]
+    kapi["API do Kubernetes<br/>127.0.0.1:6550"]
+
+    subgraph k3s["K3s 'homelab': server-0 + agent-0 + agent-1 · Secrets cifrados no datastore"]
+
+      subgraph kube["kube-system (embutido no K3s)"]
+        traefik["Traefik<br/>Ingress controller"]
+        coredns["CoreDNS"]
+        lp["local-path<br/>provisioner"]
+      end
+
+      subgraph app["tasks-dev / tasks-prod · PSS restricted · NetworkPolicy default-deny"]
+        ing["Ingress tasks-api<br/>tasks.dev.localhost / tasks.localhost<br/>+ Middleware rate limit 400 req/s"]
+        svcapi["Service tasks-api<br/>:80 http · :9100 metrics"]
+        dep["Deployment tasks-api<br/>initContainer migrate + gunicorn :5000<br/>dev: 1 réplica · prod: HPA 2 a 4 + PDB"]
+        cm["ConfigMap tasks-api<br/>PGHOST, PGUSER, PGDATABASE"]
+        sec["Secret postgres<br/>password · superuser-password"]
+        svcpg["Service postgres<br/>headless :5432"]
+        pg["StatefulSet postgres<br/>Postgres 18 · initdb cria o papel tasks"]
+        pvc[("PVC data<br/>dev 1 Gi · prod 2 Gi")]
+        sm["ServiceMonitor tasks-api"]
+      end
+
+      subgraph argo["argocd (Terraform + Helm)"]
+        argocd["Argo CD sem ClusterRole<br/>Application tasks-prod · sync manual"]
+      end
+
+      subgraph mon["monitoring (Terraform + Helm)"]
+        prom["Prometheus<br/>kube-prometheus-stack · retenção 3 d"]
+        prompvc[("PVC 5 Gi")]
+        graf["Grafana<br/>grafana.localhost · dashboard Tasks API"]
+        loki["Loki monolítico<br/>filesystem · retenção 72 h"]
+        lokipvc[("PVC 5 Gi")]
+        alloy["Grafana Alloy<br/>Deployment, 1 réplica"]
+      end
+    end
+  end
+
+  user --> lb --> traefik
+  traefik -->|"Host: tasks.*"| ing --> svcapi --> dep
+  traefik -->|"Host: grafana.localhost"| graf
+  dep -->|"SQL :5432, papel tasks"| svcpg --> pg --> pvc
+  dep -.->|"DNS :53"| coredns
+  cm -.-> dep
+  sec -.-> dep
+  sec -.-> pg
+  lp -.->|"provisiona"| pvc
+  lp -.-> prompvc
+  lp -.-> lokipvc
+
+  sm -.->|"descoberta"| prom
+  prom -->|"scrape :9100"| svcapi
+  prom -->|"PodMonitor :metrics"| traefik
+  prom --> prompvc
+  alloy -->|"lê logs dos pods"| kapi
+  alloy -->|"push"| loki --> lokipvc
+  graf --> prom
+  graf --> loki
+
+  ops -->|"kubectl apply -k overlays/dev"| kapi
+  ops -->|"terraform: charts, Argo CD, NetworkPolicies do monitoring,<br/>Secrets do Grafana, do Argo CD e do Postgres"| kapi
+  argocd -->|"prod: sync manual de overlays/prod da main"| kapi
+  ops -.->|"teste antes do PR: docker build + k3d image import"| dep
+  ci -->|"push na main"| ghcr
+  ghcr -.->|"dev e prod: pull por tag@digest"| dep
+```
+
+| Camada | O que roda ali | Quem cria |
+| --- | --- | --- |
+| Host | Containers do k3d (1 server, 2 agents, load balancer); portas 8080, 8443 e 6550 só em `127.0.0.1` | `k3d cluster create --config cluster/k3d.yaml` |
+| `kube-system` | Traefik, CoreDNS e o provisionador local-path, que já vêm no K3s | K3s |
+| `tasks-dev` | API, Postgres, Ingress, Middleware, NetworkPolicies, ServiceMonitor | `kubectl apply -k k8s/overlays/dev` |
+| `tasks-prod` | O mesmo do dev, mais HPA e PDB | Namespace por `kubectl apply -f`; o resto pelo Argo CD, sync manual da `main` |
+| `argocd` | Argo CD (controller, server, repo-server, redis), AppProjects e o Application `tasks-prod`; Roles do Argo no `tasks-prod` | Terraform (`argocd.tf`) |
+| Secret `postgres` | Senhas dos papéis `tasks` e `postgres`, em campo *write-only* | Terraform (`app-secrets.tf`) |
+| `monitoring` | Prometheus, Grafana, Loki, Alloy, alertas, NetworkPolicies e o dashboard | Terraform (`main.tf`) |
+| `cert-manager` | cert-manager, a CA local e os ClusterIssuers | Terraform (`tls.tf`) |
+| `cosign-system` | policy-controller do Sigstore e as ClusterImagePolicies | Terraform (`policy.tf`) |
+| Fora do cluster | CI no GitHub Actions e a imagem no GHCR | `.github/workflows/ci.yml` |
+
+## Escolhas
+
+| Componente | Escolha | Por quê |
+| --- | --- | --- |
+| Cluster | K3s via [k3d](https://k3d.io) (K3s em containers Docker) | Sobe em cerca de um minuto e roda igual no CI. Já traz Traefik, metrics-server, local-path e controlador de NetworkPolicy |
+| Ingress | Traefik embutido no K3s | Mesmo proxy da fase Swarm; as *labels* viraram objetos `Ingress` |
+| Manifests | Kustomize com `base`, `overlays/dev`, `overlays/prod` e *components* de monitoramento e TLS | Sem template engine; o `kubectl` já aplica com `-k` |
+| Deploy do prod | Argo CD lendo `k8s/overlays/prod` da `main`, sync manual | O sync parte da `main`, que só recebe PR com CI verde; o dev segue com `kubectl apply` antes do PR ([ADR 0008](adr/0008-argo-cd-so-no-prod-com-sync-manual.md)) |
+| Add-ons | Terraform com os providers `helm` e `kubernetes` | Versões de chart fixadas e `plan` antes de mudar ([ADR 0001](adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)) |
+| Métricas | kube-prometheus-stack | Prometheus Operator descobre a API por `ServiceMonitor` |
+| Logs | Loki monolítico + Grafana Alloy | O Promtail chegou ao fim de vida em mar/2026; o Alloy lê os logs pela API do Kubernetes |
+| Banco | Postgres 18 em `StatefulSet` com PVC | Resolve o estado em memória da versão Swarm ([ADR 0002](adr/0002-postgres-em-statefulset-sem-operador.md)) |
+| Imagem | GHCR, tag pelo SHA do commit, com SBOM e proveniência assinada pelo CI | Rollback aponta para uma versão exata e verificável |
+| Segredos | Senhas do Postgres e do Grafana geradas pelo Terraform como valor efêmero e gravadas em Secrets por campo *write-only*; Secrets cifrados no datastore do K3s | Nenhuma senha no Git nem no state do Terraform ([ADR 0007](adr/0007-senhas-do-postgres-pelo-terraform-write-only.md)) |
+
+## Estrutura do repositório
+
+```
+.
+├─ app/                     # API Flask, testes (pytest) e Dockerfile multi-stage, usuário não root
+├─ cluster/k3d.yaml         # Definição do cluster local
+├─ cluster/kubeadm/         # Cluster kubeadm em duas VMs do VirtualBox: up.sh, down.sh, cloud-init e teste de NetworkPolicy
+├─ docs/                    # Arquitetura, entrega, backup e DR, observabilidade, segurança e CI, medições, API, bootstrap, kubeadm
+├─ docs/img/                # Diagramas em PNG e as fontes para regenerar (src/)
+├─ docs/adr/                # Decisões de arquitetura
+├─ docs/runbooks/           # O que fazer quando cada alerta chega
+├─ images/postgres/         # Dockerfile da imagem do Postgres (a oficial sem o gosu nem a chave snakeoil)
+├─ infra/terraform/         # kube-prometheus-stack, Loki, Alloy, Argo CD, cert-manager, policy-controller, alertas, Secrets, NetworkPolicies do monitoring e dashboard
+│  ├─ charts/               # Charts locais: CA do cert-manager (homelab-ca) e políticas de imagem (image-policies)
+│  ├─ values/               # Values dos charts
+│  └─ dashboards/           # Dashboard do Grafana (JSON)
+├─ k8s/
+│  ├─ base/                 # Deployment, Service, Ingress, StatefulSet, initdb do Postgres, CronJob de backup, NetworkPolicies
+│  ├─ components/monitoring # ServiceMonitor (precisa das CRDs do Prometheus Operator)
+│  ├─ components/tls        # Certificate, Ingress no websecure e redirect de HTTP (precisa do cert-manager)
+│  └─ overlays/{dev,prod}   # Namespace, imagem, HPA e PDB (prod)
+├─ loadtest/                # Scripts do k6
+├─ scripts/                 # bootstrap.sh (sobe tudo do zero), smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, backup-role.sh, offsite-backup.sh, post-reboot.sh, slo-gate.sh e prod-preflight.sh
+├─ tests/                   # Testes das regras do Prometheus (promtool) e do health check em Lua do Argo CD
+└─ .github/                 # CI e Dependabot (Renovate em renovate.json)
+```
+
+## Próximos passos
+
+- Mandar os alertas para o celular por um receiver do Telegram no Alertmanager. Hoje todos caem num receiver de log, e o Alertmanager está sem saída para a internet desde o PR #71.
+- Levar a cópia do backup e a chave do age para fora do notebook. Hoje a cópia cifrada vai para uma pasta sincronizada pelo próprio notebook, e a chave privada só existe nele ([ADR 0012](adr/0012-copia-do-backup-fora-do-cluster-com-age.md)).
+- Aplicar no cluster kubeadm os add-ons do Terraform e o overlay prod, que a [ADR 0015](adr/0015-cluster-kubeadm-em-vms.md) deixou de fora.
+- Até 29/12/2026, conferir se a chave do `pkgs.k8s.io` foi renovada com o mesmo fingerprint. Se trocar de chave, o `up.sh` falha no preparo dos nós até o fingerprint do script ser atualizado ([ADR 0015](adr/0015-cluster-kubeadm-em-vms.md)).

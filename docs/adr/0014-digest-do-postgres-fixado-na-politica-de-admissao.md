@@ -30,7 +30,7 @@ O job `manifests` do CI (`.github/workflows/ci.yml`, passo "One Postgres digest 
 
 A ordem do bump é fixa: o `terraform apply` da política vem antes do sync do prod no Argo CD. O StatefulSet apaga o `postgres-0` antes de criar o novo, e com a política ainda no digest antigo o pod novo seria barrado na admissão. O `scripts/prod-preflight.sh <SHA>` lê o digest do StatefulSet e do CronJob de backup nessa revisão, compara com o padrão da `ClusterImagePolicy` `postgres-official` no cluster e sai com 1 se a política ainda não o aceita.
 
-O Dependabot atualiza os manifestos de `k8s/base`, mas não o serviço do `ci.yml` nem a política do Terraform. Por isso o PR dele para o Postgres nasce vermelho: o passo do `manifests` acima falha até alguém acertar o `ci.yml` e a política no mesmo PR ([README, job `manifests`](../../README.md#ci)). O vermelho é intencional: o digest novo só chega ao prod depois de alguém conferi-lo nos quatro arquivos.
+O Dependabot atualiza os manifestos de `k8s/base`, mas não o serviço do `ci.yml` nem a política do Terraform. Por isso o PR dele para o Postgres nasce vermelho: o passo do `manifests` acima falha até alguém acertar o `ci.yml` e a política no mesmo PR ([README, job `manifests`](../seguranca.md#ci)). O vermelho é intencional: o digest novo só chega ao prod depois de alguém conferi-lo nos quatro arquivos.
 
 Uma referência só por tag continua passando se o webhook de mutação resolver o digest e ele for o fixado.
 

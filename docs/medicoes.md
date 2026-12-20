@@ -1,0 +1,149 @@
+# Medições e histórico
+
+[Voltar ao README](../README.md)
+
+## Consumo medido
+
+Medido em 20/12/2026 (21:00 UTC) com todos os add-ons, dev e prod rodando, cluster ocioso, no Docker Desktop (WSL2, 8 vCPUs e 16 GB para o Docker). O prod estava com 2 réplicas da API. Não inclui a memória da própria VM do WSL2.
+
+`docker stats --no-stream`, por container do k3d (cerca de 5,2 GiB no total):
+
+| Container k3d | Memória |
+| --- | --- |
+| server-0 (control plane) | 2,88 GiB |
+| agent-0 | 1,15 GiB |
+| agent-1 | 1,18 GiB |
+| load balancer | 26 MiB |
+
+`kubectl top pods -A`, soma dos pods por namespace (2.761 MiB no total, segunda leitura 40 s depois da primeira):
+
+| Namespace | Memória | Maiores |
+| --- | --- | --- |
+| monitoring | 1.703 MiB | Prometheus 727, Grafana 626, Alloy 113, Loki 104 |
+| argocd | 277 MiB | application-controller 147, repo-server 62, server 58 |
+| cosign-system | 204 MiB | 2 réplicas do webhook, ~102 cada |
+| kube-system | 179 MiB | Traefik 80, metrics-server 40, CoreDNS 37 |
+| tasks-prod | 135 MiB | 2 réplicas da API (51 cada) e Postgres (33) |
+| cert-manager | 121 MiB | cainjector 54 |
+| tasks-dev | 88 MiB | API (53) e Postgres (35) |
+| node-exporter | 54 MiB | 3 pods do DaemonSet, de 17 a 19 cada |
+
+A diferença entre os containers e os pods é do próprio K3s (API server, etcd/kine, kubelet) e do cache de páginas. Os pods do Argo CD somaram cerca de 200 MiB logo depois de subir, em 14/12; em 20/12, ociosos, somavam 277 MiB. O chart não define limite de memória para nenhum deles.
+
+## Rollout sob carga
+
+`loadtest/rollout.js`: k6 rodando nativo no host (fora do Docker), 50 req/s constantes em `GET /tasks` por 75 s, com um `kubectl rollout restart` no meio de cada rodada, 1 réplica no dev.
+
+| Configuração da API | Rodadas | Requisições | Respostas fora de 2xx |
+| --- | --- | --- | --- |
+| Sem `preStop` | 3 | 11.252 | 989 (53, 458 e 478) |
+| `preStop` de 10 s, `terminationGracePeriodSeconds: 40` e `--keep-alive 95` no gunicorn | 3 | 11.252 | 0 |
+
+O k6 não descartou nenhuma iteração em nenhuma rodada. As rodadas foram registradas em 07/12/2026, e a saída bruta do k6 não está no repositório. O SHA da imagem não ficou no histórico: a configuração sem `preStop` é a anterior ao commit `963cd8c` e a com `preStop` é a posterior.
+
+O total de 11.252 é o mesmo nas duas configurações e fica 2 acima de 3 × 50 × 75 = 11.250. O `loadtest/rollout.js` usa o executor `constant-arrival-rate`, que conta iterações, e em 20/12/2026 três rodadas de 75 s dele contra o dev, sem restart, deram 3.751 requisições cada, ou seja, `taxa × duração + 1`. Três rodadas assim somam 11.253, uma a mais que os 11.252 registrados. Essa diferença de 1 não foi isolada: sem a saída bruta de 07/12, não há como saber qual rodada teve 3.750.
+
+As rodadas desta seção e da seguinte foram por HTTP na porta 8080, antes do TLS. Hoje os scripts vão por padrão para `https://<host>:8443`, com o host apontado para `127.0.0.1` pelo próprio k6 e sem verificar o certificado da CA local; `BASE` e `HOST` mudam o destino. Conferido com 10 s de cada um: `rollout.js` no dev, 500 de 500 respostas 2xx; `hpa.js` no prod, 3.301 requisições, nenhuma fora de 2xx.
+
+## HPA sob carga
+
+`loadtest/hpa.js`: k6 nativo no host, 30 s de aquecimento a 10 req/s e depois 300 req/s constantes em `GET /tasks` por 180 s, no prod (HPA de 2 a 4 réplicas). Os limites do script reprovam a rodada com p99 acima de 300 ms ou mais de 0,5% de falhas na fase de carga, ou com qualquer iteração descartada na rodada inteira, quando o k6 não consegue manter a taxa. O limite das iterações descartadas entrou depois das rodadas desta seção, e as tabelas trazem todas elas, inclusive as que algum limite reprova. Cada rodada começou com o HPA de volta em 2 réplicas. Foram três rodadas com o liveness atual e três com o anterior, aplicado com `kubectl patch` e revertido no fim.
+
+| Liveness | Rodada | Requisições | Fora de 2xx | Iterações descartadas | p95 / p99 no k6 | p95 no servidor | Restarts |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Atual: timeout 5 s, 6 falhas | 1 | 54.001 | 0 | 0 | 54 ms / 147 ms | 7 ms | 0 |
+| | 2 | 53.052 | 0 | 949 | 1,9 s / 3,2 s | 32 ms | 0 |
+| | 3 | 54.001 | 0 | 0 | 31 ms / 84 ms | 8 ms | 0 |
+| Anterior: timeout 2 s, 3 falhas | 1 | 53.662 | 0 | 339 | 452 ms / 895 ms | 33 ms | 0 |
+| | 2 | 47.950 | 12.951 (27%) | 6.050 | 10,5 s / 11,5 s | 183 ms | 6 |
+| | 3 | 53.904 | 0 | 96 | 228 ms / 566 ms | 20 ms | 0 |
+
+O HPA chegou a 4 réplicas, o máximo, em todas as rodadas. O p95 no servidor vem do histograma do Flask no Prometheus e mede só o tempo dentro da aplicação; o restante da latência vista pelo k6 passa fora do Flask, no próprio k6, na rede, no Traefik ou na fila do gunicorn.
+
+O k6 e o cluster dividem o mesmo notebook, e por isso as rodadas variam. Na rodada 2 do liveness atual, a mesma carga gastou cerca de 50% mais CPU por réplica que nas outras duas, e a latência subiu sem nenhuma falha. Com o liveness anterior, a saturação virou restart: na rodada 2, o kubelet matou pods que só estavam lentos, a capacidade caiu no pico e 27% das requisições falharam. Três rodadas por configuração mostram que esse restart acontece, mas não com que frequência. A rodada 2 do liveness atual também ficou acima do limite de latência do k6 (`p(99)<300`) e descartou 949 iterações: sem restart, mas fora do SLO de latência.
+
+### Cinco rodadas com o liveness atual
+
+Em 14/12/2026, por HTTPS na 8443, com o mesmo `hpa.js` e as NetworkPolicies de saída da plataforma já aplicadas. Cada rodada começou 30 s depois de o HPA voltar a 2 réplicas prontas. Os números são da fase de carga, sem o aquecimento, menos as iterações descartadas, que contam a rodada inteira.
+
+| Rodada | Requisições | Erros no k6 | Iterações descartadas | Mediana | p95 | p99 | Réplicas | Restarts |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 53.826 | 0 | 175 | 12 ms | 322 ms | 794 ms | 4 | 0 |
+| 2 | 54.000 | 0 | 0 | 6 ms | 34 ms | 112 ms | 4 | 0 |
+| 3 | 51.448 | 70 | 2.552 | 11 ms | 4,8 s | 7,7 s | 4 | 0 |
+| 4 | 53.948 | 0 | 53 | 11 ms | 127 ms | 351 ms | 4 | 0 |
+| 5 | 54.001 | 0 | 0 | 6 ms | 33 ms | 62 ms | 4 | 0 |
+| Mediana (mín. a máx.) | 53.948 (51.448 a 54.001) | 0 (0 a 70) | 53 (0 a 2.552) | 11 ms (6 a 12) | 127 ms (33 ms a 4,8 s) | 351 ms (62 ms a 7,7 s) | 4 | 0 |
+
+Os 70 erros da rodada 3 foram 41 timeouts de 10 s do k6 e 29 conexões fechadas (EOF). No Traefik, nenhuma rodada teve resposta 5xx; na rodada 3 apareceu a série do código 499, de cliente que desistiu. A razão de requisições acima de 300 ms gravada pelas regras chegou a 14,45% nas janelas de 5 min a 2 h às 19:03:30 UTC, no começo da rodada 1, quando elas só tinham o tráfego dela, e caiu para 9,64% na avaliação seguinte. O `BurnFast` pede as janelas de 1 h e de 5 min acima de 14,4% por 2 min e não disparou; na outra dupla dele, a janela de 6 h estava em 2,15%, abaixo dos 6%. Na rodada 3, a de 1 h chegou a 8,65%, às 19:24 UTC. O `TasksApiLatencyBudgetBurnSlow` disparou às 19:38:30 UTC e chegou ao sink. Com as regras de hoje, que tiram o 499 da latência, a razão no momento do disparo fica igual (3,8% em 1 d e 5,9% em 2 h): a série do 499 nasceu durante a rodada, e o `rate` não conta o primeiro valor de uma série. Foi queima planejada, como prevê a [ADR 0013](adr/0013-politica-de-orcamento-de-erro.md).
+
+Nada mudou na configuração entre as rodadas, e o p99 do k6 passou de 300 ms em três das cinco. A rodada única de 299 ms citada nos SLOs não bastava para dizer se 300 req/s cabem na meta de latência neste notebook: a mediana de cinco é 351 ms, com faixa de 62 ms a 7,7 s.
+
+### Cinco rodadas com 4 réplicas desde o início
+
+Nas cinco rodadas acima, o maior p99 em janelas de 1 min foi de 241 ms dentro da aplicação e de 5 s no Traefik, o maior bucket do histograma, os dois na rodada 3. As réplicas 3 e 4 ficaram prontas de 36 a 91 s depois do degrau para 300 req/s, que começa 30 s depois do início do k6, pelos horários de criação e de prontidão dos pods no kube-state-metrics. Para separar essa subida do resto, as cinco rodadas foram repetidas com o HPA do prod em `minReplicas: 4`, aplicado com `kubectl patch` às 20:50:56 UTC de 14/12/2026 e revertido às 00:30:29 UTC de 15/12. Foi uma janela de teste planejada, como prevê a [ADR 0013](adr/0013-politica-de-orcamento-de-erro.md): o Application ficou `OutOfSync`, e o `ArgoAppOutOfSync` disparou às 21:52 e resolveu às 00:32.
+
+| Rodada | Requisições | Erros no k6 | Iterações descartadas | Mediana | p95 | p99 | Réplicas | Restarts |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 53.809 | 0 | 191 | 9 ms | 242 ms | 615 ms | 4 | 0 |
+| 2 | 53.964 | 0 | 36 | 7 ms | 57 ms | 234 ms | 4 | 0 |
+| 3 | 54.000 | 0 | 0 | 7 ms | 50 ms | 115 ms | 4 | 0 |
+| 4 | 53.974 | 0 | 26 | 8 ms | 98 ms | 247 ms | 4 | 0 |
+| 5 | 54.001 | 0 | 0 | 6 ms | 24 ms | 51 ms | 4 | 0 |
+| Mediana (mín. a máx.) | 53.974 (53.809 a 54.001) | 0 | 26 (0 a 191) | 7 ms (6 a 9) | 57 ms (24 a 242 ms) | 234 ms (51 a 615 ms) | 4 | 0 |
+
+Com as 4 réplicas prontas desde o início, o p99 do k6 passou de 300 ms em uma rodada de cinco, contra três de cinco com o HPA começando em 2 na série de cima, e a mediana caiu de 351 ms para 234 ms, sem erro nem restart. As duas séries rodaram uma depois da outra, de 14/12 a 15/12, e é só esse par que dá para comparar; as faixas se sobrepõem (51 a 615 ms contra 62 ms a 7,7 s), e cinco rodadas por série não separam as duas configurações com folga. A variação diminuiu, mas continuou: três rodadas ainda descartaram iterações (191, 36 e 26), e, na rodada 1, o p99 de 1 min no Traefik chegou a 1,1 s, enquanto o da aplicação ficou em até 135 ms e a CPU da VM do Docker Desktop, onde rodam os nós, em até 66%. Esse tempo a mais passa fora do Flask: na rede até o pod, na fila do gunicorn ou no próprio Traefik.
+
+As séries com 4 réplicas e com o HPA começando em 2 medem coisas diferentes. Com 4 réplicas quentes, o resultado é o da capacidade; com o HPA começando em 2, inclui o tempo até as réplicas 3 e 4 ficarem prontas, que é a elasticidade do HPA por CPU. Só a comparação dentro do mesmo período vale: em 14/12 e 15/12, 4 réplicas ficaram dentro da meta de 300 ms em 4 de 5 rodadas, e o HPA começando em 2, em 2 de 5. Entre dias a comparação não vale. Com o HPA começando em 2 e o mesmo `hpa.js`, o p99 mediano foi de 351 ms em 14/12 para 49,1 ms em 20/12 ([abaixo](#cinco-rodadas-em-2012-com-a-verificação-de-imagem)), uma diferença maior que a de 351 para 234 ms entre as duas configurações no mesmo período. O HPA e o script não mudaram, mas a imagem da API mudou entre os dois dias (promoções de `sha-e150d38` e `sha-ac762aa` em 14/12 e de `sha-8449a52` em 19/12, com dependências novas e ajustes no gunicorn e no acesso ao banco), e o estado do host não foi controlado. Essas causas não foram separadas. Dentro de cada série, com a mesma configuração, o p99 varia de 62 ms a 7,7 s em 14/12 e de 43,2 ms a 2,17 s em 20/12, porque o k6 e o cluster dividem o notebook; esse ruído do host entre rodadas e entre dias domina a diferença entre as configurações. Os 234 ms de 14/12 com 4 réplicas e os 49,1 ms de 20/12 com o HPA começando em 2 não se comparam, e não há série de 4 réplicas em 20/12. A meta de 300 ms continua, porque o SLO mede 30 dias de tráfego e não uma rodada de 180 s; a alternativa registrada na [ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md), sem data, é escalar por requisições por pod ([ADR 0013](adr/0013-politica-de-orcamento-de-erro.md)).
+
+### Cinco rodadas em 20/12 com a verificação de imagem
+
+Em 20/12/2026, das 12:56 às 13:39 UTC, as cinco rodadas foram repetidas no prod com o mesmo `hpa.js`, por HTTPS na 8443, com o procedimento das cinco rodadas de 14/12: o HPA começando em 2 réplicas, 2 pods prontos e mais 30 s antes de cada rodada, sem tocar no HPA nem no Deployment. O cluster era o k3d do notebook, com a verificação de imagem na admissão do `tasks-prod` (policy-controller no `cosign-system`) e nenhuma VM do VirtualBox ligada (`VBoxManage list runningvms` vazio antes de cada rodada). Os números são da fase de carga, e as iterações descartadas contam a rodada inteira. O degrau começa 30 s depois do início do k6.
+
+| Rodada | Início (UTC) | Requisições | Falhas | Iterações descartadas | p95 | p99 | Degrau até `Ready`, réplicas 3 e 4 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 12:56:36 | 53.222 | 0 | 779 | 984 ms | 2,17 s | 58 s e 56 s |
+| 2 | 13:06:24 | 54.001 | 0 | 0 | 18,4 ms | 49,1 ms | 55 s e 60 s |
+| 3 | 13:16:14 | 54.001 | 0 | 0 | 19,5 ms | 52,2 ms | 50 s e 56 s |
+| 4 | 13:26:04 | 54.000 | 0 | 0 | 19,8 ms | 46,6 ms | 31 s e 36 s |
+| 5 | 13:35:51 | 54.000 | 0 | 0 | 16,1 ms | 43,2 ms | 45 s e 50 s |
+| Mediana (mín. a máx.) | | | 0 | 0 (0 a 779) | 19,5 ms (16,1 ms a 984 ms) | 49,1 ms (43,2 ms a 2,17 s) | 31 a 60 s |
+
+Só a rodada 1 passou de 300 ms. Nela, uma das duas réplicas novas foi para o `k3d-homelab-agent-1` e baixou a imagem (`Pulling` às 12:57:43, `Pulled` às 12:57:53); a outra e as oito das rodadas 2 a 5 rodaram no `k3d-homelab-server-0`, onde a imagem já estava. O degrau até `Ready` da rodada 1 (58 e 56 s) ficou na faixa das rodadas 2 e 3 (50 a 60 s). O p99 mediano ficou em 49,1 ms. As cinco rodadas de 14/12, com o mesmo `hpa.js` e o HPA também começando em 2, deram 351 ms, mas são de outro dia, com outra imagem da API e outro estado do host, e a diferença não foi isolada (ver [acima](#cinco-rodadas-com-4-réplicas-desde-o-início)). Nos dois dias, o tempo do degrau até `Ready` conta do começo da fase de 300 req/s, 30 s depois do início do k6: 36 a 91 s em 14/12, pelo kube-state-metrics, e 31 a 60 s em 20/12, pelos eventos do Kubernetes.
+
+Durante a rodada 1, o `TasksApiLatencyBudgetBurnFast` (`critical`) disparou às 13:00:29 UTC e resolveu às 13:07:59 UTC (`startsAt` e `endsAt` no log do `alert-sink`); o sink recebeu o `firing` às 13:01:03 e o `resolved` às 13:11:03. Foi queima planejada, como prevê a [ADR 0013](adr/0013-politica-de-orcamento-de-erro.md): teste de carga no prod, registrado aqui com o horário, sem silenciar o alerta. As rodadas 2 a 5 não geraram alerta de SLO no sink.
+
+A validação do `policy.sigstore.dev` levou em média de 5,1 a 5,7 s por rodada, pela métrica do apiserver, nas criações de pod e nas atualizações do Deployment e do ReplicaSet, e de 2,5 a 3,1 s por imagem no log do webhook. Do `SuccessfulRescale` ao `PodScheduled` passaram 10 a 18 s, de 20% a 44% do degrau até `Ready`. As fases estão na [ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md).
+
+## O que mudou em relação ao Swarm
+
+| Docker Swarm (devops-api-flask) | Kubernetes (aqui) |
+| --- | --- |
+| `service` com `replicas` | `Deployment` + `Service`; HPA no prod |
+| `deploy.labels` do Traefik | `Ingress` com `ingressClassName: traefik` |
+| *Overlay network* compartilhada | DNS de `Service` e NetworkPolicies com bloqueio de entrada e saída por padrão |
+| `healthcheck` | `livenessProbe` em `/health` e `readinessProbe` em `/ready` |
+| Docker secrets | `Secret` gravado pelo Terraform com senha gerada no apply |
+| `docker stack deploy` por SSH | `kubectl apply -k` por ambiente |
+| Tarefas em memória | Postgres com volume persistente |
+| Tag `latest` | Tag pelo SHA do commit |
+| `tasks.<serviço>` no `dns_sd_configs` | `ServiceMonitor` |
+| Promtail | Grafana Alloy |
+
+## Problemas encontrados
+
+Coisas que quebraram durante a montagem e como ficaram resolvidas:
+
+| Sintoma | Causa | Solução |
+| --- | --- | --- |
+| `kubectl` sem resposta logo após criar o cluster no Windows | O kubeconfig apontava para `host.docker.internal`, que resolvia para o IP da rede local | `kubeAPI.host` e `hostIP` em `127.0.0.1`, porta fixa 6550, em `cluster/k3d.yaml` |
+| `helm install` do Loki falhava com "more than zero replicas configured for both the monolithic and simple scalable targets" | O chart 21.x mantém réplicas padrão em `backend`, `read` e `write` | Zerar as três em `values/loki.yaml` |
+| Painel de req/s por rota vazio | `flask_http_request_total` só tem `method` e `status`; o label de rota está no histograma | Usar `flask_http_request_duration_seconds_count` |
+| Volume do Postgres 18 montado no caminho antigo | A partir do 18 o `PGDATA` é `/var/lib/postgresql/18/docker` | Montar o PVC em `/var/lib/postgresql` |
+| Sob carga, pods da API reiniciavam no pico e um deles travou em `CreateContainerError` | O `/health` divide as 4 threads do gunicorn com o tráfego; com timeout de 2 s e 3 falhas, o kubelet matava pods que só estavam saturados | Liveness com `timeoutSeconds: 5` e `failureThreshold: 6`; a readiness continua tirando o pod do balanceamento |
+| Traefik devolvia 502 logo depois de um rollout | O pod antigo recebia SIGTERM e fechava as conexões enquanto o Traefik ainda o tinha como destino | `preStop` com `sleep`, mais tempo de encerramento e keep-alive do gunicorn acima do pool do Traefik ([Rollout sob carga](#rollout-sob-carga)) |
+| Cada `kubectl apply` do prod derrubava as réplicas de 4 para 2 | O overlay fixava `replicas: 2` e brigava com o HPA | Sem `replicas` nos manifests; o HPA decide |
+| Chart do Loki desatualizado no repositório `grafana` | Desde mar/2026 o chart é mantido em `grafana-community` | Usar `https://grafana-community.github.io/helm-charts` |
+| Depois de reiniciar o host ou o cluster, pods ficam parados em `CreateContainerError` com "failed to reserve container name" | No boot, o k3s agent reinicia algumas vezes (`failed to find interface with specified node ip`) enquanto o containerd segue de pé. No log do containerd, o container é criado e iniciado, e 0,5 s depois chega outro pedido com o mesmo nome; a reserva do nome não é liberada nem depois que o container é removido. Em 3 ciclos de `k3d cluster stop/start`, só um voltou sozinho (em 5 min 41 s); nos outros dois, `svclb-traefik`, Loki e Grafana continuavam presos depois de 12 min | Recriar o pod. `scripts/post-reboot.sh` lista os presos e imprime o `kubectl delete pod` de cada um; o alerta `PodStuckCreateContainerError` dispara depois de 10 min, para não pegar o ciclo que se recupera sozinho |
+| Painéis de `rate()` vazios no Grafana, com o Prometheus guardando só 1 amostra a cada 5 min | O relógio do Windows estava 2 min 15 s adiantado, e a VM do WSL alternava entre essa hora e a certa. O Prometheus descartava como fora de ordem toda amostra mais antiga que a última gravada, cerca de 500 por segundo | Sincronizar o relógio do Windows. Os descartes pararam uns 2,5 min depois, quando a hora real passou das amostras gravadas adiantadas. O contador `prometheus_target_scrapes_sample_out_of_order_total` mostra o problema |
+| `terraform plan` falhava com "no cached repo found" depois de limpar o `%TEMP%` | O SDK do Helm percorre o `repositories.yaml` global do usuário e exige o índice em cache de cada repositório listado, mesmo com `repository` por URL nos `helm_release`: com o cache global vazio, o plano do `policy-controller` falhou procurando `prometheus-community-index.yaml` | `repository_config_path` e `repository_cache` no provider `helm`, em `infra/terraform/.helm/`, ignorada pelo git. Com `HELM_REPOSITORY_CACHE` apontando para uma pasta vazia, o plano passou |
