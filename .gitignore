@@ -27,3 +27,5 @@ dr/
 *.dump
 *.age
 homelab-ca.crt
+
+cluster/kubeadm/.work/
