@@ -43,8 +43,7 @@ updates:
     cooldown:
       default-days: 3
     ignore:
-      - dependency-name: postgres
-        update-types: ["version-update:semver-major"]
+      - dependency-name: ghcr.io/theunrealryan/homelab-k8s/postgres
     groups:
       kubernetes-images:
         patterns:

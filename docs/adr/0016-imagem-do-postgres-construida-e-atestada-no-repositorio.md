@@ -1,0 +1,51 @@
+# 0016. Imagem do Postgres construída e atestada neste repositório
+
+Status: Aceita. Substitui a [ADR 0014](0014-digest-do-postgres-fixado-na-politica-de-admissao.md) e encerra a aceitação de risco da [ADR 0002](0002-postgres-em-statefulset-sem-operador.md)
+
+Data: 2026-12-20
+
+## Contexto
+
+O Postgres rodava com a imagem oficial fixada por digest, sem atestado do CI, e o prod a admitia por uma política estática ([ADR 0014](0014-digest-do-postgres-fixado-na-politica-de-admissao.md)). A [ADR 0002](0002-postgres-em-statefulset-sem-operador.md) aceitava os HIGH dessa imagem até 15/01/2027 e previa construí-la aqui se o upstream não corrigisse.
+
+Trivy 0.77.0 (a imagem do CI, fixada por digest), com `--severity HIGH,CRITICAL --ignore-unfixed`, em 20/12/2026:
+
+| Imagem | Debian | `usr/local/bin/gosu` | Segredo |
+| --- | --- | --- | --- |
+| `postgres:18.7@sha256:64c8b0d3…` (a fixada até aqui) | 14 HIGH | 30 HIGH e 1 CRITICAL | HIGH em `/etc/ssl/private/ssl-cert-snakeoil.key` |
+| `postgres:18.7@sha256:5bf055c7…` (o índice atual da tag) | 0 | 30 HIGH e 1 CRITICAL | o mesmo HIGH |
+
+O upstream corrigiu o Debian, mas o `gosu` compilado com o Go 1.24.6 continua com 31 achados na stdlib, e a chave `ssl-cert-snakeoil.key` é gerada no build pelo pacote `ssl-cert`. Subir o digest não zera o scan.
+
+O pod já roda como UID 999 (`runAsNonRoot`, `runAsUser: 999`). O `docker-entrypoint.sh` só chama o `gosu` quando o processo é root, e o Postgres do repositório não usa SSL (`ssl = off`), então nenhum dos dois é usado.
+
+## Decisão
+
+`images/postgres/Dockerfile` parte de `postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579`, remove `/usr/local/bin/gosu`, a chave e o certificado do `ssl-cert-snakeoil` e define `USER postgres`. Sem `apt upgrade`: o scan da base já não tem achado no Debian, e o build não passa a depender do espelho.
+
+O CI constrói essa imagem com os jobs `postgres-image`, `postgres-sbom` e `postgres-attest`, que repetem os da API: mesmas permissões, mesmo BuildKit fixado, sem cache do Actions, scan do digest publicado antes do atestado e atestado de proveniência e de SBOM com a identidade de `ci.yml@refs/heads/main`. O job `postgres-check` roda em todo PR: constrói a imagem, escaneia com o mesmo Trivy, sobe o container e confere UID 999, conexão e ausência de `gosu` e da chave.
+
+O build roda em todo push na `main`, como o da API. Um filtro por caminho exigiria um job `changes` e uma cadeia de `needs` que tolere jobs pulados, para economizar um build, e deixaria a imagem sem rebuild quando só uma ação do workflow mudasse.
+
+A `ClusterImagePolicy` `postgres-provenance` substitui a `postgres-official`. Ela tem a mesma forma da política da API: `ghcr.io/<OWNER>/homelab-k8s/postgres@sha256:*`, identidade do Fulcio para `.github/workflows/ci.yml@refs/heads/main` e atestado `https://slsa.dev/provenance/v1`. O StatefulSet, o CronJob de backup e o serviço do job `app` do CI usam a mesma referência `postgres:sha-<SHA>@sha256:<digest>`.
+
+## Alternativas
+
+- Subir só o digest para o `5bf055…` e aceitar o `gosu` com exceção datada: zera o Debian, mas deixa 31 achados no `gosu`, a chave e uma exceção com a lista de CVEs para renovar. O `gosu` não é executado no pod. Recusada: retirar um binário que ninguém usa custa uma linha de Dockerfile, e a exceção esconderia achados novos naquele arquivo.
+- Kyverno com `verifyImages`: as razões da [ADR 0014](0014-digest-do-postgres-fixado-na-politica-de-admissao.md) valem igual. Troca o controller de admissão inteiro para tratar uma imagem que o policy-controller já verifica pelo mesmo caminho da API.
+- Manter o digest da imagem oficial na política: continua sem atestado, e o digest na política segue como única prova de origem. Os 31 achados do `gosu` e a chave ficariam na imagem.
+
+## Consequências
+
+- O bump do Postgres passa por três arquivos, que o passo "One Postgres image…" do job `manifests` obriga a ter a mesma referência: `k8s/base/postgres-statefulset.yaml`, `k8s/base/postgres-backup.yaml` e o serviço do job `app` em `.github/workflows/ci.yml`. A política não guarda digest, então um bump não pede mais `terraform apply`. O passo confere também que a política do repositório cobre `ghcr.io/<OWNER>/homelab-k8s/postgres`.
+- A política admite qualquer digest que o `ci.yml` da `main` tenha atestado, como a da API. Um digest antigo e vulnerável continua admitido; quem limita o que roda é o manifesto, e o `rescan` falha se a imagem fixada no overlay do prod tiver HIGH ou CRITICAL com correção, como já falha para a API.
+- O bump segue a ordem: o Dependabot propõe a base em `images/postgres/Dockerfile` (majors ignorados), o merge faz o CI publicar e atestar o digest novo, e outro PR troca a referência nos três arquivos depois de `gh attestation verify` e do Trivy no digest. O Dependabot não toca mais as imagens do `k8s/base`.
+- A primeira troca exige a política antes do sync: o `terraform apply` cria a `postgres-provenance` e remove a `postgres-official`, e o `scripts/prod-preflight.sh <SHA>` sai com 1 se a política do cluster não tiver o padrão do repositório da imagem pedida. Entre o `apply` e o sync, o prod roda a imagem oficial sem política que a admita: o `postgres-0` só é recriado pelo sync, mas uma recriação dele ou um Job do CronJob de backup (21h, `America/Belem`) criado nessa janela seria barrado. O `prod-preflight.sh` não cobre isso; o `apply` e o sync se fazem em sequência e longe das 21h.
+- A imagem não sobe como root. `docker run --user 0:0` falha com `gosu: not found`, e o restore avulso do README roda sem `--user`, porque o `USER postgres` da imagem basta.
+- A política foi testada com o `policy-tester` v0.15.1 contra o digest publicado, com e sem `-enable-oci11`. Nos dois casos a verificação passou.
+
+## Gatilho de revisão
+
+Revisar se o Trivy voltar a achar HIGH ou CRITICAL com correção na imagem publicada, e se o job `postgres-check` passar a precisar de mais que remover arquivos da imagem oficial. Nesse caso o Dockerfile ganha o `apt upgrade` da API.
+
+Reversão: apontar o StatefulSet, o CronJob e o serviço do CI de volta para o digest oficial, recriar a `postgres-official` com esse digest no `policies.yaml` e aplicar o Terraform antes do sync.

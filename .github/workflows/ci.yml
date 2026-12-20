@@ -42,7 +42,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        image: ghcr.io/theunrealryan/homelab-k8s/postgres:sha-964e919@sha256:c088239cb76c11cce3c047194d0bd2b5dc6676bb27bc6170d119d8bdc5ea67d9
         env:
           POSTGRES_PASSWORD: ci
           POSTGRES_DB: tasks_test
@@ -92,14 +92,14 @@ jobs:
           curl -fsSL -o "$dir/kubeconform-linux-amd64.tar.gz" "$base/kubeconform-linux-amd64.tar.gz"
           echo "${KUBECONFORM_SHA256}  $dir/kubeconform-linux-amd64.tar.gz" | sha256sum -c -
           sudo tar xzf "$dir/kubeconform-linux-amd64.tar.gz" -C /usr/local/bin kubeconform
-      - name: One Postgres digest across the StatefulSet, the backup job, CI and the prod image policy
+      - name: One Postgres image across the StatefulSet, the backup job and CI, and a prod image policy for its repository
         run: |
-          imgs=$(grep -ho 'postgres:[^ ]*@sha256:[0-9a-f]*' k8s/base/*.yaml .github/workflows/ci.yml | sort -u)
+          imgs=$(grep -ho 'ghcr.io/[^ ]*/postgres:[^ ]*@sha256:[0-9a-f]*' k8s/base/*.yaml .github/workflows/ci.yml | sort -u)
           echo "$imgs"
           test "$(echo "$imgs" | wc -l)" -eq 1
-          policy=$(grep -ho 'library/postgres@sha256:[0-9a-f]*' infra/terraform/charts/image-policies/templates/policies.yaml)
-          echo "$policy"
-          test "${policy#*@}" = "${imgs#*@}"
+          test "${imgs%%:*}" = "ghcr.io/$GITHUB_REPOSITORY/postgres"
+          if grep -qE '^ +image: *["]?(docker\.io/|index\.docker\.io/)?(library/)?postgres[:@]' k8s/base/*.yaml .github/workflows/ci.yml; then exit 1; fi
+          grep -qF 'glob: ghcr.io/{{ .Values.repository }}/postgres@sha256:*' infra/terraform/charts/image-policies/templates/policies.yaml
       - name: kubeadm scripts pin the same ServiceMonitor CRD as the e2e job and one busybox digest
         run: |
           set -o pipefail
