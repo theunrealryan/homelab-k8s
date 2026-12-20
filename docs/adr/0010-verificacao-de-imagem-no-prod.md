@@ -1,6 +1,6 @@
 # 0010. Verificação de proveniência da imagem no prod
 
-Status: Aceita. Parcialmente substituída, na parte do Postgres, pela [ADR 0014](0014-digest-do-postgres-fixado-na-politica-de-admissao.md), que a [ADR 0016](0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md) substituiu
+Status: Aceita. Parte do Postgres substituída pela [ADR 0016](0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)
 
 Data: 2026-12-14
 
@@ -10,9 +10,9 @@ O CI publica a imagem da API no GHCR com proveniência SLSA assinada pelo Sigsto
 
 ## Decisão
 
-- policy-controller do Sigstore pelo Terraform, chart 0.10.8. O chart traz a v0.13.1, e a imagem foi trocada pela v0.15.1, fixada por digest, porque a descoberta por *referrers* do OCI 1.1 só existe a partir da v0.14.
+- policy-controller do Sigstore pelo Terraform, chart 0.10.8. O chart traz a v0.13.1, e a imagem foi trocada pela v0.15.1, fixada por digest, por causa da descoberta por *referrers* do OCI 1.1. Essa descoberta não é mais usada: com `enable-oci11` desligado, o bundle é verificado pelo caminho do cosign v3 (`VerifyImageAttestations`), que é o que a v0.15.1 usa (cosign v3.0.5 no `go.mod`).
 - Opt-in por label só no `tasks-prod`. Antes do PR, o dev roda a `tasks-api:dev`, importada localmente e sem atestado.
-- `ClusterImagePolicy` keyless com `signatureFormat: bundle`: identidade do Fulcio para `.github/workflows/ci.yml@refs/heads/main` deste repositório e atestado com `predicateType` `https://slsa.dev/provenance/v1`. O Postgres oficial passa por política estática, desde que referenciado por digest. `no-match-policy: deny`.
+- `ClusterImagePolicy` keyless com `signatureFormat: bundle`: identidade do Fulcio para `.github/workflows/ci.yml@refs/heads/main` deste repositório e atestado com `predicateType` `https://slsa.dev/provenance/v1`. O Postgres passa pela política keyless `postgres-provenance` ([ADR 0016](0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)), e a política estática `postgres-official` foi removida. `no-match-policy: deny`.
 - `enable-oci11` desligado, o padrão. O `actions/attest` grava o bundle na tag de fallback `sha256-<digest>` e não na tag `.att` do cosign, e o `VerifyImageAttestations` do cosign v3, o caminho da v0.15.1 com a flag desligada, acha e verifica o bundle por essa tag. Até 20/12/2026 a flag ficou ligada. Com ela, a v0.15.1 aceita como atestado qualquer *referrer* OCI 1.1 cujo `artifactType` contenha `in-toto`, sem verificar assinatura, certificado nem Rekor. O PR [sigstore/policy-controller#1971](https://github.com/sigstore/policy-controller/pull/1971), aberto e sem merge em 20/12/2026, corrige isso no upstream.
 - As políticas ficam num chart local (`infra/terraform/charts/image-policies`) aplicado depois do chart, que cria as CRDs.
 - O label fica no `namespace.yaml` do prod, fora do Argo CD, e o CI confere que ele existe.
