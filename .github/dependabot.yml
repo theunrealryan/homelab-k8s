@@ -23,6 +23,20 @@ updates:
           - "*"
 
   - package-ecosystem: docker
+    directory: /images/postgres
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+    groups:
+      postgres-base-image:
+        patterns:
+          - "*"
+
+  - package-ecosystem: docker
     directory: /k8s/base
     schedule:
       interval: weekly
