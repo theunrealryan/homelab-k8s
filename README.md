@@ -435,7 +435,7 @@ No `tasks-prod`, só sobe pod com imagem que o CI deste repositório construiu e
 | `index.docker.io/library/postgres` | Passa só o digest fixado no StatefulSet e no job de backup; o CI falha se o digest da política for outro. Uma referência só por tag é resolvida para digest pelo webhook de mutação antes da validação e só passa se cair nesse mesmo digest. Num bump do Postgres, o `terraform apply` da política vem antes do sync do Argo: o StatefulSet apaga o `postgres-0` antes de criar o novo, e o pod novo seria barrado. O `prod-preflight.sh` recusa o sync nessa ordem |
 | Qualquer outra | Negada (`no-match-policy: deny`) |
 
-O `actions/attest` publica o bundle no GHCR com `push-to-registry: true`. O GHCR não tem a API de *referrers* do OCI 1.1, então o bundle fica na tag `sha256-<digest>`, e o policy-controller só o encontra com `enable-oci11: "true"`.
+O `actions/attest` publica o bundle no GHCR com `push-to-registry: true`. O GHCR não tem a API de *referrers* do OCI 1.1, então o bundle fica na tag `sha256-<digest>`, e o policy-controller o encontra pelo caminho do cosign, com `enable-oci11` desligado. Ligada, essa flag faz a v0.15.1 aceitar como atestado um *referrer* `in-toto` sem verificar a assinatura; num registry local, uma imagem com um DSSE de assinatura inválida passou com a flag ligada e foi negada com ela desligada ([ADR 0010](docs/adr/0010-verificacao-de-imagem-no-prod.md)).
 
 Medido com pods em `--dry-run=server`, que passam pela admissão sem criar nada:
 
