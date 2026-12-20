@@ -96,6 +96,19 @@ jobs:
           policy=$(grep -ho 'library/postgres@sha256:[0-9a-f]*' infra/terraform/charts/image-policies/templates/policies.yaml)
           echo "$policy"
           test "${policy#*@}" = "${imgs#*@}"
+      - name: kubeadm script pins the same ServiceMonitor CRD as the e2e job
+        run: |
+          set -o pipefail
+          ci_version=$(sed -n 's/^  PROMETHEUS_OPERATOR_VERSION: //p' .github/workflows/ci.yml)
+          ci_sha=$(sed -n 's/^  SERVICEMONITOR_CRD_SHA256: //p' .github/workflows/ci.yml)
+          up_version=$(sed -n 's/^prometheus_operator_version=//p' cluster/kubeadm/up.sh)
+          up_sha=$(sed -n 's/^servicemonitor_crd_sha256=//p' cluster/kubeadm/up.sh)
+          echo "$ci_version $ci_sha"
+          echo "$up_version $up_sha"
+          test -n "$ci_version"
+          test -n "$ci_sha"
+          test "$ci_version" = "$up_version"
+          test "$ci_sha" = "$up_sha"
       - name: Alertmanager config passes amtool
         run: |
           yq '.alertmanager.config' infra/terraform/values/kube-prometheus-stack.yaml > "$RUNNER_TEMP/am.yml"

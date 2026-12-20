@@ -19,6 +19,7 @@ apt-mark hold containerd
 
 install -d -m 0755 /etc/apt/keyrings
 curl -fsSL --retry 5 -o /tmp/k8s-release.key "https://pkgs.k8s.io/core:/stable:/v${K8S_MINOR}/deb/Release.key"
+test "$(gpg --show-keys --with-colons /tmp/k8s-release.key | grep -c '^pub:')" -eq 1
 fingerprint=$(gpg --show-keys --with-colons /tmp/k8s-release.key | awk -F: '/^fpr:/ {print $10; exit}')
 test "$fingerprint" = "$K8S_KEY_FINGERPRINT"
 gpg --dearmor --yes -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg /tmp/k8s-release.key
@@ -42,4 +43,5 @@ if [ "$ROLE" = control-plane ]; then
   kubeadm config images pull --kubernetes-version "v${K8S_VERSION}"
 fi
 
+touch /etc/cloud/cloud-init.disabled
 touch /var/lib/prep-node.done

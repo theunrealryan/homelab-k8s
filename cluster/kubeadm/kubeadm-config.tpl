@@ -1,5 +1,7 @@
 apiVersion: kubeadm.k8s.io/v1beta4
 kind: InitConfiguration
+bootstrapTokens:
+  - ttl: 1h
 localAPIEndpoint:
   advertiseAddress: @NODE_IP@
   bindPort: 6443

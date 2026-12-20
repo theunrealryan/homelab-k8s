@@ -2,6 +2,14 @@
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 
+case "$(uname -s)" in
+  MINGW* | MSYS*) ;;
+  *)
+    echo "este script roda no Git Bash do Windows com VirtualBox; sistema atual: $(uname -s)" >&2
+    exit 1
+    ;;
+esac
+
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 work="$here/.work"
@@ -75,6 +83,11 @@ vm_exists() {
   vms=$(vbm list vms)
   grep -q "^\"$1\" " <<<"$vms"
 }
+vm_marked() {
+  local out
+  out=$(vbm getextradata "$1" homelab/kubeadm)
+  grep -q '^Value: 1$' <<<"$out"
+}
 port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 
 free_mib() {
@@ -91,12 +104,15 @@ for candidate in python python3; do
   fi
 done
 [ -n "$python_bin" ] || die "python não encontrado"
-for tool in ssh ssh-keygen curl openssl kubectl helm sha256sum; do
+for tool in ssh ssh-keygen curl openssl kubectl helm sha256sum awk sed tr stat grep cygpath; do
   command -v "$tool" >/dev/null 2>&1 || die "ferramenta ausente: $tool"
 done
 
 for vm in "$cp_name" "$w_name"; do
-  if vm_exists "$vm"; then die "a VM $vm já existe; rode cluster/kubeadm/down.sh antes"; fi
+  if vm_exists "$vm"; then
+    if vm_marked "$vm"; then die "a VM $vm já existe; rode cluster/kubeadm/down.sh antes"; fi
+    die "já existe uma VM chamada $vm que não foi criada por este script; renomeie ou remova essa VM"
+  fi
 done
 for port in "$cp_port" "$w_port" "$seed_port"; do
   if port_busy "$port"; then die "a porta 127.0.0.1:$port está em uso; rode cluster/kubeadm/down.sh ou libere a porta"; fi
@@ -107,7 +123,14 @@ adapter_ip=$(awk -v n="$hostonly_adapter" '$1=="Name:" {sub(/^Name: */, ""); cur
 
 if [ -z "$w_mem" ]; then
   free=$(free_mib)
-  if [ "$free" -gt 0 ] && [ "$free" -lt 6144 ]; then w_mem=2048; else w_mem=2560; fi
+  if [ "$free" -eq 0 ]; then
+    w_mem=2048
+    echo "aviso: não consegui ler a RAM livre do host; worker com ${w_mem} MiB" >&2
+  elif [ "$free" -lt 6144 ]; then
+    w_mem=2048
+  else
+    w_mem=2560
+  fi
   step "RAM livre no host: ${free} MiB; worker com ${w_mem} MiB"
 fi
 
@@ -182,6 +205,7 @@ done
 create_vm() {
   local name=$1 mem=$2 ssh_port=$3 mac_nat=$4 mac_ho=$5 dir disk
   vbm import "$(wp "$ova")" --vsys 0 --vmname "$name" --cpus "$vm_cpus" --memory "$mem" >/dev/null
+  vbm setextradata "$name" homelab/kubeadm 1
   dir=$(vbm showvminfo "$name" --machinereadable | sed -n 's/^CfgFile="\(.*\)"$/\1/p' | sed 's/\\\\/\\/g; s/\\[^\\]*$//')
   disk=$(vbm showvminfo "$name" --machinereadable | sed -n 's/^"SCSI-0-0"="\(.*\)"$/\1/p' | sed 's/\\\\/\\/g')
   vbm clonemedium disk "$disk" "$dir\\root.vdi" --format VDI >/dev/null
@@ -201,7 +225,7 @@ create_vm() {
 step "VMs"
 create_vm "$cp_name" "$cp_mem" "$cp_port" "$mac_cp_nat" "$mac_cp_ho"
 create_vm "$w_name" "$w_mem" "$w_port" "$mac_w_nat" "$mac_w_ho"
-ssh_opts=(-i "$work/id_ed25519" -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$work/known_hosts" -o LogLevel=ERROR -o ConnectTimeout=20 -o BatchMode=yes)
+ssh_opts=(-i "$work/id_ed25519" -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=\"$work/known_hosts\"" -o LogLevel=ERROR -o ConnectTimeout=20 -o BatchMode=yes)
 node_ssh() { local port=$1; shift; ssh "${ssh_opts[@]}" -p "$port" ubuntu@127.0.0.1 "$@"; }
 
 serial_size() { stat -c %s "$work/serial-$1.log" 2>/dev/null || echo 0; }
@@ -286,12 +310,12 @@ else
 fi
 sed -e "s|@NODE_IP@|$cp_ip|g" -e "s|@HOSTNAME@|$cp_name|g" -e "s|@K8S_VERSION@|$k8s_version|g" -e "s|@POD_CIDR@|$pod_cidr|g" -e "$preflight_expr" \
   "$here/kubeadm-config.tpl" | node_ssh "$cp_port" "cat >/tmp/kubeadm-config.yaml"
-token_lines='--token|discovery-token'
+token_lines='token'
 node_ssh "$cp_port" "sudo kubeadm init --config /tmp/kubeadm-config.yaml" >"$work/kubeadm-init.log" 2>&1 || {
-  grep -vE -e "$token_lines" "$work/kubeadm-init.log" | tail -40 >&2
+  grep -viE -e "$token_lines" "$work/kubeadm-init.log" | tail -40 >&2
   die "kubeadm init falhou; log em $work/kubeadm-init.log"
 }
-sed -i -E "/$token_lines/d" "$work/kubeadm-init.log"
+sed -i -E "/$token_lines/Id" "$work/kubeadm-init.log"
 (umask 077; node_ssh "$cp_port" "sudo cat /etc/kubernetes/admin.conf" >"$kubeconfig")
 
 step "calico $calico_version"

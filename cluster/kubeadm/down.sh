@@ -43,6 +43,11 @@ if command -v cygpath >/dev/null 2>&1 && [ -n "$machine_folder" ]; then machine_
 for vm in kcp kw1; do
   vms=$(vbm list vms)
   if grep -q "^\"$vm\" " <<<"$vms"; then
+    marker=$(vbm getextradata "$vm" homelab/kubeadm)
+    if ! grep -q '^Value: 1$' <<<"$marker"; then
+      echo "aviso: a VM $vm não foi criada por este script; ignorada" >&2
+      continue
+    fi
     vbm controlvm "$vm" poweroff 2>/dev/null || true
     for _ in $(seq 1 30); do
       info=$(vbm showvminfo "$vm" --machinereadable 2>/dev/null) || break
@@ -51,8 +56,7 @@ for vm in kcp kw1; do
     done
     vbm unregistervm "$vm" --delete
     echo "VM $vm removida"
-  fi
-  if [ -n "$machine_folder" ] && [ -f "$machine_folder/$vm/root.vdi" ]; then
+  elif [ -n "$machine_folder" ] && [ -f "$machine_folder/$vm/root.vdi" ]; then
     rm -rf "${machine_folder:?}/$vm"
     echo "restos de $vm removidos"
   fi
