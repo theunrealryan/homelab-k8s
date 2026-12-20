@@ -52,7 +52,7 @@ Medido em 20/12/2026 no host descrito no Contexto, na mesma hora e com o cluster
 | Disco | volumes dos 3 nós, soma de `docker system df -v`: cerca de 17,5 GB (server-0 `/var/lib/rancher/k3s` 6,6 GB, agent-1 6,6 GB, agent-0 4,0 GB, mais kubelet e logs), e imagens de 478 MB (k3s 337, proxy 106, tools 35) | `root.vdi` de 4,8 GB (kcp) e 5,7 GB (kw1), mais 578 MB do OVA em cache |
 | Tempo de subida | 31 s para o cluster e 232 s para o `bootstrap.sh` inteiro, com Terraform e prod, medidos num runner do CI. Ambiente diferente, não comparável com a coluna ao lado | nós Ready em 321 s, smoke OK em 453 s e `up.sh` completo em 466 s, neste host |
 
-O k3d roda a stack inteira (monitoring, Argo CD, cert-manager, policy-controller, dev e prod) e o kubeadm roda só o overlay dev com Calico, local-path e Traefik, então as colunas não têm a mesma carga. O kubeadm paga o custo de duas VMs completas, com kernel e sistema operacional, para uma carga bem menor. A tabela não compara CPU, latência das requisições nem estabilidade ao longo do tempo. O k3d tem o disco maior porque os volumes guardam imagens e dados de toda a stack.
+O k3d roda a stack inteira (monitoring, Argo CD, cert-manager, policy-controller, dev e prod) e o kubeadm roda só o overlay dev com Calico, local-path e Traefik, então as colunas não têm a mesma carga. O overlay dev é o mesmo, mas as versões do Kubernetes diferem: K3s v1.35.5 no k3d (`cluster/k3d.yaml`) e kubeadm 1.35.12 nas VMs (`cluster/kubeadm/up.sh`). O kubeadm paga o custo de duas VMs completas, com kernel e sistema operacional, para uma carga bem menor. A tabela não compara CPU, latência das requisições nem estabilidade ao longo do tempo. O k3d tem o disco maior porque os volumes guardam imagens e dados de toda a stack.
 
 Tempo por etapa do último ciclo, em segundos acumulados desde o início do `up.sh`:
 
@@ -91,6 +91,6 @@ Exceções ao pin por digest que sobram:
 
 ## Gatilho de revisão
 
-Revisar quando o VirtualBox passar de 7.1.8 ou quando o host deixar de usar a WHP, para repetir o teste de 2 vCPU. Se o kubeadm for ser o destino do prod, o próximo passo é aplicar o Terraform dos add-ons nele, o que esta ADR não cobre.
+Revisar quando o VirtualBox passar de 7.1.8 ou quando o host deixar de usar a WHP, para repetir o teste de 2 vCPU. Revisar também até 29/12/2026, quando a chave do `pkgs.k8s.io` expira, para conferir se ela foi renovada com o mesmo fingerprint. Se o kubeadm for ser o destino do prod, o próximo passo é aplicar o Terraform dos add-ons nele, o que esta ADR não cobre.
 
 Reversão: `bash cluster/kubeadm/down.sh` desliga e remove as duas VMs que o `up.sh` criou, para o servidor de seed e apaga o kubeconfig, o `known_hosts` e os logs com token. O OVA em cache (`$KUBEADM_CACHE`, por padrão `~/.cache/homelab-kubeadm`) e a chave SSH em `cluster/kubeadm/.work` ficam no disco até serem apagados à mão. Nada fora disso e da pasta de VMs do VirtualBox muda, e o k3d segue como cluster do repositório.
