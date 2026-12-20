@@ -4,7 +4,7 @@ Status: Aceita
 
 Data: 2026-12-08
 
-> Atualizada depois: o valor ficou acima da capacidade medida. A 300 req/s, abaixo do limite, o p99 do k6 passou de 300 ms em 3 de 5 rodadas com o HPA começando em 2 réplicas e em 1 de 5 com 4 réplicas fixas ([HPA sob carga](../../README.md#hpa-sob-carga)). O limite corta uma enxurrada, mas não mantém o SLO de latência.
+> Atualizada depois: o valor ficou acima da capacidade medida. A 300 req/s, abaixo do limite, o p99 do k6 passou de 300 ms em 3 de 5 rodadas em 14/12 e em 1 de 5 em 20/12, com o HPA começando em 2 réplicas, e em 1 de 5 com 4 réplicas fixas ([HPA sob carga](../../README.md#hpa-sob-carga)). O limite corta uma enxurrada, mas não mantém o SLO de latência.
 
 ## Contexto
 
@@ -22,7 +22,7 @@ O load balancer do k3d repassa a conexão em L4 (nginx stream) e o Traefik não 
 ## Consequências
 
 - Em 3 rodadas de 10 s a 800 req/s no dev, passaram 4.197, 4.201 e 4.193 requisições (400 × 10 + 200) e o resto voltou 429. A 300 req/s, nenhum 429 em 3 rodadas.
-- O valor de 400 não saiu da capacidade medida. Ele fica acima dos 300 req/s do teste de HPA, em que o p99 já passou de 300 ms em 3 de 5 rodadas, e a latência entre 300 e 800 req/s não foi medida. Baixar o limite para perto da capacidade trocaria lentidão por 429, que conta contra a disponibilidade.
+- O valor de 400 não saiu da capacidade medida. Ele fica acima dos 300 req/s do teste de HPA, em que o p99 já passou de 300 ms em 3 de 5 rodadas em 14/12 e em 1 de 5 em 20/12, e a latência entre 300 e 800 req/s não foi medida. Baixar o limite para perto da capacidade trocaria lentidão por 429, que conta contra a disponibilidade.
 - O limite corta o que passa de 400 req/s por ambiente, não o tráfego de um cliente específico: um cliente barulhento consome o balde de todos, e variar o `Host` (maiúsculas ou porta) abre outro balde.
 - Por isso o 429 conta como erro no SLO de disponibilidade e fica fora da razão de latência ([SLOs](../../README.md#slos)): uma recusa do balde compartilhado é falha para quem a recebe.
 - O estado fica em memória numa réplica do Traefik. Com mais réplicas, cada uma teria o próprio balde; o compartilhamento exigiria o Redis que o middleware suporta.
