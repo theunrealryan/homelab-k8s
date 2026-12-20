@@ -70,6 +70,21 @@ kubectl get application tasks-prod -n argocd --context "$ctx" \
 kubectl -n tasks-prod rollout status statefulset/postgres --context "$ctx" --timeout=300s
 kubectl -n tasks-prod rollout status deployment/tasks-api --context "$ctx" --timeout=300s
 bash scripts/backup-role.sh tasks-prod
+
+step "prod backup e retain dos volumes"
+kubectl create job bootstrap-backup --from=cronjob/postgres-backup -n tasks-prod --context "$ctx"
+state=""
+for _ in $(seq 1 60); do
+  state=$(kubectl get job bootstrap-backup -n tasks-prod --context "$ctx" -o jsonpath='{.status.conditions[?(@.status=="True")].type}')
+  case "$state" in *Complete* | *Failed*) break ;; esac
+  sleep 5
+done
+case "$state" in *Complete*) ;; *) echo "job de backup do prod terminou com '$state'" >&2; exit 1 ;; esac
+for pvc in data-postgres-0 postgres-backups; do
+  pv=$(kubectl get pvc "$pvc" -n tasks-prod --context "$ctx" -o jsonpath='{.spec.volumeName}')
+  kubectl patch pv "$pv" --context "$ctx" -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
+done
+
 bash scripts/smoke.sh https://127.0.0.1:8443 tasks.localhost "$work/ca.crt"
 
 step "pronto"

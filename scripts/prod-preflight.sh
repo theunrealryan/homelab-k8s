@@ -26,3 +26,13 @@ if ! grep -qxF "$wanted" <<<"$digests"; then
   exit 1
 fi
 echo "política de admissão do Postgres aceita o digest de $revision: $wanted"
+
+volumes=$(kubectl get pv --context "$ctx" -o jsonpath='{range .items[?(@.spec.claimRef.namespace=="tasks-prod")]}{.metadata.name}{" "}{.spec.persistentVolumeReclaimPolicy}{"\n"}{end}') ||
+  { echo "não consegui listar os PVs no contexto $ctx" >&2; exit 1; }
+deleting=$(awk '$2 == "Delete" {print $1}' <<<"$volumes")
+if [ -n "$deleting" ]; then
+  echo "PVs do tasks-prod com reclaimPolicy Delete: $(tr '\n' ' ' <<<"$deleting")" >&2
+  echo "apagar o PVC apagaria o volume com os dados; para cada um, rode kubectl patch pv <pv> --context $ctx -p '{\"spec\":{\"persistentVolumeReclaimPolicy\":\"Retain\"}}'" >&2
+  exit 1
+fi
+echo "nenhum PV do tasks-prod com reclaimPolicy Delete ($(grep -c . <<<"$volumes" || true) PVs)"
