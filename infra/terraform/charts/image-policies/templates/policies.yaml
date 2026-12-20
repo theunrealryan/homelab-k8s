@@ -22,11 +22,20 @@ spec:
 apiVersion: policy.sigstore.dev/v1beta1
 kind: ClusterImagePolicy
 metadata:
-  name: postgres-official
+  name: postgres-provenance
 spec:
   images:
-    - glob: index.docker.io/library/postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    - glob: ghcr.io/{{ .Values.repository }}/postgres@sha256:*
   authorities:
-    - name: pinned-by-digest
-      static:
-        action: pass
+    - name: github-actions
+      signatureFormat: bundle
+      keyless:
+        url: https://fulcio.sigstore.dev
+        identities:
+          - issuer: https://token.actions.githubusercontent.com
+            subject: https://github.com/{{ .Values.repository }}/.github/workflows/ci.yml@refs/heads/main
+      ctlog:
+        url: https://rekor.sigstore.dev
+      attestations:
+        - name: slsa-provenance
+          predicateType: https://slsa.dev/provenance/v1

@@ -23,7 +23,7 @@ variable "grafana_host" {
 }
 
 variable "image_policy_repository" {
-  description = "GitHub repository (owner/name) whose ci.yml on main must have built and attested the tasks-api image."
+  description = "GitHub repository (owner/name) whose ci.yml on main must have built and attested the tasks-api and postgres images."
   type        = string
   default     = "theunrealryan/homelab-k8s"
 
