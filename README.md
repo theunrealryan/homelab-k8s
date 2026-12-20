@@ -4,7 +4,7 @@
 
 Homelab pessoal de Kubernetes: a API de tarefas do [devops-api-flask](https://github.com/theunrealryan/devops-api-flask), que rodava em Docker Swarm, migrada para K3s com Kustomize, Terraform, Prometheus, Loki e Grafana.
 
-O devops-api-flask foi o sandbox que montei durante o estágio de DevOps na Defensoria Pública do Estado do Pará (jun a nov/2025). Este repositório é a continuação pessoal dele, feita junto com os cursos de Kubernetes e Terraform da LINUXtips.
+O devops-api-flask foi o sandbox que montei durante o estágio de DevOps na Defensoria Pública do Estado do Pará (jun a nov/2025). Este repositório é a continuação pessoal dele.
 
 ## Destaques
 
@@ -911,6 +911,8 @@ Coisas que quebraram durante a montagem e como ficaram resolvidas:
 
 ## Próximos passos
 
+- Mandar os alertas para o celular por um receiver do Telegram no Alertmanager. Hoje todos caem num receiver de log, e o Alertmanager está sem saída para a internet desde o PR #71.
+- Levar a cópia do backup e a chave do age para fora do notebook. Hoje a cópia cifrada vai para uma pasta sincronizada pelo próprio notebook, e a chave privada só existe nele ([ADR 0012](docs/adr/0012-copia-do-backup-fora-do-cluster-com-age.md)).
 - Aplicar no cluster kubeadm os add-ons do Terraform e o overlay prod, que a [ADR 0015](docs/adr/0015-cluster-kubeadm-em-vms.md) deixou de fora.
 - Até 29/12/2026, conferir se a chave do `pkgs.k8s.io` foi renovada com o mesmo fingerprint. Se trocar de chave, o `up.sh` falha no preparo dos nós até o fingerprint do script ser atualizado ([ADR 0015](docs/adr/0015-cluster-kubeadm-em-vms.md)).
 
