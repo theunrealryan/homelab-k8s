@@ -19,6 +19,9 @@ terraform -chdir=infra/terraform init -input=false
 terraform -chdir=infra/terraform plan -input=false -out=tfplan
 terraform -chdir=infra/terraform apply -input=false tfplan
 
+step "terraform idempotente"
+terraform -chdir=infra/terraform plan -input=false -detailed-exitcode
+
 step "dev"
 kubectl apply -k k8s/overlays/dev --context "$ctx"
 kubectl -n tasks-dev rollout status deployment/tasks-api --context "$ctx" --timeout=300s
