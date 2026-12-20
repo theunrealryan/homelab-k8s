@@ -44,6 +44,7 @@ A `ClusterImagePolicy` `postgres-provenance` substitui a `postgres-official`. El
 - O release `image-policies` usa um chart local, e o provider do Helm só vê mudança no template quando o `version` do `Chart.yaml` sobe. A troca das políticas veio com o `terraform plan` sem mudanças até a versão passar de 0.1.3 para 0.1.4; mexer em `policies.yaml` sem subir a versão não chega ao cluster.
 - A imagem não sobe como root. `docker run --user 0:0` falha com `gosu: not found`, e o restore avulso do README roda sem `--user`, porque o `USER postgres` da imagem basta.
 - A política foi testada com o `policy-tester` v0.15.1 contra o digest publicado, com e sem `-enable-oci11`. Nos dois casos a verificação passou.
+- A troca em 20/12/2026, medida com uma sonda em `/ready` a cada 0,5 s: cerca de 28 s sem resposta no dev e 4 sondas falhas, cerca de 8 s, no prod, enquanto o `postgres-0` era recriado. A contagem de tarefas antes e depois bateu nos dois ambientes, e o backup pela imagem nova passou pelo restore verificado.
 
 ## Gatilho de revisão
 
