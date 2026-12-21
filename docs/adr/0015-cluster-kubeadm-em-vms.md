@@ -4,6 +4,8 @@ Status: Aceita
 
 Data: 2026-12-20
 
+> Atualizada depois (21/12/2026): o `up.sh` cria também o Secret `postgres-api`, com a senha do papel `tasks_app` da API, e roda o `scripts/app-role.sh` antes do rollout da API ([ADR 0018](0018-api-com-papel-so-dml.md)).
+
 ## Contexto
 
 Todo o repositório roda no K3s dentro de containers do k3d ([ADR 0003](0003-dev-e-prod-no-mesmo-cluster.md)). O K3s esconde o que um cluster Kubernetes convencional exige: instalar o runtime, o kubelet e o kubeadm em cada nó, fazer o `init` do control plane, escolher o CNI, juntar o worker com `join` e instalar o ingress e a StorageClass. Este ADR registra o teste desse caminho sem migrar o prod, que continua no k3d.

@@ -87,6 +87,7 @@ flowchart TB
         dep["Deployment tasks-api<br/>initContainer migrate + gunicorn :5000<br/>dev: 1 réplica · prod: HPA 2 a 4 + PDB"]
         cm["ConfigMap tasks-api<br/>PGHOST, PGUSER, PGDATABASE"]
         sec["Secret postgres<br/>password · superuser-password"]
+        secapi["Secret postgres-api<br/>password do papel tasks_app"]
         svcpg["Service postgres<br/>headless :5432"]
         pg["StatefulSet postgres<br/>Postgres 18 · initdb cria o papel tasks"]
         pvc[("PVC data<br/>dev 1 Gi · prod 2 Gi")]
@@ -111,10 +112,11 @@ flowchart TB
   user --> lb --> traefik
   traefik -->|"Host: tasks.*"| ing --> svcapi --> dep
   traefik -->|"Host: grafana.localhost"| graf
-  dep -->|"SQL :5432, papel tasks"| svcpg --> pg --> pvc
+  dep -->|"SQL :5432, papel tasks_app (migrate: tasks)"| svcpg --> pg --> pvc
   dep -.->|"DNS :53"| coredns
   cm -.-> dep
   sec -.-> dep
+  secapi -.-> dep
   sec -.-> pg
   lp -.->|"provisiona"| pvc
   lp -.-> prompvc
@@ -170,12 +172,12 @@ O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubern
 
 ## Por que scripts em bash
 
-Os 17 arquivos `.sh` do repositório somam 1.265 linhas (`git ls-files '*.sh'`, em 21/12/2026). O `scripts/bootstrap.sh` tem 92 e o `cluster/kubeadm/up.sh`, 434.
+`git ls-files '*.sh'` lista os scripts do repositório. A maioria fica em `scripts/`, e o maior é o `cluster/kubeadm/up.sh`.
 
-- O bash cuida da orquestração linear de um host com k3d: criar o cluster, esperar os rollouts, rodar backup e restore, disparar o sync do Argo CD. Cuida também das verificações: `prod-preflight.sh` (98 linhas), `smoke.sh` (48) e `slo-gate.sh` (35).
+- O bash cuida da orquestração linear de um host com k3d: criar o cluster, esperar os rollouts, rodar backup e restore, disparar o sync do Argo CD. Cuida também das verificações: `prod-preflight.sh`, `smoke.sh` e `slo-gate.sh`.
 - O que é estado declarativo já está em Terraform (add-ons, Secrets, Argo CD) e em Kustomize (aplicação). O bash liga as duas pontas e faz o que não tem forma declarativa aqui, como o `kubectl patch` dos PVs do prod para `Retain`.
 - O `shellcheck` roda no job `manifests` do CI, com `--severity=warning`, sobre todos os `.sh` versionados. O `bootstrap.sh` roda do zero, num runner vazio, no job `from-scratch` do workflow `bootstrap`.
-- O `up.sh` é o ponto em que o bash pesa: ele orquestra o VirtualBox e o `cloud-init` só prepara os nós. Ansible, ou mais `cloud-init`, fazem sentido para esse cluster kubeadm em VMs e, com Terraform criando as máquinas, para uma fase em nuvem. Isso está nos [próximos passos](#próximos-passos).
+- O `up.sh` é o ponto em que o bash pesa: ele orquestra o VirtualBox e o `cloud-init` só prepara os nós. O Ansible entra só no playbook do host, na fase do Ubuntu, como dizem os [próximos passos](#próximos-passos).
 
 ## Estrutura do repositório
 
@@ -208,10 +210,9 @@ Os 17 arquivos `.sh` do repositório somam 1.265 linhas (`git ls-files '*.sh'`, 
 
 - Mandar os alertas para o celular por um receiver do Telegram no Alertmanager. Hoje todos caem num receiver de log, e o Alertmanager está sem saída para a internet desde o PR #71.
 - Levar a cópia do backup e a chave do age para fora do notebook. Hoje a cópia cifrada vai para uma pasta sincronizada pelo próprio notebook, e a chave privada só existe nele ([ADR 0012](adr/0012-copia-do-backup-fora-do-cluster-com-age.md)).
-- Aplicar no cluster kubeadm os add-ons do Terraform e o overlay prod, que a [ADR 0015](adr/0015-cluster-kubeadm-em-vms.md) deixou de fora.
+- Aplicar os add-ons do Terraform e o overlay prod num cluster kubeadm no host Ubuntu, que a [ADR 0015](adr/0015-cluster-kubeadm-em-vms.md) deixou de fora. Nas VMs do VirtualBox eles não entram por três motivos: o Traefik é configurado por `HelmChartConfig`, uma CRD do K3s (`infra/terraform/traefik.tf`); o `node_cidr` é a rede do k3d (`infra/terraform/variables.tf`); e cada VM tem 2,5 GiB e 1 vCPU.
 - Conferir se a chave do `pkgs.k8s.io`, que expira em 29/12/2026, foi renovada com o mesmo fingerprint. Se trocar de chave, o `up.sh` falha no preparo dos nós até o fingerprint do script ser atualizado ([ADR 0015](adr/0015-cluster-kubeadm-em-vms.md)).
 - Migrar o host para Linux nativo, com Ubuntu em dual boot.
-- Usar Ansible, ou mais `cloud-init`, no cluster kubeadm e numa fase em nuvem, no lugar de parte do `up.sh`.
-- Avaliar o NixOS como alternativa declarativa ao Ubuntu no host.
-- Expor o cluster por Tailscale ou Cloudflare Tunnel, se isso for necessário.
-- Candidato: uma StorageClass com `reclaimPolicy: Retain` para o prod, no lugar do `kubectl patch` dos PVs em `scripts/bootstrap.sh`.
+- Na fase do Ubuntu, usar Ansible só no playbook do host.
+- Criar uma StorageClass com `reclaimPolicy: Retain` para o prod ao recriar o cluster no Ubuntu, no lugar do `kubectl patch` dos PVs em `scripts/bootstrap.sh`. A recriação é necessária porque o `storageClassName` do PVC e os `volumeClaimTemplates` do StatefulSet são imutáveis.
+- Expor o cluster por Tailscale, numa fase própria. O Cloudflare Tunnel só entra se houver uma demo pública e um domínio.
