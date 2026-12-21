@@ -16,6 +16,8 @@ k() { kubectl --context "$ctx" -n "$ns" "$@"; }
 
 k exec -i postgres-0 -- pg_restore --list <"$file" >/dev/null || { echo "$file não é um dump legível pelo pg_restore; a API não foi parada" >&2; exit 1; }
 
+k get secret postgres-api -o name >/dev/null || { echo "o Secret postgres-api não existe em $ns; sem ele o app-role.sh falharia depois do pg_restore. A API não foi parada" >&2; exit 1; }
+
 replicas=$(k get deploy tasks-api -o jsonpath='{.spec.replicas}')
 bring_back() {
   status=$?
