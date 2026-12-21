@@ -366,6 +366,13 @@ jobs:
           kubectl -n tasks-dev rollout status statefulset/postgres --timeout=180s
           bash scripts/app-role.sh tasks-dev
           kubectl -n tasks-dev rollout status deployment/tasks-api --timeout=180s
+      - name: Default privileges reach tables created by tasks
+        run: |
+          bash tests/postgres/default-privileges.sh tasks-dev tasks
+          if bash tests/postgres/default-privileges.sh tasks-dev postgres; then
+            echo "the check passed for a table created by postgres, so it cannot catch a missing privilege" >&2
+            exit 1
+          fi
       - name: Smoke test through Traefik
         run: bash scripts/smoke.sh http://127.0.0.1:8080 tasks.dev.localhost
       - name: Install k6
