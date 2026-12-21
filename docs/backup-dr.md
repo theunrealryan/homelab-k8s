@@ -46,6 +46,10 @@ No `tasks-prod`, o restore deixa a API sem réplica enquanto roda. Nesse interva
 
 O dump preserva o dono das tabelas, então o papel `tasks` precisa existir no destino. Num volume novo, o initdb do Postgres cria esse papel antes do restore. O `restore.sh` aplica o dump com `--no-acl`, porque um dump tirado depois da ADR 0018 carrega `GRANT ... TO tasks_app` e o restore abortaria num volume novo, onde o papel ainda não existe. Depois do `pg_restore`, ele roda o `app-role.sh`, que repõe os `GRANT` nas tabelas recriadas.
 
+O papel `backup` também some com o volume, e o `restore.sh` só repõe o `tasks_app`. Num volume novo, rode `bash scripts/backup-role.sh <NS>` depois do restore, senão o próximo job de backup não autentica. O `restore.sh` sai com erro antes de parar a API se o Secret `postgres-api` não existe no namespace: sem ele o `app-role.sh` falharia depois de o `pg_restore` já ter sido confirmado.
+
+O job `from-scratch` do workflow `bootstrap` exercita esse caminho no dev ([Subir do zero](bootstrap.md#subir-do-zero)). Depois do dump, ele escala o StatefulSet `postgres` a 0, apaga o PVC `data-postgres-0`, sobe o Postgres num volume vazio, sai com erro se `tasks_app` existir em `pg_roles` e só então roda o `restore.sh`, o `backup-role.sh` e um segundo job de backup, com outro nome. No run 50919918082 (commit `a9cfc66`), o log mostrou `papéis tasks_app em pg_roles antes do restore: 0`, `tarefas antes do backup: 3; depois do restore: 3`, `conexões da API como tasks_app: 1; como tasks: 0`, o segundo job com `restore verified, tasks=3 source=3` e o smoke do dev verde. O passo do volume novo levou 33 s (de 193 s a 226 s no log do script), contra 28 s, 37 s e 42 s do passo de backup e restore em três runs anteriores. O script inteiro terminou em 292 s, contra 288 s, 318 s e 327 s nesses três runs.
+
 Teste no `tasks-dev`: 3 tarefas criadas, dump de 2,5 KB, as 3 apagadas pela API, restore. As 3 voltaram com os mesmos ids, a tabela continuou com dono `tasks` e a tarefa criada em seguida recebeu o id 5, o que mostra que a sequência também foi restaurada.
 
 ### Backup agendado
@@ -153,25 +157,23 @@ Com 500 mil linhas (63 MB), as 3 rodadas levaram 2,2 s, 2,4 s e 2,4 s. Contagem 
 
 ## Senhas do Postgres
 
-O Terraform gera as senhas dos papéis `tasks`, `postgres` e `tasks_app` de cada ambiente. A do `tasks_app`, o papel da API, fica no Secret `postgres-api` e a revisão dela está em `postgres_api_password_revisions`; o `scripts/app-role.sh <NS>` cria o papel (`CREATE ROLE` se faltar), aplica a senha do Secret com `ALTER ROLE` por stdin, como o `backup-role.sh`, e concede `SELECT`, `INSERT`, `UPDATE` e `DELETE` nas tabelas e `USAGE` nas sequências, e deixa os privilégios padrão do papel `tasks` dar o mesmo acesso às tabelas futuras. Ele é idempotente e espera o `schema_migrations` existir.
+O Terraform gera as senhas dos papéis `tasks`, `postgres` e `tasks_app` de cada ambiente. A do `tasks_app`, o papel da API, fica no Secret `postgres-api` e a revisão dela está em `postgres_api_password_revisions`; o `scripts/app-role.sh <NS>` cria o papel (`CREATE ROLE` se faltar), aplica a senha do Secret com `ALTER ROLE` por stdin, como o `backup-role.sh`, e concede `SELECT`, `INSERT`, `UPDATE` e `DELETE` nas tabelas e `USAGE` e `SELECT` nas sequências, e deixa os privilégios padrão do papel `tasks` dar o mesmo acesso às tabelas futuras. Ele é idempotente e espera o `schema_migrations` existir.
 
-Para levar a mudança a um ambiente que já existe, a ordem é `terraform apply` (cria o Secret `postgres-api`), `app-role.sh <NS>` e só então o apply do overlay ou o sync do Argo. O `app-role.sh` não afeta a API antiga. Sem o Secret, o pod novo fica em `CreateContainerConfigError`; sem o papel, o `/ready` do pod novo responde 503. Nos dois casos o `maxUnavailable: 0` mantém os pods antigos, e o rollout fica parado. Para trocar a senha do `tasks_app`, suba a revisão em `postgres_api_password_revisions`, rode `terraform apply`, `app-role.sh <NS>` e `kubectl rollout restart deployment/tasks-api`. O `restore.sh` também roda o `app-role.sh`.
+Para levar a mudança a um ambiente que já existe, a ordem é `terraform apply` (cria o Secret `postgres-api`), `app-role.sh <NS>` e só então o apply do overlay ou o sync do Argo. O `app-role.sh` não afeta a API antiga. Sem o Secret, o pod novo fica em `CreateContainerConfigError`; sem o papel, o `/ready` do pod novo responde 503. Nos dois casos o `maxUnavailable: 0` mantém os pods antigos, e o rollout fica parado. Para trocar a senha do `tasks_app`, suba a revisão em `postgres_api_password_revisions` e rode `terraform apply`, `app-role.sh <NS>` e `kubectl rollout restart deployment/tasks-api`, um logo depois do outro. Entre o `terraform apply` e o `app-role.sh` o Secret já tem a senha nova e o banco ainda tem a antiga: um pod novo da API (reinício, escala do HPA) lê a senha nova, não autentica e o `/ready` dele responde 503. Depois do `app-role.sh`, as conexões novas dos pods antigos também falham, até o `rollout restart`. O `restore.sh` também roda o `app-role.sh`.
 
 As senhas de `tasks` e `postgres` ficam no Secret `postgres` do namespace, por campo *write-only* ([ADR 0007](adr/0007-senhas-do-postgres-pelo-terraform-write-only.md)). O initdb usa as senhas só na primeira inicialização do volume, então trocar a senha exige mudar os papéis no banco.
 
 Para trocar as senhas de um ambiente:
 
 1. Subir o número do ambiente em `postgres_password_revisions` (`infra/terraform/variables.tf`), abrir PR e, depois do merge, rodar `terraform apply`.
-2. Aplicar as senhas novas nos papéis e reiniciar a API no mesmo bloco. O valor sai do Secret e entra no `psql` por stdin, sem aparecer na tela. O `SET log_min_error_statement` evita que um `ALTER ROLE` com erro grave a senha no log do Postgres. Entre o `ALTER ROLE` e o fim do rollout, as conexões novas da API falham e o `/ready` responde 503.
+2. Aplicar as senhas novas nos papéis. O valor sai do Secret e entra no `psql` por stdin, sem aparecer na tela. O `SET log_min_error_statement` evita que um `ALTER ROLE` com erro grave a senha no log do Postgres. A API conecta como `tasks_app`, então o `ALTER ROLE tasks` não derruba as conexões dela e o `/ready` não depende dessa senha; a API não precisa reiniciar. Só o initContainer `migrate` usa a senha de `tasks`: um pod criado entre o `terraform apply` e o `ALTER ROLE` falha no `migrate` e tenta de novo até o `ALTER ROLE` rodar.
 
 ```bash
 ns=tasks-dev
 { printf '%s\n' "SET log_min_error_statement = panic;"
   kubectl get secret postgres -n "$ns" --context k3d-homelab -o go-template='\set app {{index .data "password" | base64decode}}{{"\n"}}\set su {{index .data "superuser-password" | base64decode}}{{"\n"}}'
   printf '%s\n' "ALTER ROLE tasks PASSWORD :'app';" "ALTER ROLE postgres PASSWORD :'su';"
-} | kubectl exec -i -n "$ns" postgres-0 --context k3d-homelab -- psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres >/dev/null &&
-kubectl rollout restart deployment/tasks-api -n "$ns" --context k3d-homelab &&
-kubectl rollout status deployment/tasks-api -n "$ns" --context k3d-homelab
+} | kubectl exec -i -n "$ns" postgres-0 --context k3d-homelab -- psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres >/dev/null
 ```
 
 3. Rodar o `smoke.sh` do ambiente.

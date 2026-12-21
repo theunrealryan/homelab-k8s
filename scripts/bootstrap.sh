@@ -9,9 +9,11 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 start=$(date +%s)
 step() { echo "[$(( $(date +%s) - start ))s] $*"; }
+fresh=
 
 step "cluster"
 k3d cluster create --config cluster/k3d.yaml
+fresh=1
 kubectl apply -f k8s/overlays/dev/namespace.yaml -f k8s/overlays/prod/namespace.yaml --context "$ctx"
 
 step "terraform"
@@ -33,24 +35,58 @@ bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost "$work/ca.crt"
 
 step "backup e restore no dev"
 psql_dev() { kubectl exec -n tasks-dev postgres-0 --context "$ctx" -- psql -U postgres -d tasks -tAqc "$1"; }
+backup_job() {
+  local ns="$1" name="$2" state=""
+  kubectl create job "$name" --from=cronjob/postgres-backup -n "$ns" --context "$ctx"
+  for _ in $(seq 1 60); do
+    state=$(kubectl get job "$name" -n "$ns" --context "$ctx" -o jsonpath='{.status.conditions[?(@.status=="True")].type}')
+    case "$state" in *Complete* | *Failed*) break ;; esac
+    sleep 5
+  done
+  kubectl logs "job/$name" -n "$ns" --context "$ctx" --all-containers | tail -5 || true
+  case "$state" in *Complete*) ;; *) echo "job $name em $ns terminou com '$state'" >&2; return 1 ;; esac
+}
 psql_dev "insert into tasks (title) select 'bootstrap ' || g from generate_series(1, 3) g"
 before=$(psql_dev "select count(*) from tasks")
-kubectl create job bootstrap-backup --from=cronjob/postgres-backup -n tasks-dev --context "$ctx"
-state=""
-for _ in $(seq 1 60); do
-  state=$(kubectl get job bootstrap-backup -n tasks-dev --context "$ctx" -o jsonpath='{.status.conditions[?(@.status=="True")].type}')
-  case "$state" in *Complete* | *Failed*) break ;; esac
-  sleep 5
-done
-kubectl logs job/bootstrap-backup -n tasks-dev --context "$ctx" --all-containers | tail -5 || true
-case "$state" in *Complete*) ;; *) echo "job de backup terminou com '$state'" >&2; exit 1 ;; esac
+backup_job tasks-dev bootstrap-backup
 dump=$(BACKUP_DIR="$work" bash scripts/backup.sh tasks-dev "$ctx")
-psql_dev "delete from tasks"
+
+step "volume novo do postgres no dev"
+pvc_created=$(date -u -d "$(kubectl get pvc data-postgres-0 -n tasks-dev --context "$ctx" -o jsonpath='{.metadata.creationTimestamp}')" +%s)
+if [ "$fresh" != 1 ] || [ "$pvc_created" -lt "$start" ]; then
+  echo "recusado: o PVC data-postgres-0 só é apagado num cluster que este script acabou de criar" >&2
+  exit 1
+fi
+kubectl scale statefulset/postgres --replicas=0 -n tasks-dev --context "$ctx"
+kubectl wait --for=delete pod/postgres-0 -n tasks-dev --context "$ctx" --timeout=120s
+kubectl delete pvc data-postgres-0 -n tasks-dev --context "$ctx" --timeout=120s
+kubectl scale statefulset/postgres --replicas=1 -n tasks-dev --context "$ctx"
+kubectl -n tasks-dev rollout status statefulset/postgres --context "$ctx" --timeout=300s
+app_role=$(psql_dev "select count(*) from pg_roles where rolname = 'tasks_app'")
+echo "papéis tasks_app em pg_roles antes do restore: $app_role"
+if [ "$app_role" != 0 ]; then
+  echo "o papel tasks_app existe antes do restore: o volume não é novo" >&2
+  exit 1
+fi
 bash scripts/restore.sh tasks-dev "$dump" "$ctx"
+bash scripts/backup-role.sh tasks-dev "$ctx"
+backup_job tasks-dev bootstrap-backup-after-restore
 after=$(psql_dev "select count(*) from tasks")
 echo "tarefas antes do backup: $before; depois do restore: $after"
 if [ "$after" != "$before" ] || [ "$after" -lt 3 ]; then
   echo "restore do dev voltou com $after tarefas, esperado $before" >&2
+  exit 1
+fi
+api_conn=0
+for _ in $(seq 1 30); do
+  api_conn=$(psql_dev "select count(*) from pg_stat_activity where datname = 'tasks' and usename = 'tasks_app'")
+  [ "$api_conn" -ge 1 ] && break
+  sleep 2
+done
+owner_conn=$(psql_dev "select count(*) from pg_stat_activity where datname = 'tasks' and usename = 'tasks'")
+echo "conexões da API como tasks_app: $api_conn; como tasks: $owner_conn"
+if [ "$api_conn" -lt 1 ] || [ "$owner_conn" -ne 0 ]; then
+  echo "a API não está conectada só como tasks_app depois do restore" >&2
   exit 1
 fi
 bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost "$work/ca.crt"
@@ -59,15 +95,22 @@ step "prod sync em $revision"
 bash scripts/prod-preflight.sh "$revision" "$ctx"
 kubectl patch application tasks-prod -n argocd --context "$ctx" --type merge \
   -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"'"$revision"'","prune":true,"syncOptions":["ServerSideApply=true"]},"retry":{"limit":3,"backoff":{"duration":"15s","factor":2,"maxDuration":"1m"}}}}'
-APP_ROLE_WAIT_TRIES=150 bash scripts/app-role.sh tasks-prod "$ctx"
+argo_state() {
+  kubectl get application tasks-prod -n argocd --context "$ctx" \
+    -o jsonpath='{.status.operationState.phase} {.status.operationState.message}{"\n"}'
+}
+APP_ROLE_WAIT_TRIES=150 bash scripts/app-role.sh tasks-prod "$ctx" || {
+  echo "app-role.sh falhou no prod; operationState do Application:" >&2
+  argo_state >&2
+  exit 1
+}
 phase=""
 for _ in $(seq 1 60); do
   phase=$(kubectl get application tasks-prod -n argocd --context "$ctx" -o jsonpath='{.status.operationState.phase}')
   case "$phase" in Succeeded | Failed | Error) break ;; esac
   sleep 10
 done
-kubectl get application tasks-prod -n argocd --context "$ctx" \
-  -o jsonpath='{.status.operationState.phase} {.status.operationState.message}{"\n"}'
+argo_state
 [ "$phase" = "Succeeded" ]
 kubectl -n tasks-prod rollout status statefulset/postgres --context "$ctx" --timeout=300s
 kubectl -n tasks-prod rollout status deployment/tasks-api --context "$ctx" --timeout=300s
