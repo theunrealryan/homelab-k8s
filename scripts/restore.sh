@@ -39,7 +39,7 @@ fi
 echo "tasks-api parada durante o restore"
 
 restoring=1
-k exec -i postgres-0 -- pg_restore -U postgres -d tasks --clean --if-exists --single-transaction <"$file"
+k exec -i postgres-0 -- pg_restore -U postgres -d tasks --clean --if-exists --single-transaction --no-acl <"$file"
 restoring=
-bash "$(dirname "$0")/app-role.sh" "$ns" "$ctx"
+APP_ROLE_WAIT_TRIES=5 bash "$(dirname "$0")/app-role.sh" "$ns" "$ctx" || { echo "restore concluído, mas o app-role.sh falhou; a API volta sem permissões. Rode: bash scripts/app-role.sh $ns $ctx" >&2; exit 1; }
 k exec postgres-0 -- psql -U postgres -d tasks -tAc "select count(*) from tasks"
