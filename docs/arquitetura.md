@@ -145,6 +145,7 @@ flowchart TB
 | `tasks-prod` | O mesmo do dev, mais HPA e PDB | Namespace por `kubectl apply -f`; o resto pelo Argo CD, sync manual da `main` |
 | `argocd` | Argo CD (controller, server, repo-server, redis), AppProjects e o Application `tasks-prod`; Roles do Argo no `tasks-prod` | Terraform (`argocd.tf`) |
 | Secret `postgres` | Senhas dos papéis `tasks` e `postgres`, em campo *write-only* | Terraform (`app-secrets.tf`) |
+| Secret `postgres-api` | Senha do papel `tasks_app`, só com DML, que a API usa; o papel vem do `scripts/app-role.sh` | Terraform (`app-secrets.tf`) |
 | `monitoring` | Prometheus, Grafana, Loki, Alloy, alertas, NetworkPolicies e o dashboard | Terraform (`main.tf`) |
 | `cert-manager` | cert-manager, a CA local e os ClusterIssuers | Terraform (`tls.tf`) |
 | `cosign-system` | policy-controller do Sigstore e as ClusterImagePolicies | Terraform (`policy.tf`) |

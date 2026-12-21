@@ -41,4 +41,5 @@ echo "tasks-api parada durante o restore"
 restoring=1
 k exec -i postgres-0 -- pg_restore -U postgres -d tasks --clean --if-exists --single-transaction <"$file"
 restoring=
+bash "$(dirname "$0")/app-role.sh" "$ns" "$ctx"
 k exec postgres-0 -- psql -U postgres -d tasks -tAc "select count(*) from tasks"

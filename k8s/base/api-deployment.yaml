@@ -72,10 +72,12 @@ spec:
           env:
             - name: GUNICORN_CMD_ARGS
               value: "--graceful-timeout 20 --keep-alive 95"
+            - name: PGUSER
+              value: tasks_app
             - name: PGPASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: postgres
+                  name: postgres-api
                   key: password
           lifecycle:
             preStop:

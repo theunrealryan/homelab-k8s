@@ -23,3 +23,4 @@ Cada decisão tem contexto, decisão, alternativas e consequências.
 | [0015](0015-cluster-kubeadm-em-vms.md) | Cluster kubeadm em VMs do VirtualBox |
 | [0016](0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md) | Imagem do Postgres construída e atestada neste repositório |
 | [0017](0017-repositorio-unico-para-app-e-gitops.md) | Repositório único para a aplicação e o GitOps |
+| [0018](0018-api-com-papel-so-dml.md) | API com um papel do Postgres só com DML |
