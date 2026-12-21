@@ -78,6 +78,8 @@ Medido no dev:
 
 ## Verificação de imagem
 
+Neste repositório, verificação de proveniência é a conferência do atestado SLSA da imagem, aplicada na admissão pelo policy-controller. Admissão é só o webhook do Kubernetes pelo qual o pod passa antes de ser criado. A conferência com `gh attestation verify` na promoção e no `prod-preflight.sh` também é verificação de proveniência, mas roda fora do cluster.
+
 No `tasks-prod`, só sobe pod com imagem que o CI deste repositório construiu e atestou ([ADR 0010](adr/0010-verificacao-de-imagem-no-prod.md)). O policy-controller do Sigstore (chart 0.10.8 com a imagem v0.15.1 fixada por tag e digest em `infra/terraform/values/policy-controller.yaml`; o `renovate.json` cobre essa linha, mas o app do Renovate não está instalado e ela muda à mão) vale só para namespaces com o label `policy.sigstore.dev/include: "true"`, e o `namespace.yaml` do prod é o único que tem. O job `manifests` do CI falha se o label sumir.
 
 | Imagem | Política |
