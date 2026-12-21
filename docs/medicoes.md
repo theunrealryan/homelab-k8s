@@ -115,6 +115,18 @@ Durante a rodada 1, o `TasksApiLatencyBudgetBurnFast` (`critical`) disparou às 
 
 A validação do `policy.sigstore.dev` levou em média de 5,1 a 5,7 s por rodada, pela métrica do apiserver, nas criações de pod e nas atualizações do Deployment e do ReplicaSet, e de 2,5 a 3,1 s por imagem no log do webhook. Do `SuccessfulRescale` ao `PodScheduled` passaram 10 a 18 s, de 20% a 44% do degrau até `Ready`. As fases estão na [ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md).
 
+### Uma rodada de 300 s em 20/12, sem controle
+
+Em 20/12/2026, das 22:35:22 às 22:40:54 UTC, o `hpa.js` rodou uma vez no prod com a fase de 300 req/s em 300 s, e não em 180 s, para dar movimento ao painel do Grafana. O procedimento das séries acima não foi seguido: o navegador e o Grafana estavam abertos no mesmo notebook, e houve uma rodada só. Os números são da rodada inteira, com o aquecimento.
+
+| Requisições | Taxa | Falhas | Iterações descartadas | p99 | Réplicas | Restarts |
+| --- | --- | --- | --- | --- | --- | --- |
+| 83.242 | 251,5/s | 8,18% | 7.059 | 10 s (timeout do k6) | 4 | 1 |
+
+O restart foi da sonda de liveness. Uma réplica criada pelo HPA às 22:36:33 falhou no `/health` (timeout de 5 s) seis vezes seguidas entre 22:39 e 22:40, o `failureThreshold`, e o kubelet reiniciou o container às 22:40:08, pelo `prober_probe_total` no Prometheus e pelo `Handling signal: term` do gunicorn no Loki. O gunicorn sai com código 0 no SIGTERM, e por isso o kube-state-metrics registra o término como `Completed`; a memória do container ficou em 57 MB, com limite de 384 MB. As réplicas disponíveis chegaram a 1 durante a rodada. A duração maior e o estado do host mudaram juntos, e a causa da saturação não foi separada.
+
+O `TasksApiLatencyBudgetBurnFast` disparou às 22:38:59 UTC e o `TasksApiAvailabilityBudgetBurnFast` às 22:41:29, os dois `critical`, e resolveram às 23:10:59 e às 23:10:29. O `TasksApiLatencyBudgetBurnSlow` disparou às 22:54:29 e resolveu às 00:40:59 de 21/12. O `alert-sink` recebeu o `firing` e o `resolved` dos três. Foi queima planejada, como prevê a [ADR 0013](adr/0013-politica-de-orcamento-de-erro.md).
+
 ## O que mudou em relação ao Swarm
 
 | Docker Swarm (devops-api-flask) | Kubernetes (aqui) |
