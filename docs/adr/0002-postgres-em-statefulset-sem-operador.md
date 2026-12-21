@@ -1,6 +1,6 @@
 # 0002. Postgres em StatefulSet, sem operador
 
-Status: Aceita
+Status: Aceita. Risco da imagem encerrado pela [ADR 0016](0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)
 
 Data: 2026-12-07
 

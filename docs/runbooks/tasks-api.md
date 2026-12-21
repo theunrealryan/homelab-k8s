@@ -69,7 +69,7 @@ kubectl top nodes --context k3d-homelab
 kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'tasks_api:slo_slow:ratio_rate5m{namespace="tasks-prod"}'
 ```
 
-Causas já vistas: carga acima do que 4 réplicas aguentam (o HPA chega ao máximo e a fila cresce antes do Flask, como na seção "HPA sob carga" do README) e CPU do host disputada com o dev ou com outros processos do notebook. O `tasks-dev` tem `ResourceQuota`; um teste de carga lá ainda divide os mesmos núcleos.
+Causas já vistas: carga acima do que 4 réplicas aguentam (o HPA chega ao máximo e a fila cresce antes do Flask, como em [HPA sob carga](../medicoes.md#hpa-sob-carga)) e CPU do host disputada com o dev ou com outros processos do notebook. O `tasks-dev` tem `ResourceQuota`; um teste de carga lá ainda divide os mesmos núcleos.
 
 ## TasksApiLatencyBudgetBurnSlow
 

@@ -4,7 +4,7 @@
 
 ## Consumo medido
 
-Medido em 20/12/2026 (21:00 UTC) com todos os add-ons, dev e prod rodando, cluster ocioso, no Docker Desktop (WSL2, 8 vCPUs e 16 GB para o Docker). O prod estava com 2 réplicas da API. Não inclui a memória da própria VM do WSL2.
+Medido em 20/12/2026 (21:00 UTC) com todos os add-ons, dev e prod rodando, cluster ocioso, no Docker Desktop (WSL2), num notebook com Intel i5-11320H e 32 GB de RAM. O Docker Desktop recebe 8 vCPUs e 16 GB de memória: os 16 GB são o que o Docker recebe, não a RAM do notebook. O prod estava com 2 réplicas da API. Não inclui a memória da própria VM do WSL2.
 
 `docker stats --no-stream`, por container do k3d (cerca de 5,2 GiB no total):
 

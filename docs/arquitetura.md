@@ -154,16 +154,27 @@ flowchart TB
 
 | Componente | Escolha | Por quê |
 | --- | --- | --- |
-| Cluster | K3s via [k3d](https://k3d.io) (K3s em containers Docker) | Sobe em cerca de um minuto e roda igual no CI. Já traz Traefik, metrics-server, local-path e controlador de NetworkPolicy |
+| Cluster | K3s via [k3d](https://k3d.io) (K3s em containers Docker), criado por `scripts/bootstrap.sh` com `cluster/k3d.yaml` | Sobe em cerca de um minuto e roda igual no CI. Já traz Traefik, metrics-server, local-path e controlador de NetworkPolicy |
 | Ingress | Traefik embutido no K3s | Mesmo proxy da fase Swarm; as *labels* viraram objetos `Ingress` |
-| Manifests | Kustomize com `base`, `overlays/dev`, `overlays/prod` e *components* de monitoramento e TLS | Sem template engine; o `kubectl` já aplica com `-k` |
+| Manifests | Kustomize com `base`, `overlays/dev`, `overlays/prod` e *components* de monitoramento e TLS | Overlays de dev e prod sem template; o `kubectl` já aplica com `-k` ([ADR 0001](adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)) |
 | Deploy do prod | Argo CD lendo `k8s/overlays/prod` da `main`, sync manual | O sync parte da `main`, que só recebe PR com CI verde; o dev segue com `kubectl apply` antes do PR ([ADR 0008](adr/0008-argo-cd-so-no-prod-com-sync-manual.md)) |
-| Add-ons | Terraform com os providers `helm` e `kubernetes` | Versões de chart fixadas e `plan` antes de mudar ([ADR 0001](adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)) |
+| Add-ons | Terraform com os providers `helm` e `kubernetes`, dentro do cluster que o k3d já criou | Versões de chart fixadas e `plan` antes de mudar ([ADR 0001](adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)) |
 | Métricas | kube-prometheus-stack | Prometheus Operator descobre a API por `ServiceMonitor` |
 | Logs | Loki monolítico + Grafana Alloy | O Promtail chegou ao fim de vida em mar/2026; o Alloy lê os logs pela API do Kubernetes |
 | Banco | Postgres 18 em `StatefulSet` com PVC | Resolve o estado em memória da versão Swarm ([ADR 0002](adr/0002-postgres-em-statefulset-sem-operador.md)) |
 | Imagem | GHCR, tag pelo SHA do commit, com SBOM e proveniência assinada pelo CI | Rollback aponta para uma versão exata e verificável |
 | Segredos | Senhas do Postgres e do Grafana geradas pelo Terraform como valor efêmero e gravadas em Secrets por campo *write-only*; Secrets cifrados no datastore do K3s | Nenhuma senha no Git nem no state do Terraform ([ADR 0007](adr/0007-senhas-do-postgres-pelo-terraform-write-only.md)) |
+
+O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubernetes` e o `helm` apontados para o contexto `k3d-homelab`. Cuida dos add-ons por Helm, dos Secrets em campo *write-only*, do Argo CD, das NetworkPolicies da plataforma, das políticas de imagem e de poucos objetos soltos, como o `alert-sink` e a `HelmChartConfig` do Traefik. Nenhum `.tf` usa `local-exec` nem provisioner, e não há bloco `backend`: o state é local e fica fora do Git. Helm instala os componentes de terceiros e os charts locais (`homelab-ca` e `image-policies`), e Kustomize cuida da aplicação, porque os overlays de dev e prod dispensam template ([ADR 0001](adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)).
+
+## Por que scripts em bash
+
+Os 17 arquivos `.sh` do repositório somam 1.265 linhas (`git ls-files '*.sh'`, em 21/12/2026). O `scripts/bootstrap.sh` tem 92 e o `cluster/kubeadm/up.sh`, 434.
+
+- O bash cuida da orquestração linear de um host com k3d: criar o cluster, esperar os rollouts, rodar backup e restore, disparar o sync do Argo CD. Cuida também das verificações: `prod-preflight.sh` (98 linhas), `smoke.sh` (48) e `slo-gate.sh` (35).
+- O que é estado declarativo já está em Terraform (add-ons, Secrets, Argo CD) e em Kustomize (aplicação). O bash liga as duas pontas e faz o que não tem forma declarativa aqui, como o `kubectl patch` dos PVs do prod para `Retain`.
+- O `shellcheck` roda no job `manifests` do CI, com `--severity=warning`, sobre todos os `.sh` versionados. O `bootstrap.sh` roda do zero, num runner vazio, no job `from-scratch` do workflow `bootstrap`.
+- O `up.sh` é o ponto em que o bash pesa: ele orquestra o VirtualBox e o `cloud-init` só prepara os nós. Ansible, ou mais `cloud-init`, fazem sentido para esse cluster kubeadm em VMs e, com Terraform criando as máquinas, para uma fase em nuvem. Isso está nos [próximos passos](#próximos-passos).
 
 ## Estrutura do repositório
 
@@ -197,4 +208,9 @@ flowchart TB
 - Mandar os alertas para o celular por um receiver do Telegram no Alertmanager. Hoje todos caem num receiver de log, e o Alertmanager está sem saída para a internet desde o PR #71.
 - Levar a cópia do backup e a chave do age para fora do notebook. Hoje a cópia cifrada vai para uma pasta sincronizada pelo próprio notebook, e a chave privada só existe nele ([ADR 0012](adr/0012-copia-do-backup-fora-do-cluster-com-age.md)).
 - Aplicar no cluster kubeadm os add-ons do Terraform e o overlay prod, que a [ADR 0015](adr/0015-cluster-kubeadm-em-vms.md) deixou de fora.
-- Até 29/12/2026, conferir se a chave do `pkgs.k8s.io` foi renovada com o mesmo fingerprint. Se trocar de chave, o `up.sh` falha no preparo dos nós até o fingerprint do script ser atualizado ([ADR 0015](adr/0015-cluster-kubeadm-em-vms.md)).
+- Conferir se a chave do `pkgs.k8s.io`, que expira em 29/12/2026, foi renovada com o mesmo fingerprint. Se trocar de chave, o `up.sh` falha no preparo dos nós até o fingerprint do script ser atualizado ([ADR 0015](adr/0015-cluster-kubeadm-em-vms.md)).
+- Migrar o host para Linux nativo, com Ubuntu em dual boot.
+- Usar Ansible, ou mais `cloud-init`, no cluster kubeadm e numa fase em nuvem, no lugar de parte do `up.sh`.
+- Avaliar o NixOS como alternativa declarativa ao Ubuntu no host.
+- Expor o cluster por Tailscale ou Cloudflare Tunnel, se isso for necessário.
+- Candidato: uma StorageClass com `reclaimPolicy: Retain` para o prod, no lugar do `kubectl patch` dos PVs em `scripts/bootstrap.sh`.
