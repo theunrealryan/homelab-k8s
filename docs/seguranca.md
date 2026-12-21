@@ -9,14 +9,14 @@
 | Rede do host | O load balancer do k3d e a API do Kubernetes escutam só em `127.0.0.1` |
 | Transporte | HTTPS na API com certificado de 90 dias de uma CA local restrita a `localhost` e `127.0.0.0/8`; HTTP redireciona para HTTPS ([TLS](entrega.md#tls)) |
 | Pods | Pod Security Standard `restricted` nos dois namespaces da aplicação; containers sem root, sem capabilities, com `seccomp` `RuntimeDefault` e sistema de arquivos raiz somente leitura (API e Postgres); sem token de ServiceAccount montado |
-| Pods da plataforma | `enforce` do Pod Security por namespace, no Terraform: `restricted` em `argocd`, `cert-manager`, `cosign-system` e `monitoring`. O chart do policy-controller 0.10.8 não define `runAsNonRoot` nem `seccomp` por padrão, então os values preenchem os dois no webhook e no job de limpeza de leases. A imagem do job, `cgr.dev/chainguard/kubectl:latest-dev` no chart, fica fixada por digest, como a do webhook; antes de subir o `enforce`, o `kubectl label --dry-run=server` não listou nenhum pod em violação, e as imagens do prod continuaram sendo verificadas (assinada admitida, sem política recusada); `privileged` só no namespace `node-exporter`, que tem apenas o DaemonSet do node-exporter, porque ele usa rede, PID e diretórios do host (com `warn` e `audit` em `baseline`). O Alloy roda sem root e sem capabilities, e lê os logs pela API do Kubernetes, sem diretório do host. A raiz do sistema de arquivos dele é só leitura; as posições de leitura dos logs ficam num `emptyDir` em `/tmp/alloy` e sobrevivem a um restart do container, não à troca do pod. O node-exporter usa a rede do nó, onde NetworkPolicy não se aplica; a porta 9100 dele fica aberta na rede do nó. Conferido com dry-run no servidor dos templates dos charts, hooks incluídos, e com o restart de um Deployment de cada namespace |
-| Rede do cluster | Entrada e saída bloqueadas por padrão nos namespaces da aplicação. A API recebe do Traefik e do Prometheus e só sai para o Postgres e o DNS; o Postgres só recebe da API e do job de backup, que só sai para o Postgres e o DNS. No `monitoring`, Loki, Prometheus e Grafana só aceitam os pods que precisam deles. Em `argocd`, `cert-manager`, `cosign-system` e `monitoring`, a entrada é bloqueada por padrão (`infra/terraform/platform-netpol.tf`): ficam abertas a porta dos webhooks de admissão (10250 do cert-manager, 8443 do policy-controller, 10250 do Prometheus Operator), que o kube-apiserver chama pela rede do nó; a de métricas do cert-manager, só para o Prometheus; e, no Argo CD, as políticas do chart entre controller, repo-server e redis, com métricas só a partir do `monitoring`. O `argocd-server` não recebe de nenhum pod; a UI abre por `port-forward`, que entra pelo kubelet. A saída também é bloqueada por padrão nesses quatro namespaces. Todo pod fala com o DNS, com o API server (porta 6443 na rede dos nós, fixada pelo `subnet` do `cluster/k3d.yaml`) e com os pods do próprio namespace. Só o `argocd-repo-server` e o webhook do policy-controller saem para a internet, e só pela 443; a regra é por IP, então vale para qualquer endereço público nessa porta, e exclui as faixas privadas, CGNAT e link-local. O Prometheus alcança pods de qualquer namespace e as portas 9100 e 10250 dos nós; o que limita as portas é a entrada bloqueada nos namespaces de destino. O Grafana, o Loki e o Alloy ficaram sem saída para a internet, então o envio de estatísticas, a checagem de atualização e os plugins pré-instalados do Grafana estão desligados nos values. Uma `precondition` no Terraform falha o plan se algum IP de nó ficar fora do `node_cidr`. Depois de reiniciar todos os pods da plataforma: 29 de 29 targets `up`, refresh do Argo sem erro, imagem assinada admitida, imagem sem política recusada e 284 linhas no Loki em 2 min. Do `argocd-server`, o GitHub na 443 e o Postgres do prod ficam bloqueados; o repo-server não sai pela 22 |
-| Entrada | *Rate limit* no Traefik (`Middleware` `tasks-api-ratelimit`): média de 400 req/s com *burst* de 200 por host; o excedente recebe 429. O load balancer do k3d repassa a conexão em L4 e esconde o IP do cliente, então o limite vale para o tráfego somado de cada ambiente e não segura um cliente que varie o `Host` (maiúsculas ou porta abrem outro balde). Em 3 rodadas de 10 s a 800 req/s no dev, passaram 4.197, 4.201 e 4.193 requisições (400 × 10 + 200) e o resto voltou 429; a 300 req/s, a taxa do teste de HPA, nenhum 429 em 3 rodadas. O valor fica acima da capacidade medida: a 300 req/s, abaixo dele, o p99 do k6 já passou de 300 ms em 3 de 5 rodadas em 14/12 e em 1 de 5 em 20/12 ([HPA sob carga](medicoes.md#hpa-sob-carga)). A latência entre 300 e 800 req/s não foi medida. O limite corta uma enxurrada, mas não mantém o SLO de latência |
+| Pods da plataforma | `enforce` do Pod Security por namespace, no Terraform: `restricted` em `argocd`, `cert-manager`, `cosign-system` e `monitoring`, e `privileged` só em `node-exporter`. O chart do policy-controller 0.10.8 não define `runAsNonRoot` nem `seccomp` por padrão, então os values preenchem os dois. [Detalhes](#pods-da-plataforma) |
+| Rede do cluster | Entrada e saída bloqueadas por padrão nos namespaces da aplicação e em `argocd`, `cert-manager`, `cosign-system` e `monitoring`, com as aberturas listadas no detalhe. A API recebe do Traefik e do Prometheus e só sai para o Postgres e o DNS. Na plataforma, só o `argocd-repo-server` e o webhook do policy-controller saem para a internet, pela 443. [Detalhes](#rede-do-cluster) |
+| Entrada | *Rate limit* no Traefik (`Middleware` `tasks-api-ratelimit`): média de 400 req/s com *burst* de 200 por host; o excedente recebe 429. O limite corta uma enxurrada, mas não mantém o SLO de latência. [Detalhes](#entrada) |
 | Banco | A API conecta com o papel `tasks_app`, sem superuser e só com DML nas tabelas do `public`: `SELECT`, `INSERT`, `UPDATE` e `DELETE`, sem `CREATE` no schema e sem permissão de escrita em `schema_migrations`. O initContainer `migrate` conecta com o papel `tasks`, dono do banco e das tabelas ([ADR 0018](adr/0018-api-com-papel-so-dml.md)) |
 | Aplicação | SQL parametrizado, validação de entrada, limite de 16 KiB por requisição, erros de banco viram 503 sem detalhe interno, métricas fora do Ingress |
-| Segredos | Nenhuma senha no Git nem no state do Terraform (campos *write-only*); Secrets cifrados no datastore do K3s (`--secrets-encryption`). Os charts do Alloy, do Grafana, do Loki e do kube-state-metrics davam às suas ServiceAccounts leitura de Secrets em todo o cluster, e o do Alloy também leitura dos nós e do `/metrics` do API server. O Alloy ficou só com pods, logs e namespaces; o sidecar do Grafana, com uma Role que lê só ConfigMaps do `monitoring`; o Loki, sem o sidecar de regras, que este projeto não usa; e o kube-state-metrics, sem os coletores de Secrets e ConfigMaps. Conferido com `kubectl auth can-i get secrets` e `list secrets` nos namespaces `tasks-prod`, `cert-manager`, `argocd` e `monitoring`: `no` para os quatro; para o Alloy, `no` também em `nodes`, `nodes/metrics`, `nodes/proxy` e `/metrics`. Continuam lendo Secrets em todo o cluster os componentes que dependem deles: Traefik e cert-manager (certificados TLS), prometheus-operator (configuração do Prometheus e do Alertmanager), policy-controller (só `get`), os controladores do próprio Kubernetes e as ServiceAccounts do helm-controller do K3s que instalam o Traefik, com `cluster-admin`. Em 15/12/2026, o gitleaks 8.30.1 varreu as branches do repositório, 217 commits sem contar os merges (142 na `main`), e não achou segredo |
-| Imagem | No `tasks-prod`, a API e o Postgres só entram com a proveniência do CI deste repositório ([Verificação de imagem](entrega.md#verificação-de-imagem)). Fora dos namespaces da API, as 25 imagens da plataforma vêm pela versão de cada chart, que aponta para uma tag, e o Renovate proporia as atualizações, se o app estivesse instalado (hoje elas mudam à mão); uma tag reescrita no registry só entraria na próxima troca de pod, e a política de admissão não vale nesses namespaces. A imagem do nó, que roda todo o resto, é fixada por digest no `cluster/k3d.yaml`. Base fixada por digest. Em cima dela, o Dockerfile atualiza glibc, OpenSSL e zstd pelo apt, porque o digest atual do `python:3.13-slim` ainda traz as versões com CVE; isso deixa o build dependente do espelho do Debian. A linha sai no PR do Dependabot que trouxer um digest da base com essas versões, conferido com o Trivy na base. Dependências Python diretas e transitivas com hash em `app/requirements.txt`, gerado pelo `pip-compile` e instalado com `--require-hashes --no-deps`; sem pip no runtime. O Postgres é a imagem oficial fixada por digest em `images/postgres/Dockerfile`, sem o `gosu` (30 HIGH e 1 CRITICAL na stdlib do Go; Trivy 0.77.0, 20/12/2026) nem a chave `ssl-cert-snakeoil`, e passa pelo mesmo scan, SBOM e atestado ([ADR 0016](adr/0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)). O Trivy escaneia o digest depois do push; com vulnerabilidade HIGH ou CRITICAL que tenha correção, a imagem fica no GHCR sem atestado e o prod a recusa. A proveniência SLSA e um SBOM SPDX gerado pelo syft a partir do digest publicado são atestados e assinados via Sigstore pelo mesmo workflow, e o CI confere os dois com `gh attestation verify`. A proveniência vai para o GHCR, onde o policy-controller a lê; o SBOM fica no armazenamento de atestados do GitHub; o SBOM do BuildKit também fica no registry, sem assinatura |
-| Repositório | Actions fixadas por SHA; `GITHUB_TOKEN` só leitura, menos no `image` (`packages: write`) e no `attest` (`packages: write`, `id-token: write`, `attestations: write`), e nos equivalentes `postgres-image` e `postgres-attest`; Dependabot para pip, o Dockerfile da API e o do Postgres, as imagens dos manifestos em `k8s/base`, Actions e providers, com 3 dias de espera (`cooldown`) antes de propor uma versão nova; `renovate.json` para o que ele não vê (versões no `env` dos workflows, charts do Terraform, imagens dos testes e do K3s), cada uma marcada com um comentário `# renovate:`, só com o gerenciador regex para não duplicar PRs, e com a mesma espera de 3 dias (`minimumReleaseAge`). Versões sem data de publicação, como as do quay.io, passam sem esperar (`timestamp-optional`); com o padrão, o Renovate nunca as proporia. Os dois regex foram conferidos em Python contra os arquivos (25 versões, uma por comentário) e a config contra o schema do Renovate; o app do Renovate ainda não está instalado no repositório, e até lá essas versões sobem à mão; CodeQL pelo *default setup* do GitHub, sem workflow no repositório; secret scanning com push protection e `main` protegida |
+| Segredos | Nenhuma senha no Git nem no state do Terraform (campos *write-only*); Secrets cifrados no datastore do K3s (`--secrets-encryption`). As ServiceAccounts do Alloy, do Grafana, do Loki e do kube-state-metrics tiveram a leitura de Secrets cortada; Traefik, cert-manager e outros componentes continuam lendo Secrets em todo o cluster. O gitleaks não achou segredo em 15/12/2026. [Detalhes](#segredos) |
+| Imagem | No `tasks-prod`, a API e o Postgres só entram com a proveniência do CI deste repositório ([Verificação de imagem](entrega.md#verificação-de-imagem)). As 25 imagens da plataforma ficam fora dessa política de admissão. A base é fixada por digest, e as dependências Python têm hash. [Detalhes](#imagem) |
+| Repositório | Actions fixadas por SHA; `GITHUB_TOKEN` só leitura, com exceções nos jobs de imagem e atestado; Dependabot e `renovate.json` com 3 dias de espera (o app do Renovate ainda não está instalado); CodeQL pelo *default setup*; secret scanning com push protection e `main` protegida. [Detalhes](#repositório) |
 
 Para verificar a origem de uma imagem publicada:
 
@@ -27,6 +27,89 @@ gh attestation verify oci://ghcr.io/theunrealryan/homelab-k8s/tasks-api:sha-<SHA
 
 Limites conhecidos: a API não tem autenticação, e o Grafana continua em HTTP. A conexão da API com o Postgres não usa TLS: o Postgres roda com `ssl` em `off`, e as conexões do papel `tasks_app` aparecem sem SSL no `pg_stat_ssl`. Pela NetworkPolicy, só a API e o job de backup do mesmo namespace chegam na porta do Postgres. A API conecta como `tasks_app` (`PGUSER` e `PGPASSWORD` do Secret `postgres-api` no container `api`, em `k8s/base/api-deployment.yaml`), e o initContainer `migrate` como `tasks`, dono do banco (`PGUSER=tasks` no ConfigMap e `PGPASSWORD` do Secret `postgres`; `CREATE DATABASE tasks OWNER tasks` em `k8s/base/postgres-initdb.sh`). Quem executa código na API não tem DDL, mas o `migrate` e o superusuário continuam com ele. As senhas chegam aos containers como variáveis de ambiente vindas dos Secrets `postgres` e `postgres-api`; no container do Postgres, isso inclui a do superusuário. Como reportar uma vulnerabilidade está em [SECURITY.md](../SECURITY.md).
 
+### Pods da plataforma
+
+`enforce` do Pod Security por namespace, no Terraform: `restricted` em `argocd`, `cert-manager`, `cosign-system` e `monitoring`. O chart do policy-controller 0.10.8 não define `runAsNonRoot` nem `seccomp` por padrão, então os values preenchem os dois no webhook e no job de limpeza de leases. A imagem do job, `cgr.dev/chainguard/kubectl:latest-dev` no chart, fica fixada por digest, como a do webhook.
+
+- Antes de subir o `enforce`, o `kubectl label --dry-run=server` não listou nenhum pod em violação, e as imagens do prod continuaram sendo verificadas (assinada admitida, sem política recusada).
+- `privileged` só no namespace `node-exporter`, que tem apenas o DaemonSet do node-exporter, porque ele usa rede, PID e diretórios do host (com `warn` e `audit` em `baseline`).
+
+O Alloy roda sem root e sem capabilities, e lê os logs pela API do Kubernetes, sem diretório do host. A raiz do sistema de arquivos dele é só leitura; as posições de leitura dos logs ficam num `emptyDir` em `/tmp/alloy` e sobrevivem a um restart do container, não à troca do pod.
+
+O node-exporter usa a rede do nó, onde NetworkPolicy não se aplica; a porta 9100 dele fica aberta na rede do nó.
+
+Conferido com dry-run no servidor dos templates dos charts, hooks incluídos, e com o restart de um Deployment de cada namespace.
+
+### Rede do cluster
+
+Entrada e saída bloqueadas por padrão nos namespaces da aplicação. A API recebe do Traefik e do Prometheus e só sai para o Postgres e o DNS; o Postgres só recebe da API e do job de backup, que só sai para o Postgres e o DNS. No `monitoring`, Loki, Prometheus e Grafana só aceitam os pods que precisam deles.
+
+Em `argocd`, `cert-manager`, `cosign-system` e `monitoring`, a entrada é bloqueada por padrão (`infra/terraform/platform-netpol.tf`). Ficam abertas:
+
+- a porta dos webhooks de admissão (10250 do cert-manager, 8443 do policy-controller, 10250 do Prometheus Operator), que o kube-apiserver chama pela rede do nó;
+- a de métricas do cert-manager, só para o Prometheus;
+- no Argo CD, as políticas do chart entre controller, repo-server e redis, com métricas só a partir do `monitoring`.
+
+O `argocd-server` não recebe de nenhum pod; a UI abre por `port-forward`, que entra pelo kubelet.
+
+A saída também é bloqueada por padrão nesses quatro namespaces. Todo pod fala com o DNS, com o API server (porta 6443 na rede dos nós, fixada pelo `subnet` do `cluster/k3d.yaml`) e com os pods do próprio namespace. Só o `argocd-repo-server` e o webhook do policy-controller saem para a internet, e só pela 443; a regra é por IP, então vale para qualquer endereço público nessa porta, e exclui as faixas privadas, CGNAT e link-local. O Prometheus alcança pods de qualquer namespace e as portas 9100 e 10250 dos nós; o que limita as portas é a entrada bloqueada nos namespaces de destino. O Grafana, o Loki e o Alloy ficaram sem saída para a internet, então o envio de estatísticas, a checagem de atualização e os plugins pré-instalados do Grafana estão desligados nos values.
+
+Uma `precondition` no Terraform falha o plan se algum IP de nó ficar fora do `node_cidr`.
+
+Depois de reiniciar todos os pods da plataforma: 29 de 29 targets `up`, refresh do Argo sem erro, imagem assinada admitida, imagem sem política recusada e 284 linhas no Loki em 2 min. Do `argocd-server`, o GitHub na 443 e o Postgres do prod ficam bloqueados; o repo-server não sai pela 22.
+
+### Entrada
+
+*Rate limit* no Traefik (`Middleware` `tasks-api-ratelimit`): média de 400 req/s com *burst* de 200 por host; o excedente recebe 429. O load balancer do k3d repassa a conexão em L4 e esconde o IP do cliente, então o limite vale para o tráfego somado de cada ambiente e não segura um cliente que varie o `Host` (maiúsculas ou porta abrem outro balde).
+
+Em 3 rodadas de 10 s a 800 req/s no dev, passaram 4.197, 4.201 e 4.193 requisições (400 × 10 + 200) e o resto voltou 429; a 300 req/s, a taxa do teste de HPA, nenhum 429 em 3 rodadas.
+
+O valor fica acima da capacidade medida: a 300 req/s, abaixo dele, o p99 do k6 já passou de 300 ms em 3 de 5 rodadas em 14/12 e em 1 de 5 em 20/12 ([HPA sob carga](medicoes.md#hpa-sob-carga)). A latência entre 300 e 800 req/s não foi medida. O limite corta uma enxurrada, mas não mantém o SLO de latência.
+
+### Segredos
+
+Nenhuma senha no Git nem no state do Terraform (campos *write-only*); Secrets cifrados no datastore do K3s (`--secrets-encryption`).
+
+Os charts do Alloy, do Grafana, do Loki e do kube-state-metrics davam às suas ServiceAccounts leitura de Secrets em todo o cluster, e o do Alloy também leitura dos nós e do `/metrics` do API server. Hoje:
+
+- o Alloy ficou só com pods, logs e namespaces;
+- o sidecar do Grafana ficou com uma Role que lê só ConfigMaps do `monitoring`;
+- o Loki ficou sem o sidecar de regras, que este projeto não usa;
+- o kube-state-metrics ficou sem os coletores de Secrets e ConfigMaps.
+
+Conferido com `kubectl auth can-i get secrets` e `list secrets` nos namespaces `tasks-prod`, `cert-manager`, `argocd` e `monitoring`: `no` para os quatro; para o Alloy, `no` também em `nodes`, `nodes/metrics`, `nodes/proxy` e `/metrics`.
+
+Continuam lendo Secrets em todo o cluster os componentes que dependem deles:
+
+- Traefik e cert-manager (certificados TLS);
+- prometheus-operator (configuração do Prometheus e do Alertmanager);
+- policy-controller (só `get`);
+- os controladores do próprio Kubernetes;
+- as ServiceAccounts do helm-controller do K3s que instalam o Traefik, com `cluster-admin`.
+
+Em 15/12/2026, o gitleaks 8.30.1 varreu as branches do repositório, 217 commits sem contar os merges (142 na `main`), e não achou segredo.
+
+### Imagem
+
+No `tasks-prod`, a API e o Postgres só entram com a proveniência do CI deste repositório ([Verificação de imagem](entrega.md#verificação-de-imagem)).
+
+Fora dos namespaces da API, as 25 imagens da plataforma vêm pela versão de cada chart, que aponta para uma tag, e o Renovate proporia as atualizações, se o app estivesse instalado (hoje elas mudam à mão); uma tag reescrita no registry só entraria na próxima troca de pod, e a política de admissão não vale nesses namespaces. A imagem do nó, que roda todo o resto, é fixada por digest no `cluster/k3d.yaml`.
+
+A base é fixada por digest. Em cima dela, o Dockerfile atualiza glibc, OpenSSL e zstd pelo apt, porque o digest atual do `python:3.13-slim` ainda traz as versões com CVE; isso deixa o build dependente do espelho do Debian. A linha sai no PR do Dependabot que trouxer um digest da base com essas versões, conferido com o Trivy na base. Dependências Python diretas e transitivas com hash em `app/requirements.txt`, gerado pelo `pip-compile` e instalado com `--require-hashes --no-deps`; sem pip no runtime.
+
+O Postgres é a imagem oficial fixada por digest em `images/postgres/Dockerfile`, sem o `gosu` (30 HIGH e 1 CRITICAL na stdlib do Go; Trivy 0.77.0, 20/12/2026) nem a chave `ssl-cert-snakeoil`, e passa pelo mesmo scan, SBOM e atestado ([ADR 0016](adr/0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)).
+
+O Trivy escaneia o digest depois do push; com vulnerabilidade HIGH ou CRITICAL que tenha correção, a imagem fica no GHCR sem atestado e o prod a recusa. A proveniência SLSA e um SBOM SPDX gerado pelo syft a partir do digest publicado são atestados e assinados via Sigstore pelo mesmo workflow, e o CI confere os dois com `gh attestation verify`. A proveniência vai para o GHCR, onde o policy-controller a lê; o SBOM fica no armazenamento de atestados do GitHub; o SBOM do BuildKit também fica no registry, sem assinatura.
+
+### Repositório
+
+- Actions fixadas por SHA.
+- `GITHUB_TOKEN` só leitura, menos no `image` (`packages: write`) e no `attest` (`packages: write`, `id-token: write`, `attestations: write`), e nos equivalentes `postgres-image` e `postgres-attest`.
+- Dependabot para pip, o Dockerfile da API e o do Postgres, as imagens dos manifestos em `k8s/base`, Actions e providers, com 3 dias de espera (`cooldown`) antes de propor uma versão nova.
+- `renovate.json` para o que ele não vê (versões no `env` dos workflows, charts do Terraform, imagens dos testes e do K3s), cada uma marcada com um comentário `# renovate:`, só com o gerenciador regex para não duplicar PRs, e com a mesma espera de 3 dias (`minimumReleaseAge`). Versões sem data de publicação, como as do quay.io, passam sem esperar (`timestamp-optional`); com o padrão, o Renovate nunca as proporia. Os dois regex foram conferidos em Python contra os arquivos (25 versões, uma por comentário) e a config contra o schema do Renovate; o app do Renovate ainda não está instalado no repositório, e até lá essas versões sobem à mão.
+- CodeQL pelo *default setup* do GitHub, sem workflow no repositório.
+- Secret scanning com push protection e `main` protegida.
+
 ## CI
 
 `.github/workflows/ci.yml`, em todo PR e push na `main`:
@@ -34,16 +117,65 @@ Limites conhecidos: a API não tem autenticação, e o Grafana continua em HTTP.
 | Job | O que faz |
 | --- | --- |
 | `app` | pytest com Postgres 18 como *service container*; falha abaixo de 90% de cobertura de linhas |
-| `manifests` | Renderiza os dois overlays e valida com kubeconform (inclui o schema do `ServiceMonitor`); confere o label de verificação de imagem no namespace do prod, que o StatefulSet, o CronJob de backup e o serviço do CI usam a mesma imagem do Postgres do GHCR deste repositório (nenhum `image: postgres:` oficial sobra) e que o template da política tem o glob do Postgres. Também roda `promtool check rules` e os testes de regras de `tests/prometheus/` ([SLOs](observabilidade.md#slos)), e o health check em Lua do PVC no CLI do Argo CD contra os manifestos de `tests/argocd-health/` e compara o status com o prefixo de cada arquivo. O shellcheck, fixado por digest, roda em todos os `.sh` versionados com `--severity=warning`, então só aviso ou erro reprova o job. O Trivy, na mesma imagem fixada por digest do scan da imagem, procura configuração insegura HIGH ou CRITICAL nos dois overlays renderizados, no `infra/terraform`, no Dockerfile da API e no do Postgres (`images/postgres`), e segredos no repositório; qualquer achado reprova o job. As exceções ficam em `.trivyignore.yaml`, cada uma presa ao arquivo onde aparece e com validade até 14/06/2027, quando o achado volta a reprovar o job: o `KSV-0109` no ConfigMap do initdb dos dois overlays, que casa com a palavra `PASSWORD` do `CREATE ROLE`, e o `KUBE-0002` no `platform-internet-egress.tf`, a única saída para `0.0.0.0/0` (TCP 443, sem faixas privadas). O motivo de cada uma está no arquivo. A exceção vale para o arquivo todo: outro ConfigMap com `PASSWORD` nos overlays, ou outra saída para `0.0.0.0/0` naquele `.tf`, também passaria até a validade. A imagem do Postgres não é atualizada pelo Dependabot: ele atualiza só a base em `images/postgres/Dockerfile`, e a referência nos três arquivos muda à mão depois que o CI publica e atesta o digest. O PR que atualiza o digest da base Python também nasce vermelho: o passo que compara a base do `app/Dockerfile` com a do alert-sink exige o mesmo digest em `infra/terraform/variables.tf`. Também falha se `enable-oci11` aparecer com valor diferente de `"false"` em `infra/terraform/values/policy-controller.yaml` e, em PR, se algum arquivo do chart `image-policies` (fora o `Chart.yaml`) mudar sem a `version` do `Chart.yaml` mudar, porque o provider do Helm só aplica mudança no chart local quando a versão sobe |
-| `admission-policy` | Em PR e push, só quando mudam `infra/terraform/charts/image-policies/`, `infra/terraform/values/policy-controller.yaml` ou o `ci.yml` (o job `admission-changes` decide, como o `changes` do `bootstrap`). Baixa o `tester-linux-amd64` da v0.15.1 do policy-controller, confere o sha256 fixado no workflow e o do `policy-controller_checksums.txt` da release, renderiza o chart com `helm template` para este repositório e roda o tester sem `-enable-oci11`: a imagem da API e a do Postgres fixadas no overlay do prod passam, e a `tasks-api` `sha-9484d6d`, sem bundle, é negada com `no valid bundles exist in registry`. O tester lê o GHCR público sem credencial. Só `contents: read` |
+| `manifests` | Renderiza os dois overlays e valida com kubeconform; confere a imagem do Postgres e o label de verificação de imagem do prod; roda `promtool`, o health check do PVC, shellcheck e Trivy. Qualquer achado do Trivy reprova o job, com exceções que expiram em 14/06/2027. [Detalhes](#job-manifests) |
+| `admission-policy` | Em PR e push, só quando mudam `infra/terraform/charts/image-policies/`, `infra/terraform/values/policy-controller.yaml` ou o `ci.yml`. Roda o tester v0.15.1 do policy-controller contra o chart renderizado: a imagem da API e a do Postgres fixadas no overlay do prod passam, e a `tasks-api` `sha-9484d6d`, sem bundle, é negada. [Detalhes](#job-admission-policy) |
 | `terraform` | `fmt -check`, `init -backend=false -lockfile=readonly` e `validate`; um provider ou hash que falte no `.terraform.lock.hcl` reprova o job em vez de mudar o arquivo |
 | `e2e` | Cria o cluster com o mesmo `cluster/k3d.yaml`, importa a imagem, aplica o overlay dev sem o component de TLS (o e2e fica em HTTP, sem cert-manager), roda o `smoke.sh` e depois 30 s de carga a 50 req/s com k6 (`loadtest/ci.js`), tudo pelo Traefik. O job falha se mais de 1% das requisições der erro ou se o k6 descartar iterações; a latência sai no log só como informação |
-| `bootstrap` (workflow separado) | Em todo PR, sob demanda e pelo cron de segunda-feira às 09h17 UTC. Em PR, o job `changes` só libera o job `from-scratch` se o PR muda `cluster/k3d.yaml`, `infra/terraform/`, `k8s/`, `scripts/` ou o workflow. O `from-scratch` sobe tudo do zero num runner vazio com o `bootstrap.sh` e falha se o sync do prod ou um dos smokes falhar; em falha, imprime pods, o Application e os eventos. Não é check obrigatório da `main`, que exige `app`, `manifests`, `terraform` e `e2e`; vira bloqueante se entrar nas regras |
+| `bootstrap` (workflow separado) | Em todo PR, sob demanda e pelo cron de segunda-feira às 09h17 UTC. O `from-scratch` sobe tudo do zero num runner vazio com o `bootstrap.sh` e falha se o sync do prod ou um dos smokes falhar. Não é check obrigatório da `main`. [Detalhes](#job-bootstrap) |
 | `image` | Só na `main`: build e push no GHCR com a tag `sha-<SHA>` e SBOM, depois scan com Trivy do digest que foi publicado. Sem permissão de OIDC. O build não usa o cache do Actions: o conteúdo do cache não é assinado nem verificado, e qualquer job da `main` grava no escopo que o build leria. Uma camada vinda do cache entraria na imagem atestada sem o `RUN` rodar de novo |
-| `attest` | Só depois do `image` passar: atestado de proveniência do digest escaneado e `gh attestation verify` com o mesmo repositório e workflow que a promoção confere. Uma imagem reprovada no scan fica no GHCR sem atestado, e o policy-controller do prod a recusa. O SBOM chega como artefato do job `sbom` e é atestado aqui. Com `id-token: write` rodam só actions do próprio GitHub (`actions/attest` e `actions/download-artifact`) e ferramentas que já vêm no runner: `docker login` para o GHCR, `gh` e `jq` |
+| `attest` | Só depois do `image` passar: atestado de proveniência do digest escaneado e `gh attestation verify` com o mesmo repositório e workflow que a promoção confere. Uma imagem reprovada no scan fica no GHCR sem atestado, e o policy-controller do prod a recusa. [Detalhes](#job-attest) |
 | `sbom` | Gera o SBOM SPDX do digest publicado com o `anchore/sbom-action`, só com `packages: read`. Fica fora do `attest`, porque a identidade OIDC desse job é a que o policy-controller aceita |
 | `postgres-check` | Constrói `images/postgres` e reprova se o Trivy achar HIGH ou CRITICAL com correção, ou segredo, na imagem. Sobe o container, confere que roda como UID 999, que aceita conexão e que não tem `gosu` nem a chave do `ssl-cert-snakeoil` |
 | `postgres-image`, `postgres-sbom`, `postgres-attest` | Mesmo desenho dos jobs `image`, `sbom` e `attest`, para `ghcr.io/<OWNER>/homelab-k8s/postgres` (contexto `images/postgres`): só na `main`, mesmas permissões, mesmo BuildKit, sem cache do Actions, scan do digest publicado e atestado de proveniência e de SBOM com a identidade de `ci.yml@refs/heads/main`. O SBOM viaja no artefato `postgres-sbom` |
-| `rescan` (workflow separado) | Sob demanda e pelo cron de segunda-feira às 10h23 UTC: Trivy em cada imagem que o overlay do prod fixa. Achado HIGH ou CRITICAL com correção falha o job se a imagem for deste repositório; numa imagem de terceiros, vira aviso para trocar o digest quando o upstream reconstruir. Na primeira rodada local, a API saiu limpa e o `postgres:18.7` oficial teve 12 HIGH corrigidos no Debian (glibc, OpenSSL, zstd) em 15/12/2026, e 14 em 20/12/2026 (Trivy 0.77.0). Com o Postgres construído aqui, o job falha por ele também ([ADR 0016](adr/0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)) |
+| `rescan` (workflow separado) | Sob demanda e pelo cron de segunda-feira às 10h23 UTC: Trivy em cada imagem que o overlay do prod fixa. Achado HIGH ou CRITICAL com correção falha o job se a imagem for deste repositório e vira aviso se for de terceiros. [Detalhes](#job-rescan) |
 
 Os binários baixados no CI (k3d, k6 e kubeconform) e o CRD do `ServiceMonitor` usado no e2e são conferidos por sha256.
+
+### Job manifests
+
+Renderiza os dois overlays e valida com kubeconform (inclui o schema do `ServiceMonitor`). Além disso, o job:
+
+- confere o label de verificação de imagem no namespace do prod, que o StatefulSet, o CronJob de backup e o serviço do CI usam a mesma imagem do Postgres do GHCR deste repositório (nenhum `image: postgres:` oficial sobra) e que o template da política tem o glob do Postgres;
+- roda `promtool check rules` e os testes de regras de `tests/prometheus/` ([SLOs](observabilidade.md#slos));
+- roda o health check em Lua do PVC no CLI do Argo CD contra os manifestos de `tests/argocd-health/` e compara o status com o prefixo de cada arquivo;
+- roda o shellcheck, fixado por digest, em todos os `.sh` versionados com `--severity=warning`, então só aviso ou erro reprova o job;
+- roda o Trivy, na mesma imagem fixada por digest do scan da imagem, procurando configuração insegura HIGH ou CRITICAL nos dois overlays renderizados, no `infra/terraform`, no Dockerfile da API e no do Postgres (`images/postgres`), e segredos no repositório; qualquer achado reprova o job.
+
+As exceções do Trivy ficam em `.trivyignore.yaml`, cada uma presa ao arquivo onde aparece e com validade até 14/06/2027, quando o achado volta a reprovar o job:
+
+- o `KSV-0109` no ConfigMap do initdb dos dois overlays, que casa com a palavra `PASSWORD` do `CREATE ROLE`;
+- o `KUBE-0002` no `platform-internet-egress.tf`, a única saída para `0.0.0.0/0` (TCP 443, sem faixas privadas).
+
+O motivo de cada uma está no arquivo. A exceção vale para o arquivo todo: outro ConfigMap com `PASSWORD` nos overlays, ou outra saída para `0.0.0.0/0` naquele `.tf`, também passaria até a validade.
+
+A imagem do Postgres não é atualizada pelo Dependabot: ele atualiza só a base em `images/postgres/Dockerfile`, e a referência nos três arquivos muda à mão depois que o CI publica e atesta o digest. O PR que atualiza o digest da base Python também nasce vermelho: o passo que compara a base do `app/Dockerfile` com a do alert-sink exige o mesmo digest em `infra/terraform/variables.tf`.
+
+O job também falha se `enable-oci11` aparecer com valor diferente de `"false"` em `infra/terraform/values/policy-controller.yaml` e, em PR, se algum arquivo do chart `image-policies` (fora o `Chart.yaml`) mudar sem a `version` do `Chart.yaml` mudar, porque o provider do Helm só aplica mudança no chart local quando a versão sobe.
+
+### Job admission-policy
+
+Em PR e push, só quando mudam `infra/terraform/charts/image-policies/`, `infra/terraform/values/policy-controller.yaml` ou o `ci.yml` (o job `admission-changes` decide, como o `changes` do `bootstrap`).
+
+O job baixa o `tester-linux-amd64` da v0.15.1 do policy-controller, confere o sha256 fixado no workflow e o do `policy-controller_checksums.txt` da release, renderiza o chart com `helm template` para este repositório e roda o tester sem `-enable-oci11`: a imagem da API e a do Postgres fixadas no overlay do prod passam, e a `tasks-api` `sha-9484d6d`, sem bundle, é negada com `no valid bundles exist in registry`.
+
+O tester lê o GHCR público sem credencial. Só `contents: read`.
+
+### Job bootstrap
+
+Em todo PR, sob demanda e pelo cron de segunda-feira às 09h17 UTC. Em PR, o job `changes` só libera o job `from-scratch` se o PR muda `cluster/k3d.yaml`, `infra/terraform/`, `k8s/`, `scripts/` ou o workflow.
+
+O `from-scratch` sobe tudo do zero num runner vazio com o `bootstrap.sh` e falha se o sync do prod ou um dos smokes falhar; em falha, imprime pods, o Application e os eventos.
+
+Não é check obrigatório da `main`, que exige `app`, `manifests`, `terraform` e `e2e`; vira bloqueante se entrar nas regras.
+
+### Job attest
+
+Só depois do `image` passar: atestado de proveniência do digest escaneado e `gh attestation verify` com o mesmo repositório e workflow que a promoção confere. Uma imagem reprovada no scan fica no GHCR sem atestado, e o policy-controller do prod a recusa.
+
+O SBOM chega como artefato do job `sbom` e é atestado aqui. Com `id-token: write` rodam só actions do próprio GitHub (`actions/attest` e `actions/download-artifact`) e ferramentas que já vêm no runner: `docker login` para o GHCR, `gh` e `jq`.
+
+### Job rescan
+
+Sob demanda e pelo cron de segunda-feira às 10h23 UTC: Trivy em cada imagem que o overlay do prod fixa. Achado HIGH ou CRITICAL com correção falha o job se a imagem for deste repositório; numa imagem de terceiros, vira aviso para trocar o digest quando o upstream reconstruir.
+
+Na primeira rodada local, a API saiu limpa e o `postgres:18.7` oficial teve 12 HIGH corrigidos no Debian (glibc, OpenSSL, zstd) em 15/12/2026, e 14 em 20/12/2026 (Trivy 0.77.0). Com o Postgres construído aqui, o job falha por ele também ([ADR 0016](adr/0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)).
