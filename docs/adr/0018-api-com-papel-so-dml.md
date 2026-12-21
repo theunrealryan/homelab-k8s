@@ -43,4 +43,4 @@ O `restore.sh` aplica o dump com `--no-acl` e roda o `app-role.sh` ao fim. Um du
 
 ## Gatilho de revisão
 
-Revisar se a API passar a precisar de DDL (por exemplo, criar partições) ou se uma segunda aplicação usar o mesmo banco. Reversão: tirar `PGUSER` e o `PGPASSWORD` do `postgres-api` do container `api` e sincronizar; o papel `tasks_app` pode ficar, sem uso.
+Revisar se a API passar a precisar de DDL (por exemplo, criar partições) ou se uma segunda aplicação usar o mesmo banco. Reversão: tirar `PGUSER` e o `PGPASSWORD` do `postgres-api` do container `api` e sincronizar; o papel `tasks_app` pode ficar, sem uso. Voltar a um commit anterior ao Secret `postgres-api` pede a ordem inversa da subida: primeiro sincronizar o Argo, para os pods deixarem de referenciar o Secret, e só depois aplicar o Terraform, que o remove. Aplicando o Terraform antes, o Secret some enquanto o Deployment ainda o usa e os pods novos ficam em `CreateContainerConfigError`.
