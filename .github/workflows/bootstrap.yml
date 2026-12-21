@@ -2,7 +2,7 @@ name: bootstrap
 
 on:
   schedule:
-    - cron: "0 9 * * 1"
+    - cron: "17 9 * * 1"
   workflow_dispatch:
   pull_request:
 
