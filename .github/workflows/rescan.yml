@@ -2,7 +2,7 @@ name: rescan
 
 on:
   schedule:
-    - cron: "0 10 * * 1"
+    - cron: "23 10 * * 1"
   workflow_dispatch:
   pull_request:
     paths:
