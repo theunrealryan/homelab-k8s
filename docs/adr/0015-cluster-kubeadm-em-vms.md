@@ -92,6 +92,36 @@ Exceções ao pin por digest que sobram:
 - A chave de `pkgs.k8s.io` é conferida pelo fingerprint `DE15 B144 86CD 377B 9E87 6E1A 2346 54DA 9A29 6436`, que está no [issue kubernetes/release#4552](https://github.com/kubernetes/release/issues/4552). Essa chave expira em 29/12/2026 01:33 UTC. O `up.sh` aceita outro fingerprint em `K8S_KEY_FINGERPRINT` (40 dígitos hexadecimais maiúsculos). Antes de importar qualquer VM, ele baixa a `Release.key` da minor no host, confere o fingerprint com o `gpg` do Git Bash e a validade, e aborta se o fingerprint diferir ou se a chave expirou ou expira em menos de 1 h. Com menos de 30 dias de validade ele só avisa. Se a chave for renovada com o mesmo fingerprint, o script continua funcionando; se trocar de chave, o `up.sh` para antes de criar as VMs até o fingerprint ser atualizado.
 - Os pins do `up.sh` (`K8S_VERSION`, `CONTAINERD_VERSION`, Calico, local-path-provisioner, busybox, chart e imagem do Traefik e prometheus-operator) não têm comentário `# renovate:` e o `renovate.json` não lê `cluster/kubeadm/`. São o retrato de 20/12/2026 e mudam à mão. O pin do prometheus-operator tem um segundo dono, o `ci.yml`, que o Renovate atualiza; o job `manifests` falha se o `up.sh` e o `ci.yml` divergirem, e a nota do PR do Renovate lembra de mudar o `up.sh`. O mesmo job confere que o digest do busybox do `up.sh` é o do `netpol-check.sh`.
 
+### Medição de 21/12/2026 com o papel `tasks_app`
+
+Um ciclo completo (`up.sh`, validações e `down.sh`) rodou em 21/12/2026, das 19h55 às 20h07, no mesmo host, com o `up.sh` que já criava o Secret `postgres-api` e chamava o `scripts/app-role.sh`, o k3d rodando e o OVA em cache. O worker ficou com 2560 MiB. A RAM livre do host foi de 7,97 GiB antes do `up.sh` para 5,63 GiB com as duas VMs ligadas e 4,18 GiB ao fim do ciclo. O `up.sh` terminou com saída 0 em 627 s, com os nós Ready em 375 s e o smoke OK em 615 s. O `app-role.sh` terminou na primeira chamada.
+
+| Etapa | Acumulado (s) |
+| --- | --- |
+| Import, clone para VDI e resize das duas VMs | 43 |
+| kcp responde SSH | 94 |
+| kw1 responde SSH | 149 |
+| Nós preparados | 290 |
+| `kubeadm init` e Calico aplicado | 318 |
+| Nós Ready | 375 |
+| local-path | 438 |
+| Traefik | 470 |
+| Overlay dev, `app-role.sh` e rollout da API | 612 |
+| Smoke OK | 615 |
+| Teste de NetworkPolicy | 627 |
+
+O tempo total ficou 76 s acima do maior dos 5 ciclos anteriores (551 s). A etapa do overlay dev, que antes ia de 384 s a 450 s, levou 142 s.
+
+Validações no fim do `up.sh`, sempre com `--kubeconfig cluster/kubeadm/.work/kubeconfig`:
+
+- `kubectl get nodes`: `kcp` e `kw1` Ready na v1.35.12. Os 15 pods de todos os namespaces estavam `1/1 Running` com 0 reinícios, inclusive `postgres-0` e `tasks-api` no `tasks-dev`.
+- O `smoke.sh` contra `http://192.168.56.11:30080` passou, e o `netpol-check.sh` deu os dois resultados esperados (`default` bloqueado, `tasks-dev` com o label `tasks-api` permitido).
+- O `pg_stat_activity` do banco `tasks` mostrou 2 conexões de `tasks_app` e nenhuma de `tasks`. A única outra linha era a sessão `postgres` do próprio `psql` da consulta.
+- Com `SET ROLE tasks_app`, `CREATE TABLE x()` falhou com `permission denied for schema public` e `DROP TABLE tasks` com `must be owner of table tasks`. Numa transação desfeita, `INSERT`, `UPDATE` e `DELETE` em `tasks` retornaram `INSERT 0 1`, `UPDATE 1` e `DELETE 1`.
+- `has_table_privilege` para `tasks_app`: `DELETE` em `tasks` `t`, `TRUNCATE` em `tasks` `f`, `INSERT` em `schema_migrations` `f`. O papel não é superuser. O container `api` do Deployment tem `PGUSER=tasks_app`.
+
+O `down.sh` removeu as duas VMs e `VBoxManage list vms` ficou vazio. As pastas `kcp` e `kw1` em `VirtualBox VMs` sobraram com só o `Logs/VBoxHardening.log`, em uso pelo VBoxSVC (`Device or resource busy`, aviso do script), e foram apagadas à mão menos de 1 minuto depois. Nenhum alerta além do `Watchdog` disparou no Prometheus do k3d durante a janela.
+
 ## Gatilho de revisão
 
 Revisar quando o VirtualBox passar de 7.1.8 ou quando o host deixar de usar a WHP, para repetir o teste de 2 vCPU. Revisar também até 29/12/2026, quando a chave do `pkgs.k8s.io` expira, para conferir se ela foi renovada com o mesmo fingerprint. Se o kubeadm for ser o destino do prod, o próximo passo é aplicar o Terraform dos add-ons nele, o que esta ADR não cobre.
