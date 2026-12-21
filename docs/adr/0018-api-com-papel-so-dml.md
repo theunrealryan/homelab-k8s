@@ -39,7 +39,8 @@ O `restore.sh` aplica o dump com `--no-acl` e roda o `app-role.sh` ao fim. Um du
 - Restore no dev de um dump tirado depois da mudança, com `--no-acl`: 6 tarefas, `DELETE` em `t` para `tasks_app` e smoke verde. Não foi medido o restore num volume novo, sem o papel.
 - No `tasks-prod`, em 21/12/2026, a ordem foi: `backup.sh` e um Job do CronJob com restore verificado (`tasks=0 source=0`; o prod não tinha tarefas, então a contagem não diferencia nada), `app-role.sh`, `slo-gate.sh` e `prod-preflight.sh` com saída 0, dry-run do sync no SHA do merge (`Succeeded`) e sync no mesmo SHA. A sonda de `/ready` por HTTPS na 8443, com `curl -m 2` e `sleep 0.5`, de antes do sync até o Deployment sair do rollout (82 s), recebeu 129 respostas 200 e 0 falhas. O Argo terminou `Synced` e `Healthy`.
 - Medido no `tasks-prod` depois do sync: o `pg_stat_activity` mostrou 4 conexões do banco `tasks`, todas de `tasks_app` e sem SSL (2 réplicas); `CREATE TABLE` negado com `permission denied for schema public`, `DROP TABLE tasks` e `ALTER TABLE` com `must be owner of table tasks`; `DELETE` em `t` e `TRUNCATE` em `f`; `INSERT` em `schema_migrations` em `f`; dono das tabelas ainda `tasks`; `PGUSER=tasks_app` no container `api`; log do `migrate` com `schema up to date`; smoke verde; um Job do CronJob de backup depois do sync terminou `Complete` com restore verificado.
-- Não foram executados em máquina nova o `up.sh` (conferido só com `bash -n`) nem o restore num volume sem o papel `tasks_app`. O `bootstrap.sh` e o `e2e` do CI passaram no CI do PR com a nova ordem.
+- O `bootstrap.sh` e o `e2e` do CI passaram no CI do PR com a nova ordem.
+- O `up.sh` rodou inteiro em 21/12/2026, no cluster kubeadm em VMs: saída 0 em 627 s, `app-role.sh` concluído na primeira chamada, API só como `tasks_app` e DDL negado. Os números e as consultas estão na [ADR 0015](0015-cluster-kubeadm-em-vms.md#medição-de-21122026-com-o-papel-tasks_app).
 
 ## Gatilho de revisão
 
