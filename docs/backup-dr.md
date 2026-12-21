@@ -46,6 +46,10 @@ No `tasks-prod`, o restore deixa a API sem réplica enquanto roda. Nesse interva
 
 O dump preserva o dono das tabelas, então o papel `tasks` precisa existir no destino. Num volume novo, o initdb do Postgres cria esse papel antes do restore. O `restore.sh` aplica o dump com `--no-acl`, porque um dump tirado depois da ADR 0018 carrega `GRANT ... TO tasks_app` e o restore abortaria num volume novo, onde o papel ainda não existe. Depois do `pg_restore`, ele roda o `app-role.sh`, que repõe os `GRANT` nas tabelas recriadas.
 
+O papel `backup` também some com o volume, e o `restore.sh` só repõe o `tasks_app`. Num volume novo, rode `bash scripts/backup-role.sh <NS>` depois do restore, senão o próximo job de backup não autentica. O `restore.sh` sai com erro antes de parar a API se o Secret `postgres-api` não existe no namespace: sem ele o `app-role.sh` falharia depois de o `pg_restore` já ter sido confirmado.
+
+O job `from-scratch` do workflow `bootstrap` exercita esse caminho no dev ([Subir do zero](bootstrap.md#subir-do-zero)). Depois do dump, ele escala o StatefulSet `postgres` a 0, apaga o PVC `data-postgres-0`, sobe o Postgres num volume vazio, sai com erro se `tasks_app` existir em `pg_roles` e só então roda o `restore.sh`, o `backup-role.sh` e um segundo job de backup, com outro nome. No run 50919918082 (commit `a9cfc66`), o log mostrou `papéis tasks_app em pg_roles antes do restore: 0`, `tarefas antes do backup: 3; depois do restore: 3`, `conexões da API como tasks_app: 1; como tasks: 0`, o segundo job com `restore verified, tasks=3 source=3` e o smoke do dev verde. O passo do volume novo levou 33 s (de 193 s a 226 s no log do script), contra 28 s, 37 s e 42 s do passo de backup e restore em três runs anteriores. O script inteiro terminou em 292 s, contra 288 s, 318 s e 327 s nesses três runs.
+
 Teste no `tasks-dev`: 3 tarefas criadas, dump de 2,5 KB, as 3 apagadas pela API, restore. As 3 voltaram com os mesmos ids, a tabela continuou com dono `tasks` e a tarefa criada em seguida recebeu o id 5, o que mostra que a sequência também foi restaurada.
 
 ### Backup agendado
