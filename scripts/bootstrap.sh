@@ -59,15 +59,22 @@ step "prod sync em $revision"
 bash scripts/prod-preflight.sh "$revision" "$ctx"
 kubectl patch application tasks-prod -n argocd --context "$ctx" --type merge \
   -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"'"$revision"'","prune":true,"syncOptions":["ServerSideApply=true"]},"retry":{"limit":3,"backoff":{"duration":"15s","factor":2,"maxDuration":"1m"}}}}'
-APP_ROLE_WAIT_TRIES=150 bash scripts/app-role.sh tasks-prod "$ctx"
+argo_state() {
+  kubectl get application tasks-prod -n argocd --context "$ctx" \
+    -o jsonpath='{.status.operationState.phase} {.status.operationState.message}{"\n"}'
+}
+APP_ROLE_WAIT_TRIES=150 bash scripts/app-role.sh tasks-prod "$ctx" || {
+  echo "app-role.sh falhou no prod; operationState do Application:" >&2
+  argo_state >&2
+  exit 1
+}
 phase=""
 for _ in $(seq 1 60); do
   phase=$(kubectl get application tasks-prod -n argocd --context "$ctx" -o jsonpath='{.status.operationState.phase}')
   case "$phase" in Succeeded | Failed | Error) break ;; esac
   sleep 10
 done
-kubectl get application tasks-prod -n argocd --context "$ctx" \
-  -o jsonpath='{.status.operationState.phase} {.status.operationState.message}{"\n"}'
+argo_state
 [ "$phase" = "Succeeded" ]
 kubectl -n tasks-prod rollout status statefulset/postgres --context "$ctx" --timeout=300s
 kubectl -n tasks-prod rollout status deployment/tasks-api --context "$ctx" --timeout=300s
