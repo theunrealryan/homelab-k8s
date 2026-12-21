@@ -53,7 +53,7 @@ dump=$(BACKUP_DIR="$work" bash scripts/backup.sh tasks-dev "$ctx")
 
 step "volume novo do postgres no dev"
 pvc_created=$(date -u -d "$(kubectl get pvc data-postgres-0 -n tasks-dev --context "$ctx" -o jsonpath='{.metadata.creationTimestamp}')" +%s)
-if [ "$fresh" != 1 ] || [ "$ctx" != k3d-homelab ] || [ "$pvc_created" -lt "$start" ]; then
+if [ "$fresh" != 1 ] || [ "$pvc_created" -lt "$start" ]; then
   echo "recusado: o PVC data-postgres-0 só é apagado num cluster que este script acabou de criar" >&2
   exit 1
 fi
