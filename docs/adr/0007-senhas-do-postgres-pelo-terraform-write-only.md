@@ -4,6 +4,8 @@ Status: Aceita
 
 Data: 2026-12-13
 
+> Atualizada depois (21/12/2026): o Terraform passou a gravar também o Secret `postgres-api`, com a senha do papel `tasks_app` que a API usa, por campo write-only como o `postgres` ([ADR 0018](0018-api-com-papel-so-dml.md)). O e2e do CI e o `up.sh` criam os dois com `kubectl create secret`.
+
 ## Contexto
 
 As senhas do Postgres vinham de um `postgres.env` local, fora do Git, que o `secretGenerator` do Kustomize transformava no Secret `postgres-<hash>`. O arquivo existia só na máquina de quem aplicava, e um cluster novo dependia de alguém gerá-lo antes do primeiro apply. O repositório é público, então uma senha cifrada no Git deixaria o ciphertext no histórico para sempre. A senha do Grafana já era gerada pelo Terraform com `ephemeral "random_password"` e gravada num Secret pelo campo `data_wo`.

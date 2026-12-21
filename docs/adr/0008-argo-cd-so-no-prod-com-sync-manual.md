@@ -4,6 +4,8 @@ Status: Aceita
 
 Data: 2026-12-13
 
+> Atualizada depois (21/12/2026): o Secret `postgres-api`, com a senha do papel `tasks_app` da API, também é do Terraform e fica fora do Application, como o `postgres` ([ADR 0018](0018-api-com-papel-so-dml.md)).
+
 > Atualizada depois: cada sync manual passou a levar `prune: true`, depois de um dry-run que lista o que sai. O Application continua sem `automated` e sem prune na política. O PVC dos backups também leva `Prune=false,Delete=false`. Sem prune, os ConfigMaps gerados pelo kustomize com hash antigo ficavam no cluster e deixavam o Application `OutOfSync`. Mais tarde, nenhuma das duas Roles ficou com `delete` em PVC (`argocd_undeletable_resources` no `argocd.tf`): o `delete` do server, na lista abaixo, vale para todos os tipos menos PVC. O que isso segura e o que não segura está em [Entrega, seção Argo CD](../entrega.md#argo-cd).
 
 ## Contexto
