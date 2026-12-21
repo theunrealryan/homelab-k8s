@@ -87,7 +87,7 @@ variable "postgres_api_password_revisions" {
 }
 
 variable "postgres_password_revisions" {
-  description = "Postgres password revision per application namespace. The namespaces must exist before apply. Bumping one generates new passwords there, which then need ALTER ROLE (see "Senhas do Postgres" in docs/backup-dr.md)."
+  description = "Postgres password revision per application namespace. The namespaces must exist before apply. Bumping one generates new passwords there, which then need ALTER ROLE (see the Senhas do Postgres section in docs/backup-dr.md)."
   type        = map(number)
   default = {
     tasks-dev  = 1
