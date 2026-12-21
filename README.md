@@ -57,7 +57,7 @@ certutil -user -delstore Root "homelab local CA"
 Medições feitas num notebook com Intel i5-11320H e 32 GB de RAM; o Docker Desktop recebe 8 vCPUs e 16 GB ([Consumo medido](docs/medicoes.md#consumo-medido)).
 
 - Sem `preStop`, 989 de 11.252 requisições falharam em três `rollout restart`. Com `preStop` e keep-alive do gunicorn ajustado, 0. Veja [Rollout sob carga](docs/medicoes.md#rollout-sob-carga).
-- O liveness de 2 s e 3 falhas matava pod só saturado: em uma de três rodadas a 300 req/s houve 6 restarts e 27% das respostas fora de 2xx. Com 5 s e 6 falhas, 0 restart em 13 rodadas. Veja [HPA sob carga](docs/medicoes.md#hpa-sob-carga).
+- O liveness de 2 s e 3 falhas matava pod só saturado: em uma de três rodadas a 300 req/s houve 6 restarts e 27% das respostas fora de 2xx. Com 5 s e 6 falhas, nenhuma rodada de 180 s reiniciou pod; uma rodada de 300 s, feita sem controle, teve 1 restart da sonda. Veja [HPA sob carga](docs/medicoes.md#hpa-sob-carga) e [a rodada de 300 s](docs/medicoes.md#uma-rodada-de-300-s-em-2012-sem-controle).
 - O ensaio de recuperação do zero restaurou o backup num segundo cluster em 552 s e achou três problemas de ordem, hoje corrigidos e testados no CI. Veja [Ensaio de recuperação do zero](docs/backup-dr.md#ensaio-de-recuperação-do-zero).
 - Depois de reiniciar o cluster, pods ficaram presos em `CreateContainerError`: em 3 ciclos, só um voltou sozinho (em 5 min 41 s) e os outros dois seguiam presos após 12 min. Veja [Problemas encontrados](docs/medicoes.md#problemas-encontrados).
 - Com a API do prod escalada a zero, o alerta de SLO ficou mudo: a métrica por service do Traefik não registrava o 503. Com a métrica de router, o alerta chegou em 4 min 24 s numa segunda queda. Veja [SLOs](docs/observabilidade.md#slos).
@@ -84,7 +84,7 @@ Medições feitas num notebook com Intel i5-11320H e 32 GB de RAM; o Docker Desk
 | [Bootstrap](docs/bootstrap.md) | Pré-requisitos com versões, o que o `bootstrap.sh` faz e o workflow `bootstrap` |
 | [Cluster kubeadm](docs/kubeadm.md) | Segundo cluster em duas VMs do VirtualBox, variáveis e manutenção |
 | [Runbooks](docs/runbooks/) | O que fazer em cada alerta: [backup](docs/runbooks/backup.md), [plataforma](docs/runbooks/platform.md) e [API de tarefas](docs/runbooks/tasks-api.md) |
-| [ADRs](docs/adr/) | As 17 decisões de arquitetura e o motivo de cada uma |
+| [ADRs](docs/adr/) | As 18 decisões de arquitetura e o motivo de cada uma |
 | [Diagramas](docs/img/src/README.md) | Como regenerar as duas imagens deste README |
 
 ## Licença
