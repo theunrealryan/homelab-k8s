@@ -44,7 +44,7 @@ bash scripts/restore.sh tasks-prod backups/tasks-prod-<DATA>.dump
 
 No `tasks-prod`, o restore deixa a API sem réplica enquanto roda. Nesse intervalo o Traefik responde 503 (`no available server`), que conta contra o SLO de disponibilidade ([SLOs](observabilidade.md#slos)), e com mais de 2 min sem réplica o `TasksApiNoReplicasAvailable` dispara, como `critical` no prod ([Roteamento de alertas](observabilidade.md#roteamento-de-alertas) mede esse caminho no dev). O 503 vem do `allowEmptyServices=true` com que o K3s instala o Traefik; sem essa opção, o Traefik não cria a rota para um Service sem endpoint, e a queda some das métricas do router.
 
-O dump preserva o dono das tabelas, então o papel `tasks` precisa existir no destino. Num volume novo, o initdb do Postgres cria esse papel antes do restore.
+O dump preserva o dono das tabelas, então o papel `tasks` precisa existir no destino. Num volume novo, o initdb do Postgres cria esse papel antes do restore. O `restore.sh` aplica o dump com `--no-acl`, porque um dump tirado depois da ADR 0018 carrega `GRANT ... TO tasks_app` e o restore abortaria num volume novo, onde o papel ainda não existe. Depois do `pg_restore`, ele roda o `app-role.sh`, que repõe os `GRANT` nas tabelas recriadas.
 
 Teste no `tasks-dev`: 3 tarefas criadas, dump de 2,5 KB, as 3 apagadas pela API, restore. As 3 voltaram com os mesmos ids, a tabela continuou com dono `tasks` e a tarefa criada em seguida recebeu o id 5, o que mostra que a sequência também foi restaurada.
 
@@ -153,7 +153,11 @@ Com 500 mil linhas (63 MB), as 3 rodadas levaram 2,2 s, 2,4 s e 2,4 s. Contagem 
 
 ## Senhas do Postgres
 
-O Terraform gera as senhas dos papéis `tasks` e `postgres` de cada ambiente e grava no Secret `postgres` do namespace por campo *write-only* ([ADR 0007](adr/0007-senhas-do-postgres-pelo-terraform-write-only.md)). O initdb usa as senhas só na primeira inicialização do volume, então trocar a senha exige mudar os papéis no banco.
+O Terraform gera as senhas dos papéis `tasks`, `postgres` e `tasks_app` de cada ambiente. A do `tasks_app`, o papel da API, fica no Secret `postgres-api` e a revisão dela está em `postgres_api_password_revisions`; o `scripts/app-role.sh <NS>` cria o papel (`CREATE ROLE` se faltar), aplica a senha do Secret com `ALTER ROLE` por stdin, como o `backup-role.sh`, e concede `SELECT`, `INSERT`, `UPDATE` e `DELETE` nas tabelas e `USAGE` nas sequências, e deixa os privilégios padrão do papel `tasks` dar o mesmo acesso às tabelas futuras. Ele é idempotente e espera o `schema_migrations` existir.
+
+Para levar a mudança a um ambiente que já existe, a ordem é `terraform apply` (cria o Secret `postgres-api`), `app-role.sh <NS>` e só então o apply do overlay ou o sync do Argo. O `app-role.sh` não afeta a API antiga. Sem o Secret, o pod novo fica em `CreateContainerConfigError`; sem o papel, o `/ready` do pod novo responde 503. Nos dois casos o `maxUnavailable: 0` mantém os pods antigos, e o rollout fica parado. Para trocar a senha do `tasks_app`, suba a revisão em `postgres_api_password_revisions`, rode `terraform apply`, `app-role.sh <NS>` e `kubectl rollout restart deployment/tasks-api`. O `restore.sh` também roda o `app-role.sh`.
+
+As senhas de `tasks` e `postgres` ficam no Secret `postgres` do namespace, por campo *write-only* ([ADR 0007](adr/0007-senhas-do-postgres-pelo-terraform-write-only.md)). O initdb usa as senhas só na primeira inicialização do volume, então trocar a senha exige mudar os papéis no banco.
 
 Para trocar as senhas de um ambiente:
 

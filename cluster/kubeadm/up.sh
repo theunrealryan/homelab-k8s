@@ -418,8 +418,16 @@ create_secret() {
     --dry-run=client -o yaml | kc apply -f - >/dev/null
 }
 retry create_secret
+create_api_secret() {
+  kc -n tasks-dev create secret generic postgres-api \
+    --from-literal=password="$(openssl rand -hex 16)" \
+    --dry-run=client -o yaml | kc apply -f - >/dev/null
+}
+retry create_api_secret
 retry kc apply -k "$(wp "$tmp/k8s/overlays/dev")" >/dev/null
 kc -n tasks-dev rollout status statefulset/postgres --timeout=300s
+kube_ctx=$(kc config current-context)
+KUBECONFIG="$(wp "$kubeconfig")" bash "$root/scripts/app-role.sh" tasks-dev "$kube_ctx"
 kc -n tasks-dev rollout status deployment/tasks-api --timeout=300s
 
 step "smoke"

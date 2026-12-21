@@ -360,8 +360,11 @@ jobs:
           kubectl -n tasks-dev create secret generic postgres \
             --from-literal=password="$(openssl rand -hex 16)" \
             --from-literal=superuser-password="$(openssl rand -hex 16)"
+          kubectl -n tasks-dev create secret generic postgres-api \
+            --from-literal=password="$(openssl rand -hex 16)"
           kubectl apply -k k8s/overlays/dev
           kubectl -n tasks-dev rollout status statefulset/postgres --timeout=180s
+          bash scripts/app-role.sh tasks-dev
           kubectl -n tasks-dev rollout status deployment/tasks-api --timeout=180s
       - name: Smoke test through Traefik
         run: bash scripts/smoke.sh http://127.0.0.1:8080 tasks.dev.localhost
