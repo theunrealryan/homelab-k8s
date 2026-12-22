@@ -143,7 +143,7 @@ flowchart TB
 | --- | --- | --- |
 | Host | Containers do k3d (1 server, 2 agents, load balancer); portas 8080, 8443 e 6550 só em `127.0.0.1` | `k3d cluster create --config cluster/k3d.yaml` |
 | `kube-system` | Traefik, CoreDNS e o provisionador local-path, que já vêm no K3s | K3s |
-| `tasks-dev` | API, Postgres, Ingress, Middleware, NetworkPolicies, ServiceMonitor | `kubectl apply -k k8s/overlays/dev` |
+| `tasks-dev` | API, Postgres com o contêiner `wal-archiver` e o PVC do arquivo de WAL, Ingress, Middleware, NetworkPolicies, ServiceMonitor | `kubectl apply -k k8s/overlays/dev` |
 | `tasks-prod` | O mesmo do dev, mais HPA e PDB | Namespace por `kubectl apply -f`; o resto pelo Argo CD, sync manual da `main` |
 | `argocd` | Argo CD (controller, server, repo-server, redis), AppProjects e o Application `tasks-prod`; Roles do Argo no `tasks-prod` | Terraform (`argocd.tf`) |
 | Secret `postgres` | Senhas dos papéis `tasks` e `postgres`, em campo *write-only* | Terraform (`app-secrets.tf`) |
@@ -183,7 +183,7 @@ O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubern
 
 ```
 .
-├─ app/                     # API Flask, testes (pytest) e Dockerfile multi-stage, usuário não root
+├─ app/                     # API Flask, contrato OpenAPI, testes (pytest, fuzz do contrato e queda do banco) e Dockerfile multi-stage, usuário não root
 ├─ cluster/k3d.yaml         # Definição do cluster local
 ├─ cluster/kubeadm/         # Cluster kubeadm em duas VMs do VirtualBox: up.sh, down.sh, cloud-init e teste de NetworkPolicy
 ├─ docs/                    # Arquitetura, entrega, backup e DR, observabilidade, segurança e CI, medições, API, bootstrap, kubeadm
@@ -194,15 +194,17 @@ O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubern
 ├─ infra/terraform/         # kube-prometheus-stack, Loki, Alloy, Argo CD, cert-manager, policy-controller, alertas, Secrets, NetworkPolicies do monitoring e dashboard
 │  ├─ charts/               # Charts locais: CA do cert-manager (homelab-ca) e políticas de imagem (image-policies)
 │  ├─ values/               # Values dos charts
+│  ├─ tests/                # terraform test: validações de variáveis e invariantes de segurança, com providers simulados
 │  └─ dashboards/           # Dashboard do Grafana (JSON)
 ├─ k8s/
 │  ├─ base/                 # Deployment, Service, Ingress, StatefulSet, initdb do Postgres, CronJob de backup, NetworkPolicies
 │  ├─ components/monitoring # ServiceMonitor (precisa das CRDs do Prometheus Operator)
+│  ├─ components/wal-archive # Arquivamento de WAL e bases físicas do dev, para recuperação a um instante
 │  ├─ components/tls        # Certificate, Ingress no websecure e redirect de HTTP (precisa do cert-manager)
-│  └─ overlays/{dev,prod}   # Namespace, imagem, HPA e PDB (prod)
+│  └─ overlays/{dev,prod}   # Namespace, imagem, HPA e PDB (prod), WAL e quota (dev)
 ├─ loadtest/                # Scripts do k6
-├─ scripts/                 # bootstrap.sh (sobe tudo do zero), smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, app-role.sh, backup-role.sh, offsite-backup.sh, post-reboot.sh, slo-gate.sh e prod-preflight.sh
-├─ tests/                   # Testes das regras do Prometheus (promtool), do health check em Lua do Argo CD e de upgrade e queda do banco sob carga (resilience)
+├─ scripts/                 # bootstrap.sh (sobe tudo do zero), smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, pitr-restore.sh, app-role.sh, backup-role.sh, offsite-backup.sh, post-reboot.sh, slo-gate.sh e prod-preflight.sh
+├─ tests/                   # argocd-health, backup, ingress, pitr, postgres, prometheus, resilience, rotation e signals: health check em Lua do Argo CD, scripts de backup e restore, conexões do load balancer, recuperação a um instante, privilégios padrão, regras do Prometheus, upgrade e queda do banco sob carga, rotação de senha e seletores de regras e dashboards
 └─ .github/                 # CI e Dependabot (Renovate em renovate.json)
 ```
 
