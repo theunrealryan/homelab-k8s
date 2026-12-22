@@ -18,6 +18,8 @@ spec:
             - archive_command=sh /wal-scripts/archive.sh %p %f
             - -c
             - archive_timeout=60
+            - -c
+            - checkpoint_timeout=60
           resources:
             limits:
               cpu: 750m
