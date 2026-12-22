@@ -24,6 +24,11 @@ loki:
     retention_enabled: true
     delete_request_store: filesystem
 
+monitoring:
+  serviceMonitor:
+    enabled: true
+    interval: 30s
+
 singleBinary:
   replicas: 1
   persistence:
