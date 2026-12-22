@@ -170,6 +170,8 @@ jobs:
           yq -e '.images[0].digest | test("^sha256:[0-9a-f]{64}$")' k8s/overlays/dev/kustomization.yaml
       - name: Prod namespace opts into image verification
         run: yq -e '.metadata.labels."policy.sigstore.dev/include" == "true"' k8s/overlays/prod/namespace.yaml
+      - name: Backup job removes stale partial dumps and cleans up on SIGTERM
+        run: bash tests/backup/partial.sh
       - name: Prometheus rules pass promtool check and unit tests
         run: bash tests/prometheus/run.sh
       - name: Argo CD health Lua returns the expected status for each fixture
