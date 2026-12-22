@@ -72,6 +72,35 @@ Medido em 14/12/2026:
   Quem disparou foi o par de 6 h: a primeira queda ainda estava na janela de 6 h (razão de 5,6% às 14:55:30), e a de 30 min passou de 3% em 1,5 min. O par de 1 h chegou a 6,8% às 14:58:30, abaixo dos 7,2%, quando a API voltou. Então 4 min 24 s é o tempo para uma segunda queda dentro de 6 h. Numa primeira queda, com a janela de 6 h limpa, vale o caso do promtool com 7 h de tráfego: 7 min do primeiro erro ao `firing`, mais a coleta e o `group_wait` de 30 s até o receiver. Nos dois casos, o alerta da causa (`TasksApiNoReplicasAvailable`, `for: 2m`) chega antes do de SLO. O k6 contou 108.301 requisições, 5.745 delas fora de 2xx, todas na janela da queda.
 - A primeira tentativa desse teste usou as métricas de service do Traefik e não disparou nada, como descrito no começo desta seção.
 
+### Seletores contra séries reais
+
+O `promtool test rules` usa séries sintéticas, então uma regra ou um painel que consulta uma métrica ou um label que não existe passa no CI. Foi o que aconteceu com a primeira versão dos SLOs ([SLOs](#slos)). O passo `tests/signals/run.sh` do job `from-scratch` do workflow `bootstrap` cobre essa lacuna. Roda depois do smoke, com o cluster pronto e já com tráfego no dev e no prod, e faz três coisas:
+
+1. Lê todas as regras de alerta e de gravação dos arquivos YAML do repositório e todas as consultas dos dashboards em JSON, e pede ao Prometheus do cluster a árvore de cada expressão em `/api/v1/parse_query`. O endpoint é marcado como experimental na documentação, e a v3.16.0 já o tem. Os seletores saem dessa árvore, sem regex. Nos dashboards, `$__rate_interval` e as variáveis de template viram valores antes do parse: a variável `namespace` é expandida para `tasks-dev` e `tasks-prod`, e uma variável `multi`, `includeAll` ou de tipo não suportado falha o teste em vez de passar calada.
+2. Consulta cada seletor distinto com `count(seletor)` no Prometheus, e cada seletor de stream do painel de logs em `/loki/api/v1/series` no Loki. A saída de cada regra de gravação também conta como seletor. Quem não acha série é consultado de novo a cada 5 s por até 100 s (`SIGNALS_WAIT_SECONDS`), porque as regras de gravação e as séries de `rate` levam alguns minutos para nascer.
+3. Lista na falha o arquivo, a regra ou o painel, o seletor e um diagnóstico: métrica inexistente, ou o matcher que elimina as séries com os valores que o label tem.
+
+Só o seletor é avaliado, não a expressão inteira. `up{job="tasks-api"} == 0` precisa que a série `up` exista, e o teste não exige que o alerta esteja disparando.
+
+As exceções ficam em `EXEMPTIONS`, em `tests/signals/check.py`, cada uma com o motivo. Uma exceção com `label` ainda exige que a métrica exista com qualquer valor desse label. Uma exceção cujos seletores todos passam a achar série, ou que não corresponde mais a nenhum seletor do repositório, falha o teste, para a lista não envelhecer:
+
+| Seletor | Motivo |
+| --- | --- |
+| `flask_http_request_total` com `status=~"5.."` | A série só nasce na primeira resposta 5xx; o painel usa `or vector(0)` |
+| `traefik_router_requests_total` com `code=~"5..\|499\|429"` | Igual, para 5xx, 499 e 429 |
+| `tasks_api:slo_errors:ratio_rate5m` até `...1d` | A razão divide a série de erros do Traefik, que não existe sem erro |
+| `argocd_app_info` com `sync_status!=` ou `health_status!~` | Só existe com uma Application fora de sync ou degradada |
+| `kube_pod_container_status_waiting_reason` e a de init container, com `reason="CreateContainerError"` | O kube-state-metrics só emite a série enquanto um container espera |
+| `kube_job_failed` com `condition="true"` | O kube-state-metrics só emite a série de um Job que falhou |
+| `homelab_offsite_backup_newest_dump_timestamp_seconds` | Gravada por `scripts/offsite-backup.sh` no notebook; o runner não faz a cópia |
+| `kube_horizontalpodautoscaler_status_current_replicas` e `..._desired_replicas` com `namespace="tasks-dev"` | Só o overlay do prod tem HPA, então esses dois painéis do dashboard ficam vazios no dev |
+
+Medido em 22/12/2026 (UTC), no `bootstrap` do PR que adicionou o teste:
+
+- Na primeira execução, 50 consultas viraram 81 seletores distintos no Prometheus e 2 no Loki. Todos acharam série, menos os três do kube-state-metrics da tabela, que ainda não estavam na lista; o teste esperou os 100 s inteiros por eles e falhou com o diagnóstico `a métrica kube_job_failed não existe no Prometheus` ([run 50939596198](https://github.com/theunrealryan/homelab-k8s/actions/runs/50939596198)). Nenhuma regra ou painel estava quebrado.
+- Com as 9 exceções, o mesmo teste terminou em 26 s e o job `from-scratch` em 5 min 47 s ([run 50940940638](https://github.com/theunrealryan/homelab-k8s/actions/runs/50940940638)).
+- Num branch descartável com três quebras de propósito (`service="tasks-api-v2"` num painel, `deploy=` no lugar de `deployment=` em `TasksApiNoReplicasAvailable` e `flask_http_requests_total` no painel de 5xx), o teste falhou com seis linhas, cada uma com arquivo, painel ou regra e seletor, como `o matcher service="tasks-api-v2" não acha série (valores existentes de service: tasks-api)` e `o matcher deploy="tasks-api" não acha série (nenhuma série tem o label deploy)` ([run 50941028327](https://github.com/theunrealryan/homelab-k8s/actions/runs/50941028327)). Uma das linhas é a exceção do `flask_http_request_total`, que ficou sem seletor porque a métrica foi renomeada.
+
 ### Roteamento de alertas
 
 O Alertmanager do kube-prometheus-stack agrupa por `alertname` e `namespace`, aplica os `inhibit_rules` padrão do chart (um `critical` cala o `warning` do mesmo alerta) e mais um para os SLOs: os alertas de burn rate levam o label `slo` (`availability` ou `latency`), e o `...BudgetBurnFast` cala o `...BudgetBurnSlow` do mesmo SLO e namespace enquanto está ativo. Uma queda ainda chega como dois alertas, a causa (`TasksApiNoReplicasAvailable`) e o sintoma (`...BurnFast`), e o `...BurnSlow` pode chegar depois que o rápido resolve, como na tabela acima. Tudo vai para um único receiver, `sink`: um webhook em Python da biblioteca padrão (`infra/terraform/files/alert-sink.py`) que grava cada alerta como uma linha JSON no próprio log. O Loki coleta esse log como o de qualquer pod. `Watchdog` e `InfoInhibitor` vão para o receiver `null`. `TasksApiNoReplicasAvailable` é `critical` no prod e `warning` no dev, onde os alertas de SLO não valem. O receiver é um log dentro do cluster: ninguém recebe mensagem e, se o Prometheus ou o Alertmanager pararem, nada de fora percebe.

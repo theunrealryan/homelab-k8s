@@ -386,7 +386,7 @@ def relaxed(selector):
 
 
 def main():
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     sys.stderr.reconfigure(encoding="utf-8")
     queries, problems = collect()
     registry = build_registry(queries, problems)
@@ -435,7 +435,7 @@ def main():
     print(f"{len(selectors) - len(exempt)} sem exceção, espera de {waited:.0f}s de no máximo {WAIT_SECONDS}s")
     for exemption in EXEMPTIONS:
         covered = [s for s in exempt if s.exemption is exemption]
-        state = ", ".join(sorted({"com série" if s.found else "sem série" for s in covered}))
+        state = ", ".join(sorted({"com série" if s.found else "sem série" for s in covered})) or "nenhum seletor"
         print(f"exceção: {exemption.describe()} ({len(covered)} seletores, {state}): {exemption.reason}")
 
     if failures:
