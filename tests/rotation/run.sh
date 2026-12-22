@@ -177,7 +177,7 @@ rotate_once() {
     *",$old_ip,"*) fail "o pod da API não foi recriado depois da rotação" ;;
   esac
 
-  local acked persisted lost kept
+  local lost kept
   cat "$work"/write[0-9]*.log | awk '$2 == 201 { print $3 }' | sort >"$work/acked"
   psql_admin "select id from tasks where title like '$tag-%'" | sort >"$work/persisted"
   lost=$(comm -23 "$work/acked" "$work/persisted" | wc -l)
