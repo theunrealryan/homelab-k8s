@@ -149,6 +149,7 @@ Coisas que quebraram durante a montagem e como ficaram resolvidas:
 | Sintoma | Causa | Solução |
 | --- | --- | --- |
 | `kubectl` sem resposta logo após criar o cluster no Windows | O kubeconfig apontava para `host.docker.internal`, que resolvia para o IP da rede local | `kubeAPI.host` e `hostIP` em `127.0.0.1`, porta fixa 6550, em `cluster/k3d.yaml` |
+| Uma carga no dev derrubou também a entrada do prod | O nginx do `k3d-homelab-serverlb`, que dev e prod dividem, vem com 1024 `worker_connections` por worker e gasta duas por conexão de cliente | `settings.workerConnections=8192` em `cluster/k3d.yaml`, que só vale na criação do cluster; o teste `tests/ingress/worker-connections.sh` cobre no CI |
 | `helm install` do Loki falhava com "more than zero replicas configured for both the monolithic and simple scalable targets" | O chart 21.x mantém réplicas padrão em `backend`, `read` e `write` | Zerar as três em `values/loki.yaml` |
 | Painel de req/s por rota vazio | `flask_http_request_total` só tem `method` e `status`; o label de rota está no histograma | Usar `flask_http_request_duration_seconds_count` |
 | Volume do Postgres 18 montado no caminho antigo | A partir do 18 o `PGDATA` é `/var/lib/postgresql/18/docker` | Montar o PVC em `/var/lib/postgresql` |
