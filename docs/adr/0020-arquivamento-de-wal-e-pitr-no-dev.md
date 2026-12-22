@@ -49,17 +49,17 @@ Antes de cada base nova, ele descarta a mais antiga se a base não couber no or�
 
 ### Quota do dev
 
-Somando o `wal-archiver` (requests 20m e 64Mi, limits 250m e 128Mi) e o pod `postgres-pitr` (requests 100m e 128Mi, limits 500m e 512Mi), com o Postgres, a API e o job de backup no ar ao mesmo tempo:
+Somando o `wal-archiver` (requests 20m e 64Mi, limits 250m e 128Mi), o limite de CPU do contêiner `postgres` fixado em 750m (requests e limite de memória como na base) e o pod `postgres-pitr` (requests 100m e 128Mi, limits 500m e 512Mi), com o Postgres, a API e o job de backup no ar ao mesmo tempo:
 
 | Recurso | Uso | Quota |
 | --- | --- | --- |
 | `requests.cpu` | 320m | 1 |
 | `requests.memory` | 512Mi | 1Gi |
-| `limits.cpu` | 3,75 | 4 |
+| `limits.cpu` | 3,5 | 4 |
 | `limits.memory` | 1.920Mi | 3Gi |
 | `pods` | 4 | 8 |
 
-O `limits.cpu` é o que aperta: a `LimitRange` do dev dá 1 CPU de limite a quem não declara, e os dois pods novos declaram limites menores por isso. Um rollout da API soma o pod extra do `maxSurge` (mais 1 CPU): com o job de backup no ar, o pico passa de 4,0 (antes) para 4,25, e com o `postgres-pitr` também, para 4,75. A quota recusa o pod novo da API até um dos dois terminar, e o ReplicaSet tenta de novo. A janela é o minuto do backup às 21h. A quota não foi alterada.
+O `limits.cpu` é o que aperta: a `LimitRange` do dev dá 1 CPU de limite a quem não declara. O Postgres e o arquivador somam 1 CPU (0,75 e 0,25), o mesmo que o contêiner `postgres` tinha sozinho, e o `postgres-pitr` declara 0,5. Um rollout da API soma o pod extra do `maxSurge`, e o pior caso que a [ADR 0003](0003-dev-e-prod-no-mesmo-cluster.md) promete caber é esse rollout com o job de backup no ar: API 1 + API nova 1 + Postgres 0,75 + arquivador 0,25 + backup 1 = 4,0 de 4. O `initContainer` `migrate` não entra na conta: o limite efetivo de um pod é o maior entre a soma dos contêineres e o maior `initContainer`, e os dois valem 1. O `tests/pitr/quota.sh` refaz essa soma com os objetos vivos (Deployment, StatefulSet, CronJob, `LimitRange` e `ResourceQuota`) no passo `pitr no dev` e falha se passar da quota. Sem o 750m, a mesma conta dava 4,25. O `postgres-pitr` junto com esse rollout e o backup somaria 4,5 e não cabe: a quota recusa o pod com `exceeded quota`, e o runbook manda esperar. A quota não foi alterada.
 
 ## Alternativas
 

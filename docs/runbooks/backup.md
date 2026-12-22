@@ -145,7 +145,7 @@ Só o `tasks-dev` arquiva WAL ([ADR 0020](../adr/0020-arquivamento-de-wal-e-pitr
    bash scripts/pitr-restore.sh tasks-dev "<INSTANTE>"
    ```
 
-   Repita com outros instantes até a contagem bater com o que se espera.
+   Repita com outros instantes até a contagem bater com o que se espera. O pod pede 0,5 CPU de limite, e um rollout da API com o job de backup no ar já usa os 4 da quota do dev: nesse caso o `kubectl apply` do pod `postgres-pitr` falha com `exceeded quota`; espere o rollout ou o backup terminar e rode de novo.
 4. A troca do banco em uso é manual. Guarde o estado atual, gere o dump do instante certo e aplique com o `restore.sh`, que para a API, restaura em transação e repõe as permissões:
 
    ```bash
