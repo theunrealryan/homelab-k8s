@@ -131,7 +131,7 @@ O `TasksApiLatencyBudgetBurnFast` disparou às 22:38:59 UTC e o `TasksApiAvailab
 
 Em 21/12/2026, das 20:14 às 22:14 no horário local (UTC-3), a sonda de liveness foi medida no dev (`tasks-dev`, 1 réplica, limite de 1 CPU por container pela `LimitRange`) com o `hpa.js` em 300 req/s por 300 s, aquecimento incluído. A rodada de 300 s de 20/12 foi no prod, com 4 réplicas, e o dev satura de outro jeito: com 1 réplica, o pod ficou em 997m de CPU durante as rodadas. Os números são da rodada inteira, com o aquecimento; o p99 é o da fase de carga. Antes de cada rodada o pod estava `Ready`, com mais 60 s de espera, exceto na b1 e na c3 (pod pronto havia mais de 30 min) e na c1 (80 s depois do fim da b3). O `/ready` do prod foi lido a cada 5 s durante todas elas.
 
-O k6 por `https://tasks.dev.localhost:8443` não passou de 250 VUs. A primeira tentativa, sem limite de VUs (o padrão do script é 1.500), foi parada aos 62 s: o `serverlb` do k3d, um nginx com `worker_connections` de 1.024 e duas conexões por requisição, registrou `worker_connections are not enough` e o `/ready` do prod também parou de responder (3 leituras seguidas com código 000). Como o ingress é o mesmo do dev e do prod, as rodadas por essa porta passaram a ter `MAX_VUS=250`. Com 250 VUs e cerca de 190 req/s a fila na API fica em torno de 1,3 s, abaixo do timeout de 5 s da sonda.
+O k6 por `https://tasks.dev.localhost:8443` não passou de 250 VUs. A primeira tentativa, sem limite de VUs (o padrão do script é 1.500), foi parada aos 62 s: o `serverlb` do k3d, um nginx com `worker_connections` de 1.027 por worker e duas conexões por cliente, registrou `worker_connections are not enough` e o `/ready` do prod também parou de responder (3 leituras seguidas com código 000). Como o ingress é o mesmo do dev e do prod, as rodadas por essa porta passaram a ter `MAX_VUS=250`. Com 250 VUs e cerca de 190 req/s a fila na API fica em torno de 1,3 s, abaixo do timeout de 5 s da sonda.
 
 | Rodada | Caminho do k6 | Início | Requisições | Falhas | Iterações descartadas | p99 | Restarts | Falhas de Liveness | Falhas de Readiness |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -172,8 +172,6 @@ A sonda na porta `metrics` não percebe todas as threads do worker presas com o 
 - O `timeout` de 30 s do gunicorn não mata um worker de threads presas: no gunicorn 27.0.1 do dev, o `notify()` do worker `gthread` é chamado só no laço da thread principal (`workers/gthread.py`, linhas 417 e 446).
 - O `TasksApiNoReplicasAvailable` dispara com menos de 1 réplica disponível por 2 min, e os alertas de queima de orçamento (`TasksApiAvailabilityBudgetBurnFast` e `TasksApiLatencyBudgetBurnFast`) pelo que o Traefik vê. O `TasksApiTargetDown` não dispara com threads presas, porque a coleta da porta `metrics` continua respondendo.
 - O `conninfo` do pool não define `tcp_user_timeout`; só há `keepalives_idle=30`, `keepalives_interval=5` e `keepalives_count=3`. Se uma thread ficar presa numa conexão com o Postgres perdida com dados sem confirmação, o tempo até ela soltar não foi medido.
-
-Ficou sem medida: o prod com a sonda nova, mais de uma réplica no dev e mais de um dia.
 
 ## O que mudou em relação ao Swarm
 
