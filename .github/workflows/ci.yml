@@ -377,6 +377,16 @@ jobs:
         run: bash scripts/smoke.sh http://127.0.0.1:8080 tasks.dev.localhost
       - name: Load balancer serves the smoke test and kubectl with more idle connections than the default worker limit
         run: bash tests/ingress/worker-connections.sh http://127.0.0.1:8080 tasks.dev.localhost k3d-homelab k3d-homelab-serverlb
+      - name: Probe editing the load balancer config in place
+        if: failure()
+        run: |
+          lb=k3d-homelab-serverlb
+          docker exec "$lb" cat /etc/confd/values.yaml
+          docker exec "$lb" sh -c 'sed "s/workerConnections: .*/workerConnections: 8192/" /etc/confd/values.yaml > /tmp/values.yaml && cat /tmp/values.yaml > /etc/confd/values.yaml'
+          sleep 5
+          docker exec "$lb" nginx -T 2>/dev/null | grep worker_connections
+          docker exec "$lb" ps
+          bash tests/ingress/worker-connections.sh http://127.0.0.1:8080 tasks.dev.localhost k3d-homelab "$lb"
       - name: Install k6
         run: |
           base="https://github.com/grafana/k6/releases/download/${K6_VERSION}"
