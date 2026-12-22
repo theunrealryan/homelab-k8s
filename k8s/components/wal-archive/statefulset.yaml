@@ -18,6 +18,9 @@ spec:
             - archive_command=sh /wal-scripts/archive.sh %p %f
             - -c
             - archive_timeout=60
+          resources:
+            limits:
+              cpu: 750m
           volumeMounts:
             - name: wal-archive
               mountPath: /wal-archive
