@@ -18,7 +18,11 @@ k exec -i postgres-0 -- pg_restore --list <"$file" >/dev/null || { echo "$file n
 
 k get secret postgres-api -o name >/dev/null || { echo "o Secret postgres-api não existe em $ns; sem ele o app-role.sh falharia depois do pg_restore. A API não foi parada" >&2; exit 1; }
 
-replicas=$(k get deploy tasks-api -o jsonpath='{.spec.replicas}')
+replicas="${REPLICAS:-$(k get deploy tasks-api -o jsonpath='{.spec.replicas}')}"
+if ! [[ $replicas =~ ^[1-9][0-9]*$ ]]; then
+  echo "réplicas da tasks-api em $ns: '$replicas'. Uma execução anterior pode ter morrido sem devolvê-las. Nada foi parado; rode de novo com REPLICAS=<n> (no prod, 2 é o mínimo do HPA)" >&2
+  exit 1
+fi
 bring_back() {
   status=$?
   if [ "$status" -ne 0 ] && [ -n "${restoring:-}" ]; then
