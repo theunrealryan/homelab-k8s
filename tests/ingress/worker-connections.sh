@@ -5,7 +5,7 @@ base="${1:?uso: worker-connections.sh <url-base> <host> [contexto] [container-lb
 host="${2:?uso: worker-connections.sh <url-base> <host> [contexto] [container-lb]}"
 ctx="${3:-k3d-homelab}"
 lb="${4:-k3d-homelab-serverlb}"
-default_base=1024
+default_wc="${DEFAULT_WORKER_CONNECTIONS:-1027}"
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
@@ -25,18 +25,18 @@ lbx() { docker exec "$lb" "$@"; }
 
 conf=$(lbx nginx -T 2>/dev/null)
 current=$(sed -n 's/^ *worker_connections *\([0-9][0-9]*\);.*/\1/p' <<<"$conf" | head -n1)
-upstreams=$(grep -cE '^ *server +[^ ]+:[0-9]+ max_fails' <<<"$conf" || true)
 workers=$(lbx ps | grep -c 'nginx: worker' || true)
-default_wc=$((default_base + upstreams))
-per_worker=$((default_wc / 2))
-n=$((workers * per_worker + 50))
-
-echo "worker_connections em uso: $current; padrão do k3d para este cluster: $default_wc"
-echo "workers: $workers; conexões de cliente por worker no padrão: $per_worker; conexões a abrir: $n"
 test -n "$current"
 test "$workers" -gt 0
+effective=$((current < default_wc ? current : default_wc))
+per_worker=$((effective / 2))
+n=$((workers * per_worker + 50))
 
-nofile=$(lbx sh -c 'for p in $(ps -o pid,args | awk "/nginx: worker/ {print \$1}"); do awk "/Max open files/ {print \$4}" /proc/$p/limits; done' | sort -n | head -n1)
+grep -E '^ *(worker_processes|worker_connections)' <<<"$conf"
+echo "worker_connections em uso: $current; padrão do k3d para este cluster: $default_wc"
+echo "workers: $workers; conexões de cliente por worker no padrão: $per_worker; conexões a abrir: $n"
+
+nofile=$(lbx sh -c 'for p in $(ps -o pid,args | awk "/^ *[0-9]+ +nginx: worker/ {print \$1}"); do awk "/Max open files/ {print \$4}" /proc/$p/limits; done' | sort -n | head -n1)
 echo "nofile do menor worker: $nofile (cada conexão proxied usa 2 descritores; precisa de $((current * 2)))"
 if [ "$nofile" -lt $((current * 2)) ]; then
   bad "nofile $nofile menor que 2 x worker_connections ($((current * 2)))"
