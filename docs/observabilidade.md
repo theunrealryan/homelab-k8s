@@ -84,24 +84,25 @@ O `promtool test rules` usa séries sintéticas, então uma regra ou um painel q
 
 Só o seletor é avaliado, não a expressão inteira. `up{job="tasks-api"} == 0` precisa que a série `up` exista, e o teste não exige que o alerta esteja disparando.
 
-As exceções ficam em `EXEMPTIONS`, em `tests/signals/check.py`, cada uma com o motivo. Uma exceção com `label` ainda exige que a métrica exista com qualquer valor desse label. Uma exceção cujos seletores todos passam a achar série, ou que não corresponde mais a nenhum seletor do repositório, falha o teste, para a lista não envelhecer:
+As exceções ficam em `EXEMPTIONS`, em `tests/signals/check.py`, cada uma com o motivo. Uma exceção com `label` ainda exige que a métrica exista com qualquer valor desse label. Há dois tipos. As de evento dependem de uma falha acontecer (um 5xx, um Job que falhou, um container preso): se a série aparece durante o bootstrap, o teste só registra `com série` no log, porque isso não é defeito de regra nem de painel. As estruturais descrevem um componente que o runner não tem: se os seletores passam a achar série, o teste falha, para a lista não envelhecer. Nos dois tipos, uma exceção que não corresponde mais a nenhum seletor do repositório falha o teste:
 
-| Seletor | Motivo |
-| --- | --- |
-| `flask_http_request_total` com `status=~"5.."` | A série só nasce na primeira resposta 5xx; o painel usa `or vector(0)` |
-| `traefik_router_requests_total` com `code=~"5..\|499\|429"` | Igual, para 5xx, 499 e 429 |
-| `tasks_api:slo_errors:ratio_rate5m` até `...1d` | A razão divide a série de erros do Traefik, que não existe sem erro |
-| `argocd_app_info` com `sync_status!=` ou `health_status!~` | Só existe com uma Application fora de sync ou degradada |
-| `kube_pod_container_status_waiting_reason` e a de init container, com `reason="CreateContainerError"` | O kube-state-metrics só emite a série enquanto um container espera |
-| `kube_job_failed` com `condition="true"` | O kube-state-metrics só emite a série de um Job que falhou |
-| `homelab_offsite_backup_newest_dump_timestamp_seconds` | Gravada por `scripts/offsite-backup.sh` no notebook; o runner não faz a cópia |
-| `kube_horizontalpodautoscaler_status_current_replicas` e `..._desired_replicas` com `namespace="tasks-dev"` | Só o overlay do prod tem HPA, então esses dois painéis do dashboard ficam vazios no dev |
+| Seletor | Tipo | Motivo |
+| --- | --- | --- |
+| `flask_http_request_total` com `status=~"5.."` | evento | A série só nasce na primeira resposta 5xx; o painel usa `or vector(0)` |
+| `traefik_router_requests_total` com `code=~"5..\|499\|429"` | evento | Igual, para 5xx, 499 e 429 |
+| `tasks_api:slo_errors:ratio_rate5m` até `...1d` | evento | A razão divide a série de erros do Traefik, que não existe sem erro |
+| `argocd_app_info` com `sync_status!=` ou `health_status!~` | evento | Só existe com uma Application fora de sync ou degradada |
+| `kube_pod_container_status_waiting_reason` e a de init container, com `reason="CreateContainerError"` | evento | O kube-state-metrics só emite a série enquanto um container espera |
+| `kube_job_failed` com `condition="true"` | evento | O kube-state-metrics só emite a série de um Job que falhou |
+| `homelab_offsite_backup_newest_dump_timestamp_seconds` | estrutural | Gravada por `scripts/offsite-backup.sh` no notebook; o runner não faz a cópia |
+| `kube_horizontalpodautoscaler_status_current_replicas` e `..._desired_replicas` com `namespace="tasks-dev"` | estrutural | Só o overlay do prod tem HPA, então esses dois painéis do dashboard ficam vazios no dev |
 
-Medido em 22/12/2026 (UTC), no `bootstrap` do PR que adicionou o teste:
+Medido em 22/12/2026 (UTC), no `bootstrap` do PR que adicionou o teste e num Prometheus local:
 
 - Na primeira execução, 50 consultas viraram 81 seletores distintos no Prometheus e 2 no Loki. Todos acharam série, menos os três do kube-state-metrics da tabela, que ainda não estavam na lista; o teste esperou os 100 s inteiros por eles e falhou com o diagnóstico `a métrica kube_job_failed não existe no Prometheus` ([run 50939596198](https://github.com/theunrealryan/homelab-k8s/actions/runs/50939596198)). Nenhuma regra ou painel estava quebrado.
 - Com as 9 exceções, o mesmo teste terminou em 26 s e o job `from-scratch` em 5 min 47 s ([run 50940940638](https://github.com/theunrealryan/homelab-k8s/actions/runs/50940940638)). No run seguinte, o passo levou 62 s, com 61 s de espera pelas últimas séries, e o job 6 min 42 s ([run 50942473842](https://github.com/theunrealryan/homelab-k8s/actions/runs/50942473842)).
 - Num branch descartável com três quebras de propósito (`service="tasks-api-v2"` num painel, `deploy=` no lugar de `deployment=` em `TasksApiNoReplicasAvailable` e `flask_http_requests_total` no painel de 5xx), o teste falhou com seis linhas, cada uma com arquivo, painel ou regra e seletor, como `o matcher service="tasks-api-v2" não acha série (valores existentes de service: tasks-api)` e `o matcher deploy="tasks-api" não acha série (nenhuma série tem o label deploy)` ([run 50941028327](https://github.com/theunrealryan/homelab-k8s/actions/runs/50941028327)). Uma das linhas é a exceção do `flask_http_request_total`, que ficou sem seletor porque a métrica foi renomeada.
+- Com um Prometheus descartável e a consulta de série forçada a achar tudo, as sete exceções de evento registraram `com série` e só falharam as duas estruturais e uma exceção de teste sem seletor.
 
 ### Logs do Alloy ao Loki
 

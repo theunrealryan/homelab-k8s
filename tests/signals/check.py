@@ -35,6 +35,7 @@ class Exemption:
     reason: str
     contains: str = ""
     label: str = ""
+    structural: bool = False
 
     def covers(self, selector):
         return selector.name in self.metrics and self.contains in selector.text
@@ -85,6 +86,7 @@ EXEMPTIONS = (
     Exemption(
         metrics=("homelab_offsite_backup_newest_dump_timestamp_seconds",),
         reason="gravada por scripts/offsite-backup.sh no arquivo de texto do node-exporter do notebook; o runner não faz a cópia fora do cluster",
+        structural=True,
     ),
     Exemption(
         metrics=(
@@ -93,6 +95,7 @@ EXEMPTIONS = (
         ),
         contains='namespace="tasks-dev"',
         reason="só o overlay do prod tem HPA",
+        structural=True,
     ),
 )
 
@@ -424,7 +427,7 @@ def main():
         covered = [s for s in exempt if s.exemption is exemption]
         if not covered:
             failures.append(f"exceção sem nenhum seletor no repositório, remova da lista: {exemption.describe()}")
-        elif all(s.found for s in covered):
+        elif exemption.structural and all(s.found for s in covered):
             failures.append(
                 f"exceção obsoleta, todos os seletores dela agora acham série, remova da lista: {exemption.describe()}\n"
                 + "\n".join(f"  seletor: {s.text}" for s in covered)
