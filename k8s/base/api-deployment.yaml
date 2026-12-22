@@ -92,8 +92,8 @@ spec:
             failureThreshold: 3
           livenessProbe:
             httpGet:
-              path: /health
-              port: http
+              path: /metrics
+              port: metrics
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 6

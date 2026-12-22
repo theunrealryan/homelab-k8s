@@ -41,6 +41,7 @@ resource "kubernetes_network_policy_v1" "platform_default_deny" {
   depends_on = [
     kubernetes_network_policy_v1.admission_webhook,
     kubernetes_network_policy_v1.cert_manager_metrics,
+    kubernetes_network_policy_v1.policy_controller_metrics,
     kubernetes_network_policy_v1.monitoring,
     kubernetes_network_policy_v1.grafana,
     helm_release.argocd,
@@ -99,6 +100,41 @@ resource "kubernetes_network_policy_v1" "cert_manager_metrics" {
       }
       ports {
         port     = 9402
+        protocol = "TCP"
+      }
+    }
+  }
+}
+
+resource "kubernetes_network_policy_v1" "policy_controller_metrics" {
+  metadata {
+    name      = "metrics-from-prometheus"
+    namespace = kubernetes_namespace_v1.cosign_system.metadata[0].name
+  }
+
+  spec {
+    pod_selector {
+      match_labels = {
+        "app.kubernetes.io/name" = "policy-controller"
+      }
+    }
+    policy_types = ["Ingress"]
+
+    ingress {
+      from {
+        namespace_selector {
+          match_labels = {
+            "kubernetes.io/metadata.name" = kubernetes_namespace_v1.monitoring.metadata[0].name
+          }
+        }
+        pod_selector {
+          match_labels = {
+            "app.kubernetes.io/name" = "prometheus"
+          }
+        }
+      }
+      ports {
+        port     = 9090
         protocol = "TCP"
       }
     }

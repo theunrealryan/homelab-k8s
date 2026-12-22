@@ -11,8 +11,8 @@ components:
 images:
   - name: tasks-api
     newName: ghcr.io/theunrealryan/homelab-k8s/tasks-api
-    newTag: sha-19cccf4
-    digest: sha256:3a5c538ddf847a481973a27a9a8575fed79085ee5742c15a0e83491e329b5332
+    newTag: sha-dbd5712
+    digest: sha256:340e2175eaa6a10953004861491f95205e9efebacea292dbaebc225bcb2b33a4
 patches:
   - patch: |-
       apiVersion: apps/v1

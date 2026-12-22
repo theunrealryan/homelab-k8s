@@ -1,6 +1,6 @@
 # Runbook: plataforma
 
-Alertas dos grupos `pods`, `admission`, `certificates` e `argocd` em `infra/terraform/values/kube-prometheus-stack.yaml`. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log ([Roteamento de alertas](../observabilidade.md#roteamento-de-alertas)):
+Alertas dos grupos `pods`, `logging`, `admission`, `certificates` e `argocd` em `infra/terraform/values/kube-prometheus-stack.yaml`. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log ([Roteamento de alertas](../observabilidade.md#roteamento-de-alertas)):
 
 ```bash
 kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab --tail=20
@@ -90,4 +90,21 @@ O Prometheus não tem `argocd_app_info` há 15 min, então os dois alertas acima
 kubectl get pod argocd-application-controller-0 -n argocd --context k3d-homelab
 kubectl get servicemonitor argocd-application-controller -n argocd --context k3d-homelab
 kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'up{job="argocd-application-controller-metrics"}'
+```
+
+## AlloyNotDeliveringLogs
+
+O Alloy não enviou nenhuma linha de log ao Loki nos últimos 10 min, por 10 min seguidos, ou o Prometheus não tem `loki_write_sent_entries_total` do `job="alloy"`. O cluster loga o tempo todo, então uma taxa zero significa que os logs dos pods não estão sendo guardados. Um Alloy fora do ar também dispara `TargetDown` e `KubePodNotReady`; este alerta cobre o Alloy de pé que não entrega, por exemplo com o Loki fora do ar ou sem alcançar a API do Kubernetes.
+
+```bash
+kubectl get pods -n monitoring --context k3d-homelab -l app.kubernetes.io/name=alloy
+kubectl logs deploy/alloy -n monitoring -c alloy --context k3d-homelab --tail=50
+kubectl get pod loki-0 -n monitoring --context k3d-homelab
+kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'up{job=~"alloy|monitoring/loki"}'
+```
+
+Se o `up` do `alloy` não aparece, confira o ServiceMonitor `alloy` e a NetworkPolicy `alloy`, que só libera o Prometheus. Se o `loki-0` não está pronto, siga o pod até voltar: o Alloy reenvia os lotes e só descarta depois de esgotar as tentativas, o que `loki_write_dropped_entries_total` conta.
+
+```bash
+kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'sum(increase(loki_write_dropped_entries_total{job="alloy"}[1h]))'
 ```

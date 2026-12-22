@@ -77,6 +77,8 @@ resource "helm_release" "loki" {
   timeout    = 600
 
   values = [file("${path.module}/values/loki.yaml")]
+
+  depends_on = [helm_release.kube_prometheus_stack]
 }
 
 resource "helm_release" "alloy" {
@@ -90,7 +92,7 @@ resource "helm_release" "alloy" {
     loki_push_url = "http://loki.${var.namespace}.svc:3100/loki/api/v1/push"
   })]
 
-  depends_on = [helm_release.loki]
+  depends_on = [helm_release.loki, helm_release.kube_prometheus_stack]
 }
 
 resource "kubernetes_config_map_v1" "tasks_api_dashboard" {
@@ -114,6 +116,7 @@ locals {
     alertmanager       = ["grafana", "prometheus", "alertmanager"]
     alert-sink         = ["alertmanager"]
     kube-state-metrics = ["prometheus"]
+    alloy              = ["prometheus"]
   }
 }
 

@@ -10,8 +10,10 @@
 | Dashboard da API | Grafana, "Tasks API": req/s por rota, % de 5xx, latência p95, pods prontos e logs, com seletor de ambiente |
 | Métricas da API | `prometheus-flask-exporter` na porta 9100, agrupadas por rota (`url_rule`) para não criar uma série por id |
 | Métricas do Ingress | Traefik, por `PodMonitor` |
-| Alertas | 153 regras de alerta em 19/12/2026 (UTC), com o chart 94.5.0: 134 padrão do kube-prometheus-stack, como `KubePodCrashLooping` e `KubePersistentVolumeFillingUp`, com `runbook_url` para os runbooks do prometheus-operator; e 19 deste projeto, em `additionalPrometheusRulesMap`: a queima do orçamento de erro dos SLOs do prod ([SLOs](#slos)), `TasksApiNoReplicasAvailable`, `TasksApiTargetDown`, `TraefikMetricsDown`, `PodStuckCreateContainerError`, `NamespaceAdmissionLabelMissing` ([Quebra de vidro](entrega.md#quebra-de-vidro)), `CertificateExpiringSoon` e `CertManagerMetricsAbsent` ([TLS](entrega.md#tls)), os três do Argo CD ([Argo CD](entrega.md#argo-cd)) e os cinco de backup ([Backup agendado](backup-dr.md#backup-agendado) e [Cópia fora do cluster](backup-dr.md#cópia-fora-do-cluster)). Todos aparecem em Alerting no Grafana e no Prometheus e passam pelo Alertmanager ([Roteamento de alertas](#roteamento-de-alertas)). Cada alerta do projeto leva a anotação `runbook_url`, que aponta para a seção dele em [`docs/runbooks`](runbooks) |
-| Logs | Alloy lê os logs de todos os pods pela API do Kubernetes e envia ao Loki com os labels `namespace`, `pod`, `container` e `app` |
+| Métricas da plataforma | Loki, Alloy e policy-controller (2 pods), por `ServiceMonitor` dos charts. A queda de qualquer um deles dispara o `TargetDown` do chart, que olha cada `job` e `namespace`: mais de 10% dos targets fora por 10 min. A NetworkPolicy deixa o Prometheus entrar no Alloy (12345) e no policy-controller (9090); o Loki já aceitava |
+| Alertas | 154 regras de alerta em 22/12/2026 (UTC), com o chart 94.5.0: 134 padrão do kube-prometheus-stack, como `KubePodCrashLooping` e `KubePersistentVolumeFillingUp`, com `runbook_url` para os runbooks do prometheus-operator; e 20 deste projeto, em `additionalPrometheusRulesMap`: a queima do orçamento de erro dos SLOs do prod ([SLOs](#slos)), `TasksApiNoReplicasAvailable`, `TasksApiTargetDown`, `TraefikMetricsDown`, `PodStuckCreateContainerError`, `AlloyNotDeliveringLogs` ([Logs](#logs-do-alloy-ao-loki)), `NamespaceAdmissionLabelMissing` ([Quebra de vidro](entrega.md#quebra-de-vidro)), `CertificateExpiringSoon` e `CertManagerMetricsAbsent` ([TLS](entrega.md#tls)), os três do Argo CD ([Argo CD](entrega.md#argo-cd)) e os cinco de backup ([Backup agendado](backup-dr.md#backup-agendado) e [Cópia fora do cluster](backup-dr.md#cópia-fora-do-cluster)). Todos aparecem em Alerting no Grafana e no Prometheus e passam pelo Alertmanager ([Roteamento de alertas](#roteamento-de-alertas)). Cada alerta do projeto leva a anotação `runbook_url`, que aponta para a seção dele em [`docs/runbooks`](runbooks) |
+| Logs | Alloy lê os logs de todos os pods pela API do Kubernetes e envia ao Loki com os labels `namespace`, `pod`, `container` e `app`. [Entrega ao Loki](#logs-do-alloy-ao-loki) |
+| Recursos | Grafana, os dois sidecars dele, prometheus-operator, kube-state-metrics e Alloy têm `requests` e limite de memória, sem limite de CPU ([ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)). [Valores](#recursos-dos-pods) |
 
 Consultas úteis no Explore:
 
@@ -47,7 +49,7 @@ A latência deixa de fora os 5xx, os 499 e os 429, que já contam contra a dispo
 
 O CI roda `promtool check rules` e `promtool test rules` com `tests/prometheus/tasks-api.test.yml`: 10% de 5xx no prod dispara os dois alertas de disponibilidade, 2% dispara só o lento, 0,2% não dispara, 100% de 5xx com 30 requisições por hora fica abaixo do piso aos 70 min e dispara os dois às 7 h, 50% de 5xx no dev não alerta, um terço das requisições acima de 300 ms dispara os dois de latência, 50% de 503 rápidos não escondem 10% de requisições lentas entre as outras, 20% de 499 dispara os dois de disponibilidade e nenhum de latência, 80% de 429 rápidos disparam o rápido de disponibilidade sem esconder 25% de respostas 200 lentas, e dez vezes mais 302 no router de redirecionamento não escondem 10% de 5xx nem 20% de requisições lentas. Três casos olham o tempo. Depois de 2 h a 20 req/s, os erros começam entre os minutos 120 e 121 e o alerta rápido sai no minuto 126, 6 min depois. Depois de 7 h a 20 req/s, com a janela de 6 h sem erros, a razão de 6 h fica em 1,9% e só o par de 1 h dispara, no minuto 427, 7 min depois do primeiro erro. E depois de 10 min de queda, ele some entre 25 e 35 min após a volta (o teste confere os dois limites), quando a janela de 30 min esvazia, mesmo com a razão de 1 h ainda em 17%. Para outras taxas de erro, a condição do par de 1 h fica verdadeira depois de `0,072 × 60 min ÷ taxa de erro` (4,3 min com tudo falhando, 43 min com 10%), mais o `for` de 2 min. `TraefikMetricsDown` dispara como `critical` 5 min depois que o Prometheus para de coletar o Traefik, porque sem essa coleta nenhum alerta de SLO dispara e os pods da API continuam prontos; o teste derruba o `up` do Traefik e confere o alerta. `TasksApiTargetDown` passou de `critical` para `warning`: ele indica perda de coleta da API, e a perda de tráfego já aparece nos alertas de SLO. O `loadtest/hpa.js` usa as mesmas metas como limites do k6 (`p(99)<300` e `rate<0.005` de falhas). O painel de 5xx do dashboard também lê as métricas de router.
 
-Os outros alertas têm testes em `tests/prometheus/homelab.test.yml`: ausência das métricas do Argo e do cert-manager por 15 min, Application fora de sync por 1 h ou degradada por 10 min (`Progressing` não conta), certificado com 19 dias de validade (com 25 não), backup sem sucesso há 26 h no namespace que já teve sucesso e no que nunca teve, job de backup falhado só nas 26 h depois do início e pod em `CreateContainerError` por 10 min. Tirar da regra o filtro de 26 h do job falhado, ou o `unless` do backup que nunca teve sucesso, faz o teste falhar.
+Os outros alertas têm testes em `tests/prometheus/homelab.test.yml`: ausência das métricas do Argo e do cert-manager por 15 min, Application fora de sync por 1 h ou degradada por 10 min (`Progressing` não conta), certificado com 19 dias de validade (com 25 não), backup sem sucesso há 26 h no namespace que já teve sucesso e no que nunca teve, job de backup falhado só nas 26 h depois do início e pod em `CreateContainerError` por 10 min. Tirar da regra o filtro de 26 h do job falhado, ou o `unless` do backup que nunca teve sucesso, faz o teste falhar. O `AlloyNotDeliveringLogs` tem três casos: com o contador de envio subindo não alerta; com o `up` em 1 e o contador parado desde o minuto 30, não alerta aos 38 e aos 45 min e alerta aos 55, e depois de o envio voltar no minuto 60 não alerta aos 70; sem a série, alerta aos 11 min e não aos 9.
 
 Medido em 14/12/2026:
 
@@ -71,6 +73,57 @@ Medido em 14/12/2026:
 
   Quem disparou foi o par de 6 h: a primeira queda ainda estava na janela de 6 h (razão de 5,6% às 14:55:30), e a de 30 min passou de 3% em 1,5 min. O par de 1 h chegou a 6,8% às 14:58:30, abaixo dos 7,2%, quando a API voltou. Então 4 min 24 s é o tempo para uma segunda queda dentro de 6 h. Numa primeira queda, com a janela de 6 h limpa, vale o caso do promtool com 7 h de tráfego: 7 min do primeiro erro ao `firing`, mais a coleta e o `group_wait` de 30 s até o receiver. Nos dois casos, o alerta da causa (`TasksApiNoReplicasAvailable`, `for: 2m`) chega antes do de SLO. O k6 contou 108.301 requisições, 5.745 delas fora de 2xx, todas na janela da queda.
 - A primeira tentativa desse teste usou as métricas de service do Traefik e não disparou nada, como descrito no começo desta seção.
+
+### Seletores contra séries reais
+
+O `promtool test rules` usa séries sintéticas, então uma regra ou um painel que consulta uma métrica ou um label que não existe passa no CI. Foi o que aconteceu com a primeira versão dos SLOs ([SLOs](#slos)). O passo `tests/signals/run.sh` do job `from-scratch` do workflow `bootstrap` cobre essa lacuna. Roda depois do smoke, com o cluster pronto e já com tráfego no dev e no prod, e faz três coisas:
+
+1. Lê todas as regras de alerta e de gravação dos arquivos YAML do repositório e todas as consultas dos dashboards em JSON, e pede ao Prometheus do cluster a árvore de cada expressão em `/api/v1/parse_query`. O endpoint é marcado como experimental na documentação, e a v3.16.0 já o tem. Os seletores saem dessa árvore, sem regex. Nos dashboards, `$__rate_interval` e as variáveis de template viram valores antes do parse: a variável `namespace` é expandida para `tasks-dev` e `tasks-prod`, e uma variável `multi`, `includeAll` ou de tipo não suportado falha o teste em vez de passar calada.
+2. Consulta cada seletor distinto com `count(seletor)` no Prometheus, e cada seletor de stream do painel de logs em `/loki/api/v1/series` no Loki. A saída de cada regra de gravação também conta como seletor. Quem não acha série é consultado de novo a cada 5 s por até 100 s (`SIGNALS_WAIT_SECONDS`), porque as regras de gravação e as séries de `rate` levam alguns minutos para nascer.
+3. Lista na falha o arquivo, a regra ou o painel, o seletor e um diagnóstico: métrica inexistente, ou o matcher que elimina as séries com os valores que o label tem.
+
+Só o seletor é avaliado, não a expressão inteira. `up{job="tasks-api"} == 0` precisa que a série `up` exista, e o teste não exige que o alerta esteja disparando.
+
+As exceções ficam em `EXEMPTIONS`, em `tests/signals/check.py`, cada uma com o motivo. Uma exceção com `label` ainda exige que a métrica exista com qualquer valor desse label. Há dois tipos. As de evento dependem de uma falha acontecer (um 5xx, um Job que falhou, um container preso): se a série aparece durante o bootstrap, o teste só registra `com série` no log, porque isso não é defeito de regra nem de painel. As estruturais descrevem um componente que o runner não tem: se os seletores passam a achar série, o teste falha, para a lista não envelhecer. Nos dois tipos, uma exceção que não corresponde mais a nenhum seletor do repositório falha o teste:
+
+| Seletor | Tipo | Motivo |
+| --- | --- | --- |
+| `flask_http_request_total` com `status=~"5.."` | evento | A série só nasce na primeira resposta 5xx; o painel usa `or vector(0)` |
+| `traefik_router_requests_total` com `code=~"5..\|499\|429"` | evento | Igual, para 5xx, 499 e 429 |
+| `tasks_api:slo_errors:ratio_rate5m` até `...1d` | evento | A razão divide a série de erros do Traefik, que não existe sem erro |
+| `argocd_app_info` com `sync_status!=` ou `health_status!~` | evento | Só existe com uma Application fora de sync ou degradada |
+| `kube_pod_container_status_waiting_reason` e a de init container, com `reason="CreateContainerError"` | evento | O kube-state-metrics só emite a série enquanto um container espera |
+| `kube_job_failed` com `condition="true"` | evento | O kube-state-metrics só emite a série de um Job que falhou |
+| `homelab_offsite_backup_newest_dump_timestamp_seconds` | estrutural | Gravada por `scripts/offsite-backup.sh` no notebook; o runner não faz a cópia |
+| `kube_horizontalpodautoscaler_status_current_replicas` e `..._desired_replicas` com `namespace="tasks-dev"` | estrutural | Só o overlay do prod tem HPA, então esses dois painéis do dashboard ficam vazios no dev |
+
+Medido em 22/12/2026 (UTC), no `bootstrap` do PR que adicionou o teste e num Prometheus local:
+
+- Na primeira execução, 50 consultas viraram 81 seletores distintos no Prometheus e 2 no Loki. Todos acharam série, menos os três do kube-state-metrics da tabela, que ainda não estavam na lista; o teste esperou os 100 s inteiros por eles e falhou com o diagnóstico `a métrica kube_job_failed não existe no Prometheus` ([run 50939596198](https://github.com/theunrealryan/homelab-k8s/actions/runs/50939596198)). Nenhuma regra ou painel estava quebrado.
+- Com as 9 exceções, o mesmo teste terminou em 26 s e o job `from-scratch` em 5 min 47 s ([run 50940940638](https://github.com/theunrealryan/homelab-k8s/actions/runs/50940940638)). No run seguinte, o passo levou 62 s, com 61 s de espera pelas últimas séries, e o job 6 min 42 s ([run 50942473842](https://github.com/theunrealryan/homelab-k8s/actions/runs/50942473842)).
+- Num branch descartável com três quebras de propósito (`service="tasks-api-v2"` num painel, `deploy=` no lugar de `deployment=` em `TasksApiNoReplicasAvailable` e `flask_http_requests_total` no painel de 5xx), o teste falhou com seis linhas, cada uma com arquivo, painel ou regra e seletor, como `o matcher service="tasks-api-v2" não acha série (valores existentes de service: tasks-api)` e `o matcher deploy="tasks-api" não acha série (nenhuma série tem o label deploy)` ([run 50941028327](https://github.com/theunrealryan/homelab-k8s/actions/runs/50941028327)). Uma das linhas é a exceção do `flask_http_request_total`, que ficou sem seletor porque a métrica foi renomeada.
+- Com um Prometheus descartável e a consulta de série forçada a achar tudo, as sete exceções de evento registraram `com série` e só falharam as duas estruturais e uma exceção de teste sem seletor.
+
+### Logs do Alloy ao Loki
+
+O `AlloyNotDeliveringLogs` dispara quando `sum(rate(loki_write_sent_entries_total{job="alloy"}[10m]))` fica em zero por 10 min, ou quando a série não existe (`or vector(0)`). O contador é o de entradas que o `loki.write` entregou ([documentação do componente](https://grafana.com/docs/alloy/v1.22/reference/components/loki/loki.write/)). Ele cobre o que o `TargetDown` não cobre: o Alloy de pé, com `up` em 1, que não entrega porque o Loki caiu ou porque ele não alcança a API do Kubernetes, e o Alloy sem nenhum target (Deployment em zero réplicas, ServiceMonitor removido), em que `up` some e o `TargetDown` não tem série para dividir. O Alloy que cai com o target ainda registrado dispara os dois, e o `KubePodNotReady` depois de 15 min.
+
+O `TargetDown` do chart (`100 * count(up == 0) / count(up) > 10` por `job`, `namespace` e `service`, `for: 10m`) cobre o Loki (`monitoring/loki`) e o policy-controller (`policy-controller-webhook-metrics`, dois targets: um fora dá 50%). Conferido com o `promtool test rules` sobre o `TargetDown` renderizado do chart 94.5.0, fora do CI: com `up` em 0 por 10 min no Loki, no Alloy e em um dos dois pods do policy-controller, os três alertas dispararam, com 100%, 100% e 50%.
+
+### Recursos dos pods
+
+Pico de memória e p95 de CPU em 3 dias, do Prometheus em 22/12/2026 (UTC), com os pods vivos de 160 a 175 h e 1 reinício cada. O request de memória fica perto do uso típico, e o limite de memória em cerca de 2 vezes o pico. Não há limite de CPU ([ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)).
+
+| Container | Pico de memória | CPU p95 | Request | Limite de memória |
+| --- | --- | --- | --- | --- |
+| `grafana` | 540 MiB | 22 m | 25m, 512 MiB | 1 GiB |
+| `grafana-sc-dashboard` | 98 MiB | 1,5 m | 10m, 96 MiB | 192 MiB |
+| `grafana-sc-datasources` | 86 MiB | 0,2 m | 10m, 96 MiB | 192 MiB |
+| `kube-prometheus-stack` (operator) | 48 MiB | 4,5 m | 10m, 64 MiB | 128 MiB |
+| `kube-state-metrics` | 36 MiB | 1,5 m | 10m, 48 MiB | 128 MiB |
+| `alloy` | 120 MiB | 8,9 m | 25m, 128 MiB | 256 MiB |
+
+Os seis somam 90m de CPU e 944 MiB de request, e 1,9 GiB de limite. Antes, os nós tinham 1.175m de CPU e 1.838 MiB de request alocados (`kubectl describe nodes`), e depois ficam com 1.265m e 2.782 MiB, contra 8 vCPUs e 15,6 GiB por nó no Docker Desktop de 16 GB. No runner `ubuntu-latest` de repositório público, que o job `from-scratch` usa, a [documentação do GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) dá 4 vCPUs e 16 GB. Os três nós do k3d são containers do mesmo host e anunciam a capacidade dele, como no Docker Desktop, então 1.265m de request cabem em 4 CPUs.
 
 ### Roteamento de alertas
 
