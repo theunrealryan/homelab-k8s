@@ -80,9 +80,41 @@ Queda do banco (`postgres-outage.sh`): com 5 iterações por segundo, o script c
 | 50948645207 | 2 s depois | 13,8 s | 8 de 496 | 0 | 6,62 s / 11,93 s |
 | 50949464424 | 2 s depois | 6,9 s | 3 de 571 | 0 | 127 ms / 6,04 s |
 
-Os tempos contam a partir do `kubectl delete pod`; a recuperação variou de 6,9 a 14,8 s em cinco rodadas. O limite de 45 s é 3 vezes o pior tempo medido (14,8 s). Na primeira rodada o timeout do cliente era de 5 s e 30 de 4.498 requisições estouraram sem resposta; nas outras o timeout é de 15 s e todas as requisições tiveram resposta. A API devolve o 503 só depois de o pool esperar até 5 s por uma conexão, e com 4 threads do gunicorn presas nessa espera as requisições seguintes ficam na fila, por isso a latência chega a 12 s. Nenhuma resposta foi 500 em nenhuma rodada.
+Os tempos contam a partir do `kubectl delete pod`; a recuperação variou de 6,9 a 14,8 s em cinco rodadas. O limite de 45 s é 3 vezes o pior tempo medido (14,8 s). Na primeira rodada o timeout do cliente era de 5 s e 30 de 4.498 requisições estouraram sem resposta; nas outras o timeout é de 15 s e todas as requisições tiveram resposta. Nessas rodadas a API devolvia o 503 só depois de o pool esperar até 5 s por uma conexão, e com 4 threads do gunicorn presas nessa espera as requisições seguintes ficavam na fila, por isso a latência chegava a 12 s. A seção [Falha rápida sem banco](#falha-rápida-sem-banco) mostra o resultado depois de reduzir essas esperas. Nenhuma resposta foi 500 em nenhuma rodada.
 
 O acréscimo no job `e2e` foi de 81 s: 3 min 17 s na run 50947777064 contra 1 min 56 s na `main` (run 50945931456), com 52 s do upgrade e 31 s da queda. Os dois testes não olham o caminho nem o valor das probes: usam o `/ready` pelo Traefik e o `restartCount` dos pods.
+
+## Falha rápida sem banco
+
+Quatro parâmetros em `app/tasks_api/store.py` limitam quanto uma thread espera pelo Postgres: `timeout=1` e `reconnect_timeout=1` no `ConnectionPool` (antes 5 s e o padrão de 300 s), `connect_timeout=2` e `tcp_user_timeout=5000` na conexão (antes ausentes). Pela documentação do `psycopg_pool` 3.3.4 e pelo código dele, depois de `reconnect_timeout` o pool chama `reconnect_failed()`, que por padrão não faz nada, e só tenta de novo quando chega outra requisição (ou `pool.check()`); com o padrão de 300 s as tentativas seguiam o backoff de 1, 3, 7 e 15 s depois da primeira falha. Na libpq, o `connect_timeout` dado na conexão prevalece sobre o `PGCONNECT_TIMEOUT` do ambiente, e o `tcp_user_timeout` é em milissegundos.
+
+Testes do `pytest` (`app/tests/test_database_outage.py` e `test_network_partition.py`), no job `app`. O primeiro põe um proxy TCP na frente do Postgres da fixture, fecha por 8 s e reabre. O segundo sobe um Postgres num container, conecta pelo IP dele e roda `docker network disconnect`, o que some com o par sem RST.
+
+| Medida | Antes | Depois |
+| --- | --- | --- |
+| `GET /tasks` com o banco fora até o 503 | 5,01 e 5,04 s (run 50954895790) | 1,03 s em 3 execuções locais em container Linux; o teste exige menos de 2 s e passa no CI |
+| `check()` volta a `True` depois de o banco voltar | 6,49 s (run 50954895790); 5,9 a 7,7 s em 4 execuções locais em container Linux | menos de 3 s, limite do teste, que passa no CI |
+| Chamada numa conexão cujo par sumiu sem RST | presa depois dos 8 s do limite do teste, nas duas execuções da run 50954895790 | 5,06 s (run 50957342006) |
+| Conexão a um destino mudo com `PGCONNECT_TIMEOUT=30` | 30,0 s | 2,0 s |
+
+Na primeira execução da run 50954895790 o teste de volta a `True` passou com a API antiga; na segunda e nas quatro locais falhou, então o resultado de antes nele varia com o momento em que cai a tentativa do backoff. Os outros três falharam nas duas execuções. Os testes somam cerca de 20 s ao passo do `pytest` do job `app` (14 s na `main`, 33 s com eles).
+
+E2e (`postgres-outage.sh`, 5 iterações por segundo, `kubectl delete pod postgres-0`). O script passou a registrar o instante em que o novo `postgres-0` fica Ready, lido por polling a cada 0,2 s (a precisão é de cerca de 0,4 s), a exigir o `/ready` em 200 até 6 s depois dele e a falhar o k6 com latência máxima de 5 s ou mais. A carga agora só para depois da recuperação mais 5 s, por isso a última coluna tem duração diferente.
+
+| Run | API | `/ready` em 200 depois do `postgres-0` Ready | `/ready` em 200 depois de apagar o pod | 503 | Latência p95 / máxima | 500 e reinícios |
+| --- | --- | --- | --- | --- | --- | --- |
+| 50955713675 | antes | 7,18 s (acima do limite de 6 s) | 13,83 s | 8 de 496 | 6,61 s / 11,92 s | 0 e 0 |
+| 50956451900 | depois | 3,13 s | 10,17 s | 30 de 510 | 2,17 s / 4,08 s | 0 e 0 |
+| 50957342006 | depois | 3,52 s | 10,13 s | 30 de 510 | 2,16 s / 4,07 s | 0 e 0 |
+| 50958083052 | depois | 3,24 s | 9,47 s | 30 de 330 | 2,70 s / 4,09 s | 0 e 0 |
+| 50958946129, 1ª tentativa | depois | 1,45 s | 10,19 s | 30 de 334 | 2,72 s / 3,93 s | 0 e 0 |
+| 50958946129, 2ª tentativa | depois | 3,41 s | 10,90 s | 31 de 331 | 2,78 s / 4,04 s | 0 e 0 |
+
+Na primeira tentativa da run 50958946129 o passo da queda do banco passou e o seguinte, `tests/ingress/worker-connections.sh`, falhou: contou 2.095 conexões no Traefik antes do smoke e 2.102 depois, contra as 2.102 esperadas. O `e2e` foi reexecutado e passou.
+
+A run de antes usou o script novo contra a API antiga, num PR descartado, porque o `app` fica vermelho com a API antiga e o `e2e` depende dele. O `loadtest/ci.js` em todas as runs de depois terminou com `http_req_failed` em 0,00%, sem nenhum 503.
+
+O `/ready` volta a 200 em 1,4 a 3,5 s depois do Ready do `postgres-0`: com o pod fora do Service, a única requisição que chega ao pool é a da readiness, de 5 em 5 s, e o tempo medido cabe nesse período. A latência máxima de até 4,1 s deixa 0,9 s de folga até o limite de 5 s. Os 503 passaram de 8 para 30 ou 31: cada um sai em cerca de 1 s em vez de esperar na fila, e a API segue no Service até a readiness falhar 3 vezes seguidas.
 
 ## HPA sob carga
 
@@ -207,10 +239,10 @@ Os 86 s passam dos 60 s do `failureThreshold` (6 falhas a cada 10 s); a diferen�
 
 A sonda na porta `metrics` não percebe todas as threads do worker presas com o processo vivo: o servidor de métricas do `wsgi.py` roda em thread própria e responde `200` mesmo com as quatro threads de requisição ocupadas. Pelo código, o que cobre esse caso hoje:
 
-- `statement_timeout=5000` e `timeout=5` do pool em `app/tasks_api/store.py` limitam a espera de uma thread no banco; o `/ready` usa `pool.connection(timeout=2)` e devolve 503, e a readiness tira o pod do Service depois de 3 falhas seguidas (período de 5 s).
+- `statement_timeout=5000` e `timeout=1` do pool em `app/tasks_api/store.py` limitam a espera de uma thread no banco; o `/ready` usa `pool.connection(timeout=2)` e devolve 503, e a readiness tira o pod do Service depois de 3 falhas seguidas (período de 5 s).
 - O `timeout` de 30 s do gunicorn não mata um worker de threads presas: no gunicorn 27.0.1 do dev, o `notify()` do worker `gthread` é chamado só no laço da thread principal (`workers/gthread.py`, linhas 417 e 446).
 - O `TasksApiNoReplicasAvailable` dispara com menos de 1 réplica disponível por 2 min, e os alertas de queima de orçamento (`TasksApiAvailabilityBudgetBurnFast` e `TasksApiLatencyBudgetBurnFast`) pelo que o Traefik vê. O `TasksApiTargetDown` não dispara com threads presas, porque a coleta da porta `metrics` continua respondendo.
-- O `conninfo` do pool não define `tcp_user_timeout`; só há `keepalives_idle=30`, `keepalives_interval=5` e `keepalives_count=3`. Se uma thread ficar presa numa conexão com o Postgres perdida com dados sem confirmação, o tempo até ela soltar não foi medido.
+- Uma conexão com o Postgres perdida sem RST, com dados sem confirmação, solta a thread em 5,06 s pelo `tcp_user_timeout=5000` (medido no CI, na seção [Falha rápida sem banco](#falha-rápida-sem-banco)). O `tcp_user_timeout` só vale para dados enviados e não confirmados; a espera por uma resposta já confirmada fica com os `keepalives` (`keepalives_idle=30`, `keepalives_interval=5` e `keepalives_count=3`).
 
 ## O que mudou em relação ao Swarm
 
