@@ -124,7 +124,7 @@ def test_migrate_retries_while_postgres_refuses_connections(empty_db, monkeypatc
     with caplog.at_level(logging.WARNING, logger=migrate_module.__name__):
         assert migrate(empty_db) == ALL_MIGRATIONS
     assert len(calls) == 3
-    warnings = [record.getMessage() for record in caplog.records]
+    warnings = [record.getMessage() for record in caplog.records if record.name == migrate_module.__name__]
     assert len(warnings) == 2
     assert all("refused" in warning for warning in warnings)
 
@@ -137,7 +137,7 @@ def test_migrate_gives_up_when_postgres_keeps_refusing(monkeypatch, caplog):
         pytest.raises(psycopg.OperationalError, match="refused"),
     ):
         migrate(f"host=127.0.0.1 port={free_port()}")
-    assert len(caplog.records) == 2
+    assert sum(record.name == migrate_module.__name__ for record in caplog.records) == 2
 
 
 def test_ready_follows_schema_version(empty_db):
