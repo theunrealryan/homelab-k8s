@@ -34,6 +34,7 @@ target_conf=
 
 mkdir -p "$pgdata"
 cp -a "$best/." "$pgdata/"
+chmod 0700 "$pgdata"
 cat >>"$pgdata/postgresql.conf" <<CONF
 listen_addresses = ''
 unix_socket_directories = '/tmp'
