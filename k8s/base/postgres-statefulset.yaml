@@ -42,17 +42,17 @@ spec:
                   key: password
           startupProbe:
             exec:
-              command: ["pg_isready", "-U", "tasks", "-d", "tasks"]
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "tasks", "-d", "tasks"]
             periodSeconds: 5
             failureThreshold: 60
           readinessProbe:
             exec:
-              command: ["pg_isready", "-U", "tasks", "-d", "tasks"]
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "tasks", "-d", "tasks"]
             periodSeconds: 5
             timeoutSeconds: 3
           livenessProbe:
             exec:
-              command: ["pg_isready", "-U", "tasks", "-d", "tasks"]
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "tasks", "-d", "tasks"]
             periodSeconds: 10
             timeoutSeconds: 5
           resources:
