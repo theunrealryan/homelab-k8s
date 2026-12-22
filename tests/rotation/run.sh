@@ -14,6 +14,8 @@ port=8443
 orders="${ROTATE_ORDERS:-documented}"
 budget_s="${ROTATE_BUDGET_S:-90}"
 max_gap_ms="${ROTATE_MAX_GAP_MS:-0}"
+writers="${ROTATE_WRITERS:-3}"
+pause="${ROTATE_PAUSE:-0.2}"
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 tf=(terraform "-chdir=$repo/infra/terraform")
 work=$(mktemp -d)
@@ -64,16 +66,16 @@ write_loop() {
     id=-
     if [ "$c" = 201 ]; then id=$(jq -r .id "$work/body$w"); fi
     echo "$t ${c:-000} $id" >>"$work/write$w.log"
-    sleep 0.2
+    sleep "$pause"
   done
 }
 
 load_on() {
   : >"$work/run"
   : >"$work/ready.log"
-  for w in 1 2 3; do : >"$work/write$w.log"; done
+  for w in $(seq 1 "$writers"); do : >"$work/write$w.log"; done
   probe_loop &
-  for w in 1 2 3; do write_loop "$w" & done
+  for w in $(seq 1 "$writers"); do write_loop "$w" & done
 }
 load_off() {
   rm -f "$work/run"
@@ -120,18 +122,19 @@ rotate_once() {
 
   load_on
   sleep 3
-  local t_tf t_role t_restart t_done
+  local t_tf t_tf_done t_role t_role_done t_restart t_done
   t_tf=$(now_ms)
   terraform_rotate "$revs"
+  t_tf_done=$(now_ms)
   case "$order" in
     documented)
-      t_role=$(now_ms); apply_role
+      t_role=$(now_ms); apply_role; t_role_done=$(now_ms)
       t_restart=$(now_ms); restart_api; wait_api
       ;;
     restart-first)
       t_restart=$(now_ms); restart_api
       sleep 8
-      t_role=$(now_ms); apply_role
+      t_role=$(now_ms); apply_role; t_role_done=$(now_ms)
       wait_api
       ;;
     *) fail "ordem desconhecida: $order" ;;
@@ -140,7 +143,7 @@ rotate_once() {
   sleep 3
   load_off
 
-  echo "linha do tempo (s desde o início do ensaio): terraform +$(rel "$t_tf"), ALTER ROLE +$(rel "$t_role"), restart +$(rel "$t_restart"), rollout pronto +$(rel "$t_done")"
+  echo "linha do tempo em s desde o início do ensaio: terraform +$(rel "$t_tf")..+$(rel "$t_tf_done"), app-role +$(rel "$t_role")..+$(rel "$t_role_done"), restart +$(rel "$t_restart"), rollout pronto +$(rel "$t_done")"
 
   login_ok "$(secret_pw)" || fail "a senha nova do Secret não conectou como tasks_app ($(login_error))"
   echo "senha nova do Secret: conecta como tasks_app"
@@ -175,7 +178,7 @@ rotate_once() {
   cat "$work"/write*.log | sort -n >"$work/writes.log"
   read -r wn wg < <(gap "$work/writes.log" 201)
   echo "GET /ready a cada 100 ms: $(wc -l <"$work/ready.log") respostas, $rn falhas, maior janela contínua de falha $rg ms"
-  echo "POST /tasks, 3 clientes a cada 200 ms: $(wc -l <"$work/writes.log") pedidos, $wn falhas, maior janela contínua de falha $wg ms"
+  echo "POST /tasks, $writers clientes com pausa de ${pause}s: $(wc -l <"$work/writes.log") pedidos, $wn falhas, maior janela contínua de falha $wg ms"
   if [ "$max_gap_ms" -gt 0 ] && [ "$rg" -gt "$max_gap_ms" ]; then
     fail "a API ficou $rg ms sem responder em /ready, limite $max_gap_ms ms"
   fi

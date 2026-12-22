@@ -80,6 +80,8 @@ jobs:
         env:
           ROTATE_ORDERS: documented restart-first
           ROTATE_BUDGET_S: "600"
+          ROTATE_WRITERS: "8"
+          ROTATE_PAUSE: "0.02"
         run: bash tests/rotation/run.sh
       - name: Cluster state on failure
         if: failure()
