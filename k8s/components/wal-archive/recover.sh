@@ -13,19 +13,28 @@ trap 'stop=1' TERM INT
 best=
 for d in "$root"/base/*; do
   [ -d "$d" ] || continue
-  if [ $(($(stamp_epoch "${d##*/}") + 2)) -le "$target_epoch" ]; then
+  if [ "$target" = latest ] || [ $(($(stamp_epoch "${d##*/}") + 2)) -le "$target_epoch" ]; then
     best=$d
   fi
 done
 if [ -z "$best" ]; then
-  echo "nenhuma base verificada termina antes de $target" >&2
+  echo "nenhuma base verificada em $root termina antes de $target" >&2
+  echo "identificadores no arquivo (use SYSID=<identificador>):" >&2
+  for d in /wal-archive/*; do
+    [ -d "$d" ] || continue
+    echo "  ${d##*/}: base mais recente '$(ls -1 "$d/base" 2>/dev/null | tail -n 1)'" >&2
+  done
   exit 1
 fi
 echo "base ${best##*/}"
 echo "${best##*/}" >/tmp/base
 
+target_conf=
+[ "$target" = latest ] || target_conf="recovery_target_time = '$target'"
+
 mkdir -p "$pgdata"
 cp -a "$best/." "$pgdata/"
+chmod 0700 "$pgdata"
 cat >>"$pgdata/postgresql.conf" <<CONF
 listen_addresses = ''
 unix_socket_directories = '/tmp'
@@ -33,7 +42,7 @@ archive_mode = off
 shared_buffers = 32MB
 fsync = off
 restore_command = 'test -f $root/wal/%f.gz && gzip -dc $root/wal/%f.gz > "%p"'
-recovery_target_time = '$target'
+$target_conf
 recovery_target_action = 'promote'
 CONF
 touch "$pgdata/recovery.signal"

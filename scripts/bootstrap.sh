@@ -57,6 +57,11 @@ if [ "$fresh" != 1 ] || [ "$pvc_created" -lt "$start" ]; then
   echo "recusado: o PVC data-postgres-0 só é apagado num cluster que este script acabou de criar" >&2
   exit 1
 fi
+old_sysid=$(psql_dev "select system_identifier from pg_control_system()")
+for _ in $(seq 1 60); do
+  kubectl exec postgres-0 -c wal-archiver -n tasks-dev --context "$ctx" -- sh -c "ls /wal-archive/$old_sysid/base | grep -q '^2'" 2>/dev/null && break
+  sleep 2
+done
 kubectl scale statefulset/postgres --replicas=0 -n tasks-dev --context "$ctx"
 kubectl wait --for=delete pod/postgres-0 -n tasks-dev --context "$ctx" --timeout=120s
 kubectl delete pvc data-postgres-0 -n tasks-dev --context "$ctx" --timeout=120s
@@ -92,7 +97,7 @@ fi
 bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost "$work/ca.crt"
 
 step "pitr no dev"
-bash tests/pitr/check.sh tasks-dev "$ctx"
+OLD_COUNT="$before" bash tests/pitr/check.sh tasks-dev "$ctx"
 
 step "prod sync em $revision"
 bash scripts/prod-preflight.sh "$revision" "$ctx"

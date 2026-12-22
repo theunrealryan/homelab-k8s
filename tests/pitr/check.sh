@@ -80,4 +80,14 @@ echo "falhas do archive_command: $failed_before antes, $failed_after depois"
 [ "$at_t2" = "$count2" ] || { echo "recuperação até depois do DELETE devolveu $at_t2, esperado $count2" >&2; exit 1; }
 [ "$count2" = "$count0" ] || { echo "o DELETE não devolveu a tabela a $count0 tarefas" >&2; exit 1; }
 [ "$failed_after" = "$failed_before" ] || { echo "o archive_command falhou durante o teste" >&2; exit 1; }
+if [ -n "${OLD_COUNT:-}" ]; then
+  start=$(date +%s)
+  old=$(kubectl exec -n "$ns" postgres-0 -c wal-archiver --context "$ctx" -- ls /wal-archive | grep -v -x -e "$sysid" -e 'lost+found' | head -n 1 || true)
+  [ -n "$old" ] || { echo "o arquivo não tem o identificador do banco anterior ao volume novo" >&2; exit 1; }
+  at_old=$(SYSID="$old" bash "$root/scripts/pitr-restore.sh" "$ns" latest "$ctx")
+  wrong=$(SYSID=1 bash "$root/scripts/pitr-restore.sh" "$ns" latest "$ctx" 2>&1 || true)
+  echo "tarefas recuperadas do arquivo do volume perdido ($old): $at_old (esperado $OLD_COUNT) em $(($(date +%s) - start)) s"
+  [ "$at_old" = "$OLD_COUNT" ] || { echo "o arquivo do volume perdido devolveu $at_old, esperado $OLD_COUNT" >&2; exit 1; }
+  grep -q -F "$old" <<<"$wrong" || { echo "SYSID errado não listou os identificadores do arquivo" >&2; exit 1; }
+fi
 echo "PITR ok"

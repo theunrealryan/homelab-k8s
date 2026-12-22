@@ -180,6 +180,8 @@ jobs:
         run: bash tests/argocd-health/run.sh
       - name: Backup and restore scripts stop on a stale replica count and a missing Terraform state
         run: bash tests/backup/run.sh
+      - name: The WAL archiver keeps other clusters' archives, counts only its own against the budget and never drops a base before the new one is verified
+        run: bash tests/pitr/walctl.sh
       - name: Render and validate overlays
         run: |
           set -o pipefail

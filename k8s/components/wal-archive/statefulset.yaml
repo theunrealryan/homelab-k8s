@@ -41,7 +41,7 @@ spec:
               value: "24"
             - name: BASE_KEEP
               value: "2"
-            - name: ARCHIVE_BUDGET_MB
+            - name: ARCHIVE_CAPACITY_MB
               value: "1536"
           resources:
             requests:
