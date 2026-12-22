@@ -121,3 +121,63 @@ kubectl scale statefulset postgres -n tasks-prod --replicas=1 --context k3d-home
 kubectl rollout status statefulset/postgres -n tasks-prod --context k3d-homelab
 bash scripts/prod-preflight.sh <REVISÃO> k3d-homelab data-postgres-0,postgres-backups
 ```
+
+## Recuperar o dev para um instante (PITR)
+
+Só o `tasks-dev` arquiva WAL ([ADR 0020](../adr/0020-arquivamento-de-wal-e-pitr-no-dev.md)). Serve para erro lógico, como um `DELETE` sem `WHERE`, quando o dump das 21h já não tem os dados. Não serve para perda do notebook: o arquivo fica no mesmo disco do banco.
+
+1. Escolha o instante com o relógio do banco, não o do Windows. O Docker Desktop roda numa VM, e o relógio dela pode divergir do host:
+
+   ```bash
+   kubectl exec postgres-0 -c postgres -n tasks-dev --context k3d-homelab -- psql -U postgres -d tasks -XAtc 'select now()'
+   ```
+
+   O instante precisa ter fuso (`2026-12-21 22:30:00.123456+00`) e vir antes do erro. A janela vai da base mais antiga guardada até o último segmento arquivado.
+2. A recuperação só para num instante se o arquivo tiver um commit depois dele. Para pedir um instante recente, force o commit e a troca de segmento no banco em uso e espere o arquivamento (até 60 s sem a troca; com ela, segundos):
+
+   ```bash
+   kubectl exec postgres-0 -c postgres -n tasks-dev --context k3d-homelab -- psql -U postgres -d tasks -XAtc 'select pg_current_xact_id()' -c 'select pg_switch_wal()'
+   ```
+
+3. Suba o Postgres temporário e veja a contagem de tarefas naquele instante. O banco em uso não é tocado; o pod `postgres-pitr` roda sem rede, lê o arquivo em modo somente leitura e some ao fim:
+
+   ```bash
+   bash scripts/pitr-restore.sh tasks-dev "<INSTANTE>"
+   ```
+
+   Repita com outros instantes até a contagem bater com o que se espera.
+4. A troca do banco em uso é manual. Guarde o estado atual, gere o dump do instante certo e aplique com o `restore.sh`, que para a API, restaura em transação e repõe as permissões:
+
+   ```bash
+   kubectl create job pitr-antes-da-troca --from=cronjob/postgres-backup -n tasks-dev --context k3d-homelab
+   DUMP=backups/tasks-dev-pitr.dump bash scripts/pitr-restore.sh tasks-dev "<INSTANTE>"
+   bash scripts/restore.sh tasks-dev backups/tasks-dev-pitr.dump
+   ```
+
+   O que foi gravado depois do instante se perde. O dump do job fica em `postgres-backups` e permite desfazer a troca.
+
+Erros do `pitr-restore.sh`:
+
+| Mensagem | Causa | O que fazer |
+| --- | --- | --- |
+| `nenhuma base verificada termina antes de <instante>` | O instante é anterior à base mais antiga guardada (2 bases, uma a cada 24 h) | Usar um dump de `postgres-backups` |
+| `recovery ended before configured recovery target was reached` | Nenhum commit arquivado depois do instante | Passo 2 e repetir |
+| `o pod postgres-pitr já existe` | Execução anterior interrompida ou `KEEP=1` | `kubectl delete pod postgres-pitr -n tasks-dev --context k3d-homelab` |
+
+## Arquivamento de WAL falhando ou cheio (dev)
+
+O `archive_command` que falha deixa o `pg_wal` do banco crescer, no volume de dados de 1 Gi, até o Postgres parar com `PANIC`; com escrita a cada minuto são cerca de 64 min. Não há alerta: o repositório não tem `postgres_exporter`, então a verificação é manual. O contêiner `wal-archiver` registra `ERRO archive_command está falhando` e `ERRO arquivo acima do orçamento` no log, que o Alloy envia ao Loki como o dos outros pods (label `container="wal-archiver"`):
+
+```bash
+kubectl logs postgres-0 -c wal-archiver -n tasks-dev --context k3d-homelab --tail=20
+kubectl exec postgres-0 -c postgres -n tasks-dev --context k3d-homelab -- psql -U postgres -XAtc 'select archived_count, failed_count, last_failed_time, last_archived_time from pg_stat_archiver'
+kubectl exec postgres-0 -c postgres -n tasks-dev --context k3d-homelab -- sh -c 'ls /var/lib/postgresql/18/docker/pg_wal | wc -l; du -sk /wal-archive'
+```
+
+| Sintoma | Causa | O que fazer |
+| --- | --- | --- |
+| `last_failed_time` maior que `last_archived_time` e o log do `postgres` com o erro do `gzip` ou do `sync` (`No space left on device`, por exemplo) | O disco do nó encheu. O `local-path` não aplica o tamanho do PVC, então o limite real é o do nó | Liberar espaço no nó; o PostgreSQL tenta de novo sozinho |
+| `ERRO arquivo acima do orçamento com uma base só` | Uma base e o WAL desde ela passam de `ARCHIVE_BUDGET_MB` | O arquivador faz uma base nova na próxima rodada e descarta o que ficou para trás; se repetir, subir o orçamento e o PVC |
+| `failed_count` sobe, o log do `postgres` só diz `archive command failed with exit code 1` e o disco tem espaço | O segmento já existe no arquivo com outro conteúdo (o `archive.sh` não sobrescreve). Acontece se dois bancos usam o mesmo `system_identifier`, por exemplo um volume de dados restaurado de uma cópia física antiga | Mover o diretório `/wal-archive/<ID>` do identificador e deixar o arquivador fazer outra base |
+
+Para pausar o arquivamento de propósito, o PostgreSQL aceita `archive_command` vazio, mas o `pg_wal` passa a crescer: faça só por minutos.

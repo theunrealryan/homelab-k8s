@@ -1,0 +1,89 @@
+# 0020. Arquivamento de WAL e recuperação para um instante no dev
+
+Status: Aceita
+
+Data: 2026-12-21
+
+## Contexto
+
+O backup é um `pg_dump` por dia, às 21h ([ADR 0011](0011-backup-agendado-com-restore-verificado.md)), então o RPO é de 24 h. Um `DELETE` errado às 20h perde o dia inteiro: o dump mais novo é o da noite anterior. O Postgres consegue voltar a um instante qualquer se guardar o WAL e uma cópia física de partida (PITR).
+
+A mudança entra só no dev. O prod passa pelo dev antes ([ADR 0003](0003-dev-e-prod-no-mesmo-cluster.md)), e `k8s/base` e o overlay do prod não mudam: o `kubectl kustomize k8s/overlays/prod` rendeu 776 linhas com o mesmo sha256 (`ad724a24…`) na `origin/main` e na branch.
+
+## Decisão
+
+Um componente Kustomize, `k8s/components/wal-archive/`, incluído só por `k8s/overlays/dev`.
+
+- O StatefulSet ganha `archive_mode=on`, `archive_timeout=60` e `archive_command=sh /wal-scripts/archive.sh %p %f`, por `args` do contêiner. O `archive_mode` só muda com o servidor reiniciando.
+- O `archive.sh` comprime o segmento com `gzip`, grava num arquivo temporário do mesmo diretório, faz `sync` do arquivo, cria o nome final com `ln` (que falha se ele existir) e faz `sync` do diretório. Se o segmento já está arquivado com o mesmo conteúdo, sai com 0, como a [documentação](https://www.postgresql.org/docs/18/continuous-archiving.html) manda fazer depois de uma queda entre o arquivamento e o registro dele. Se o conteúdo difere, sai com 1 e nunca sobrescreve.
+- O arquivo fica no PVC `postgres-wal-archive` (2 Gi, com `Prune=false,Delete=false` como o `postgres-backups`), separado do `data-postgres-0`, em `/wal-archive/<system_identifier>/wal` e `…/base`. O identificador no caminho impede que um volume de dados recriado, que recomeça no segmento `000000010000000000000001`, colida com o WAL do banco anterior. O diretório de um identificador antigo só é apagado quando nenhum arquivo dele foi gravado nos últimos 7 dias.
+- Um contêiner `wal-archiver` no mesmo pod roda `walctl.sh` a cada 60 s: faz um `pg_basebackup` em formato plain (`-Xs -c fast`) quando não há base ou a mais nova passa de 24 h, confere com `pg_verifybackup` e só então dá o nome final (`AAAAMMDDTHHMMSSZ`). Guarda 2 bases. Apaga só o WAL de nome menor que o segmento inicial do `backup_label` da base mais antiga guardada. Registra `ERRO` no log se o `pg_stat_archiver` mostra uma falha mais nova que o último sucesso. Cada rodada roda num subshell, para que um erro de expansão não derrube o contêiner e deixe o pod `NotReady`; o estado entre rodadas fica em `/tmp`.
+- A autenticação é o socket Unix do próprio pod, compartilhado com o `wal-archiver` pelo `emptyDir` `run`. O `pg_hba.conf` da imagem tem `local replication all trust`, então não há papel novo, Secret novo, linha nova no `pg_hba.conf` nem NetworkPolicy nova. O `wal-archiver` conecta como `postgres` por esse socket, e a fronteira de confiança é o pod: o contêiner `postgres` já aceita qualquer papel por esse socket sem senha ([ADR 0007](0007-senhas-do-postgres-pelo-terraform-write-only.md)), então um papel `REPLICATION` não isolaria nada.
+- `scripts/pitr-restore.sh <namespace> <instante>` cria o pod `postgres-pitr` com a mesma imagem do StatefulSet. O pod não tem rede (cai na `default-deny`), monta o arquivo em modo somente leitura, copia a base mais nova que termina antes do instante para um `emptyDir`, recupera com `recovery_target_time` e `archive_mode=off`, mostra `count(*)` de `tasks` e é apagado. `DUMP=<arquivo>` grava um `pg_dump` do banco recuperado, e `KEEP=1` mantém o pod. A troca do banco em uso é manual e usa o `restore.sh` ([runbook](../runbooks/backup.md#recuperar-o-dev-para-um-instante-pitr)).
+- O instante vem do `now()` do banco, com fuso. O script recusa instante sem fuso e normaliza o valor pelo próprio banco. O relógio do Windows não entra: o Docker Desktop roda numa VM e o relógio dela pode divergir.
+
+### archive_timeout
+
+O `archive_timeout=60` fecha um segmento 60 s depois da última troca, se houve atividade. A [documentação](https://www.postgresql.org/docs/18/runtime-config-wal.html) diz que valores de um minuto ou por aí costumam ser razoáveis. O que ainda não saiu do `pg_wal` para o arquivo é, no máximo, o que foi gravado nos últimos 60 s mais o tempo de comprimir e gravar o segmento: o RPO é de 61 s, para quem perde o volume de dados e mantém o arquivo. Medido no CI (run 50948423960), sem forçar a troca: 58,7 s entre o commit e o segmento arquivado.
+
+O custo de encurtar é o segmento forçado, que tem 16 MiB mesmo quase vazio. Medido com a imagem do repositório: um segmento de 16 MiB de zeros vira 16.303 bytes com `gzip` no nível padrão, e os segmentos quase vazios do teste ficaram em 16,4 a 22,6 KB. O nível 1 deu 73.204 bytes, pior que o padrão. Com atividade em todo minuto, são 1.440 segmentos por dia, 22,7 MiB. Com 10 s seriam 8.640 e 136 MiB por dia, para uma janela que o cenário de erro lógico não pede.
+
+### Disco
+
+Medido no Docker, com a imagem do repositório: a base de um banco recém-criado ocupa 47.876 KiB (46,8 MiB, 16 MiB deles de `pg_wal`). 100 mil linhas de `tasks` geraram 19.788.184 bytes de WAL (198 bytes por linha) e 6,06 MB depois do `gzip` (61 bytes por linha, razão de 0,31).
+
+O pico do arquivo, logo antes de a base nova entrar e a mais velha sair, é `2 bases + 2 dias de WAL`:
+
+| Linhas gravadas por dia | WAL comprimido por dia | Pico do arquivo |
+| --- | --- | --- |
+| 1 mil | 22,7 MiB (só os segmentos forçados) | 139 MiB |
+| 100 mil | 28,5 MiB | 151 MiB |
+| 1 milhão | 80,9 MiB | 255 MiB |
+| 10 milhões (116 por segundo, o dia todo) | 604 MiB | 1.302 MiB |
+
+A conta usa a base de 47 MiB, 22,7 MiB de segmentos forçados por dia e 61 bytes por linha. O orçamento de 1.536 MiB (`ARCHIVE_BUDGET_MB`, 75% do PVC) comporta até 12 milhões de linhas por dia. O teto físico é maior: um segmento cheio e incompressível a cada minuto seria 22,5 GiB por dia, a partir de 273 KiB/s sustentados, e nenhum PVC de 2 Gi aguenta isso por capacidade.
+
+O `local-path` não aplica o tamanho do PVC: o volume é um diretório do nó, e `df` mostra o disco do nó. Por isso o limite é do próprio `walctl.sh`, que mede o diretório com `du` a cada 60 s e, acima do orçamento, descarta a base mais antiga e o WAL que só ela precisava, até sobrar uma. Se uma base e o WAL desde ela já passam do orçamento, ele registra `ERRO` e faz uma base nova na rodada seguinte (no mínimo 1 h depois da anterior), o que permite apagar o WAL anterior. O estouro possível entre duas medições é 60 s de escrita: a folga de 512 MiB cobre até 8,5 MiB/s de WAL comprimido. No Docker, com o orçamento de 1.536 MiB e 3 bases de 47 MiB, o `walctl.sh` manteve as 2 mais novas e apagou os segmentos anteriores ao inicial da mais antiga. Com 2 bases e orçamento de 40 MiB, derrubou o arquivo para 1 base e registrou o `ERRO`.
+
+Antes de cada base nova, ele descarta a mais antiga se a base não couber no orçamento. Se o `archive_command` falha mesmo assim (disco do nó cheio ou segmento já arquivado com outro conteúdo, por exemplo), o `pg_wal` cresce no volume de dados de 1 Gi até o `PANIC`: com escrita a cada minuto, cada segmento forçado ocupa 16 MiB e o volume dura cerca de 64 min. O `wal-archiver` registra `ERRO archive_command está falhando`, e o [runbook](../runbooks/backup.md#arquivamento-de-wal-falhando-ou-cheio-dev) traz as consultas. O repositório não tem `postgres_exporter`, então não há métrica nem alerta novos; o `pg_stat_archiver` fica à mão no banco.
+
+### Quota do dev
+
+Somando o `wal-archiver` (requests 20m e 64Mi, limits 250m e 128Mi) e o pod `postgres-pitr` (requests 100m e 128Mi, limits 500m e 512Mi), com o Postgres, a API e o job de backup no ar ao mesmo tempo:
+
+| Recurso | Uso | Quota |
+| --- | --- | --- |
+| `requests.cpu` | 320m | 1 |
+| `requests.memory` | 512Mi | 1Gi |
+| `limits.cpu` | 3,75 | 4 |
+| `limits.memory` | 1.920Mi | 3Gi |
+| `pods` | 4 | 8 |
+
+O `limits.cpu` é o que aperta: a `LimitRange` do dev dá 1 CPU de limite a quem não declara, e os dois pods novos declaram limites menores por isso. Um rollout da API soma o pod extra do `maxSurge` (mais 1 CPU): com o job de backup no ar, o pico passa de 4,0 (antes) para 4,25, e com o `postgres-pitr` também, para 4,75. A quota recusa o pod novo da API até um dos dois terminar, e o ReplicaSet tenta de novo. A janela é o minuto do backup às 21h. A quota não foi alterada.
+
+## Alternativas
+
+| Opção | Por que não |
+| --- | --- |
+| `CronJob` de base backup com papel `REPLICATION` e senha | O `pg_hba.conf` da imagem só tem `replication` para socket e loopback. No Docker, um `pg_basebackup` de outro contêiner com a senha certa recebeu `no pg_hba.conf entry for replication connection`, embora o `psql` com a mesma senha entrasse. Pediria `hba_file` próprio, um Secret novo no Terraform, uma regra de NetworkPolicy do job ao Postgres e um papel criado fora do initdb, para dar a um job o que o socket do pod já dá |
+| pgBackRest, WAL-G ou Barman | Outra ferramenta para entrar na imagem atestada ([ADR 0016](0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)), com configuração própria. `pg_basebackup`, `pg_verifybackup` e três scripts de shell cobrem o dev |
+| Operador (CloudNativePG) | A [ADR 0002](0002-postgres-em-statefulset-sem-operador.md) reserva o operador para réplica e failover |
+| Base em tar com `gzip` | O `pg_verifybackup` só confere o WAL de backups plain; em tar exige `--no-parse-wal`. A base plain fica 47 MiB, e a compressão não ajuda no pior caso (dados já incompressíveis) |
+| `pg_dump` mais vezes por dia | Reduz o RPO, mas não restaura a um instante e o custo cresce com o tamanho do banco |
+
+## Consequências
+
+- O `kubectl apply -k k8s/overlays/dev` reinicia o `postgres-0`: o template do StatefulSet muda e o `archive_mode` só vale depois de reiniciar. A API não muda e não reinicia; a readiness dela cai enquanto o banco volta. Como referência, a troca da imagem do Postgres ([ADR 0016](0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)) deixou o dev 27,9 s com sondas falhando. O apply cria o PVC e o ConfigMap `postgres-wal-archive`, e o primeiro base backup (47 MiB) sai na primeira rodada do `wal-archiver` depois que o banco aceita TCP.
+- Mudar qualquer script do componente muda o hash do ConfigMap e reinicia o `postgres-0`, como acontece com o ConfigMap `postgres-initdb`.
+- A janela de recuperação vai da base mais antiga guardada (24 a 48 h) até o último segmento arquivado. Um instante anterior à base mais antiga recusa a recuperação; o dump diário continua cobrindo o resto.
+- Um instante depois do último commit arquivado também falha, com `recovery ended before configured recovery target was reached`. Na primeira versão do teste, o instante tomado depois do `DELETE` caiu nisso, no Docker. O teste agora faz um commit (`pg_current_xact_id()`) e força a troca de segmento depois de registrar o instante, e o script imprime a instrução quando vê o erro.
+- O arquivo fica no mesmo disco do banco e do notebook. Reduz a perda por erro lógico e por perda do volume de dados; não reduz a perda da máquina, que continua coberta só pelo dump diário e pela cópia fora do cluster ([ADR 0012](0012-copia-do-backup-fora-do-cluster-com-age.md)), com RPO de 24 h.
+- O `wal-archiver` conecta como superusuário por socket. Um contêiner comprometido no pod já teria esse acesso pelo contêiner `postgres`.
+- Medido no run 50948423960 (commit `22c9fb4`), job `from-scratch`: 3 tarefas, 5 criadas (8), instante do banco registrado, 58,7 s de espera pelo arquivamento natural, `DELETE` (3), um commit e `pg_switch_wal()`. A recuperação até o instante anterior ao `DELETE` mostrou 8 tarefas e a posterior mostrou 3, as duas em 2 s (do `kubectl apply` do pod até ele ficar pronto), com `failed_count` do `pg_stat_archiver` em 0 antes e depois. O passo levou 102 s (233 s a 335 s do script) e o job inteiro 427 s, contra 368 s, 393 s, 403 s e 388 s nos quatro runs de `from-scratch` com sucesso que o antecederam. Antes do componente, o mesmo teste falhou no run 50947540862 (commit `4bd2bc1`), com `o StatefulSet postgres de tasks-dev não tem o contêiner wal-archiver`.
+- No Docker, com o mesmo pod simulado por três contêineres, a mesma recuperação levou 3 s para cada instante e o `walctl.sh` encerrou em 0,28 s ao receber SIGTERM.
+
+## Gatilho de revisão
+
+Revisar quando o prod pedir RPO menor que 24 h: a promoção passa pelo dev, com período de observação, e por PR próprio. Nesse PR, o PVC precisa de `Prune=false,Delete=false` e o prod precisa de um destino para o arquivo fora do disco do nó, que este componente não oferece. Revisar também se o `postgres_exporter` entrar no cluster: aí `pg_stat_archiver_failed_count` e a idade do último segmento arquivado viram alerta.
+
+Reversão: tirar `../../components/wal-archive` de `k8s/overlays/dev/kustomization.yaml` e aplicar. O `postgres-0` reinicia sem o arquivamento. O `kubectl apply -k` não remove o que saiu do overlay: apague o PVC `postgres-wal-archive` e o ConfigMap `postgres-wal-archive-<hash>` à mão, o que descarta o arquivo.
