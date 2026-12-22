@@ -16,6 +16,9 @@ rbac:
       resources: ["namespaces"]
       verbs: ["get", "list", "watch"]
 
+serviceMonitor:
+  enabled: true
+
 alloy:
   enableReporting: false
   mounts:

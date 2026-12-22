@@ -173,6 +173,16 @@ additionalPrometheusRulesMap:
             annotations:
               summary: "{{ $labels.namespace }}/{{ $labels.pod }} preso em CreateContainerError; rodar scripts/post-reboot.sh"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#podstuckcreatecontainererror"
+      - name: logging
+        rules:
+          - alert: AlloyNotDeliveringLogs
+            expr: (sum(rate(loki_write_sent_entries_total{job="alloy"}[10m])) or vector(0)) == 0
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Alloy sem entregar logs ao Loki há mais de 10 min; os logs dos pods não estão sendo guardados"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#alloynotdeliveringlogs"
       - name: backups
         rules:
           - alert: PostgresBackupTooOld

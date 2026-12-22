@@ -47,7 +47,7 @@ Entrada e saída bloqueadas por padrão nos namespaces da aplicação. A API rec
 Em `argocd`, `cert-manager`, `cosign-system` e `monitoring`, a entrada é bloqueada por padrão (`infra/terraform/platform-netpol.tf`). Ficam abertas:
 
 - a porta dos webhooks de admissão (10250 do cert-manager, 8443 do policy-controller, 10250 do Prometheus Operator), que o kube-apiserver chama pela rede do nó;
-- a de métricas do cert-manager, só para o Prometheus;
+- a de métricas do cert-manager e a 9090 do policy-controller, só para o Prometheus; no `monitoring`, o Alloy também só recebe do Prometheus (política `alloy`, de `local.monitoring_policies`);
 - no Argo CD, as políticas do chart entre controller, repo-server e redis, com métricas só a partir do `monitoring`.
 
 O `argocd-server` não recebe de nenhum pod; a UI abre por `port-forward`, que entra pelo kubelet.
