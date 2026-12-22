@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ns="${1:?uso: postgres-outage.sh <namespace> <url-base> <host> [contexto]}"
+base="${2:?uso: postgres-outage.sh <namespace> <url-base> <host> [contexto]}"
+host="${3:?uso: postgres-outage.sh <namespace> <url-base> <host> [contexto]}"
+ctx="${4:-k3d-homelab}"
+rate="${RATE:-20}"
+duration="${DURATION:-60}"
+warmup="${WARMUP:-5}"
+settle="${SETTLE:-5}"
+limit="${RECOVERY_LIMIT:-60}"
+markers="${MARKERS:-5}"
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+selector="app.kubernetes.io/name=tasks-api"
+run="outage-$(date +%s)"
+
+tmp="$(mktemp -d)"
+k6pid=""
+ids=()
+cleanup() {
+  if [ -n "$k6pid" ]; then
+    kill "$k6pid" 2>/dev/null || true
+    wait "$k6pid" 2>/dev/null || true
+  fi
+  for id in "${ids[@]}"; do
+    api -X DELETE "$base/tasks/$id" >/dev/null 2>&1 || true
+  done
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+api() { curl -fsS --max-time 5 -H "Host: $host" -H 'Content-Type: application/json' "$@"; }
+ready_code() { curl -s -o /dev/null --max-time 3 -w '%{http_code}' -H "Host: $host" "$base/ready" || true; }
+now_ms() { date +%s%3N; }
+api_pods() {
+  kubectl get pods -n "$ns" -l "$selector" --context "$ctx" -o json |
+    jq -r '.items[] | "\(.metadata.name) \(.metadata.uid) \([.status.containerStatuses[].restartCount] | add)"' | sort
+}
+postgres_uid() { kubectl get pod postgres-0 -n "$ns" --context "$ctx" -o jsonpath='{.metadata.uid}'; }
+
+failed=0
+bad() {
+  echo "falhou: $*" >&2
+  failed=1
+}
+
+[ "$(ready_code)" = 200 ] || { echo "a API não estava pronta antes da queda" >&2; exit 1; }
+
+pods_before=$(api_pods)
+pg_before=$(postgres_uid)
+echo "API antes: $pods_before"
+
+declare -A titles
+for i in $(seq 1 "$markers"); do
+  title="$run-$i"
+  id=$(api -X POST "$base/tasks" -d "{\"title\":\"$title\"}" | jq -r .id)
+  ids+=("$id")
+  titles[$id]="$title"
+done
+echo "tarefas criadas antes da queda: ${ids[*]}"
+
+k6 run -e "BASE=$base" -e "HOST=$host" -e "RATE=$rate" -e "DURATION=${duration}s" -e "PREFIX=load" -e ALLOW_503=1 "$here/traffic.js" >"$tmp/k6.log" 2>&1 &
+k6pid=$!
+start=$(now_ms)
+sleep "$warmup"
+
+killed=$(now_ms)
+kubectl delete pod postgres-0 -n "$ns" --context "$ctx" --wait=false >/dev/null
+echo "t=$(((killed - start) / 1000))s: pod postgres-0 apagado"
+
+down=""
+up=""
+streak=0
+deadline=$((killed + limit * 1000))
+while [ "$(now_ms)" -lt "$deadline" ]; do
+  code=$(ready_code)
+  at=$(now_ms)
+  if [ -z "$down" ]; then
+    if [ "$code" != 200 ]; then
+      down=$at
+      echo "t=$(((at - start) / 1000))s: /ready deixou de responder 200 ($code), $(((at - killed) / 1000)) s depois"
+    fi
+  elif [ "$code" = 200 ]; then
+    if [ "$streak" -eq 0 ]; then
+      first_ok=$at
+    fi
+    streak=$((streak + 1))
+    if [ "$streak" -ge 3 ]; then
+      up=$first_ok
+      break
+    fi
+  else
+    streak=0
+  fi
+  sleep 0.5
+done
+
+if [ -z "$down" ]; then
+  bad "o /ready nunca saiu de 200: a queda não foi observada"
+elif [ -z "$up" ]; then
+  bad "o /ready não voltou a 200 em ${limit}s"
+else
+  recovery_ms=$((up - killed))
+  recovery_s=$((recovery_ms / 1000)).$(printf '%03d' $((recovery_ms % 1000)))
+  echo "recuperação: /ready voltou a 200 ${recovery_s} s depois de apagar o pod (limite ${limit} s)"
+  echo "t=$(((up - start) / 1000))s: /ready estável"
+fi
+
+elapsed_s=$((($(now_ms) - start) / 1000))
+sleep "$settle"
+rc=0
+wait "$k6pid" || rc=$?
+k6pid=""
+cat "$tmp/k6.log"
+if [ $((elapsed_s + settle)) -ge "$duration" ]; then
+  bad "a carga de ${duration}s acabou antes da recuperação mais ${settle}s: aumente DURATION"
+fi
+if [ "$rc" -ne 0 ]; then
+  bad "k6 terminou com $rc: houve resposta fora de 2xx e 503, ou iteração descartada"
+fi
+
+pods_after=$(api_pods)
+echo "API depois: $pods_after"
+if [ "$pods_before" != "$pods_after" ]; then
+  bad "a API reiniciou ou foi recriada durante a queda do banco"
+fi
+
+pg_after=$(postgres_uid)
+if [ "$pg_before" = "$pg_after" ]; then
+  bad "o pod postgres-0 não foi recriado"
+fi
+
+for id in "${ids[@]}"; do
+  found=$(api "$base/tasks?limit=1&after=$((id - 1))" | jq -r --argjson id "$id" '.[0] | select(.id == $id) | .title')
+  if [ "$found" != "${titles[$id]}" ]; then
+    bad "a tarefa $id (${titles[$id]}) não voltou depois da queda: '$found'"
+  fi
+done
+[ "$failed" -eq 0 ]
+echo "banco apagado sob carga: nenhuma resposta fora de 2xx e 503, API sem reinício, ${#ids[@]} tarefas preservadas"
