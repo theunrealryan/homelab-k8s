@@ -58,13 +58,25 @@ O cert-manager (v1.21.3, instalado pelo Terraform em `tls.tf`) emite os certific
 
 A API responde em HTTPS em `127.0.0.1:8443`. Em HTTP, na `8080`, um `IngressRoute` com o Middleware `redirectScheme` devolve 302 para `https://<host>:8443`, com o mesmo caminho e a mesma query, sem HSTS. O Grafana continua em HTTP. O TLS mora no component `k8s/components/tls`; no dev, o component `k8s/overlays/dev/tls` troca o host, e o e2e do CI tira essa linha do overlay para continuar em HTTP sem cert-manager.
 
-Do cluster sai só o certificado da CA, nunca a chave. Para o curl, passe o arquivo ao `smoke.sh`. Para o Edge e o Chrome, instale no repositório do usuário no Windows:
+Do cluster sai só o certificado da CA, nunca a chave. Para o curl, passe o arquivo ao `smoke.sh`:
 
 ```bash
 kubectl get secret homelab-ca -n cert-manager --context k3d-homelab -o jsonpath='{.data.ca\.crt}' | base64 -d > homelab-ca.crt
 bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost homelab-ca.crt
-certutil -user -addstore Root homelab-ca.crt
 ```
+
+Para o navegador, instale a CA no repositório do sistema; o nome do certificado é `homelab local CA`.
+
+| Sistema | Instalar | Remover |
+| --- | --- | --- |
+| Windows (Edge e Chrome, repositório do usuário) | `certutil -user -addstore Root homelab-ca.crt` | `certutil -user -delstore Root "homelab local CA"` |
+| Linux, Debian e Ubuntu (curl e clientes que leem o repositório do sistema) | `sudo cp homelab-ca.crt /usr/local/share/ca-certificates/homelab-ca.crt && sudo update-ca-certificates` | `sudo rm /usr/local/share/ca-certificates/homelab-ca.crt && sudo update-ca-certificates --fresh` |
+| Linux, Chrome (banco NSS do usuário, pacote `libnss3-tools`) | `certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n "homelab local CA" -i homelab-ca.crt` | `certutil -d sql:$HOME/.pki/nssdb -D -n "homelab local CA"` |
+| macOS (Keychain do sistema) | `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain homelab-ca.crt` | `sudo security remove-trusted-cert -d homelab-ca.crt && sudo security delete-certificate -c "homelab local CA" -t /Library/Keychains/System.keychain` |
+
+No Linux, se o banco NSS não existir, `certutil -d sql:$HOME/.pki/nssdb -N --empty-password` o cria. Nas versões novas do Chromium o banco padrão é `$HOME/.local/share/pki/nssdb`, mas ele só o usa se `$HOME/.pki/nssdb` não existir ([documentação do Chromium](https://chromium.googlesource.com/chromium/src/+/main/docs/linux/cert_management.md)). Os comandos do macOS seguem a página do manual do `security`.
+
+Os comandos do Linux foram rodados num container Ubuntu 24.04 descartável, com uma CA de teste de mesmo nome e com name constraints. Antes da instalação, o `openssl verify` de um certificado emitido por ela falhava. Depois do `update-ca-certificates` passou, e o `curl` a um `openssl s_server` com esse certificado devolveu 200. Depois da remoção voltou a falhar, o `curl` não completou o handshake (código 000) e `/etc/ssl/certs` ficou sem o link. No banco NSS, o `certutil -L` listou a CA depois da inclusão e nenhuma depois da exclusão.
 
 O Firefox usa o próprio repositório de certificados e não lê o do Windows. O curl do Git Bash usa Schannel, que exige checagem de revogação e recusa uma CA sem CRL com `CERT_TRUST_REVOCATION_STATUS_UNKNOWN`. Por isso o `smoke.sh` passa `--ssl-revoke-best-effort`, que não tem efeito nos outros backends.
 

@@ -41,9 +41,9 @@ A diferença entre os containers e os pods é do próprio K3s (API server, etcd/
 
 O k6 não descartou nenhuma iteração em nenhuma rodada. As rodadas foram registradas em 07/12/2026, e a saída bruta do k6 não está no repositório. O SHA da imagem não ficou no histórico: a configuração sem `preStop` é a anterior ao commit `963cd8c` e a com `preStop` é a posterior.
 
-O total de 11.252 é o mesmo nas duas configurações e fica 2 acima de 3 × 50 × 75 = 11.250. O `loadtest/rollout.js` usa o executor `constant-arrival-rate`, que conta iterações, e em 20/12/2026 três rodadas de 75 s dele contra o dev, sem restart, deram 3.751 requisições cada, ou seja, `taxa × duração + 1`. Três rodadas assim somam 11.253, uma a mais que os 11.252 registrados. Essa diferença de 1 não foi isolada: sem a saída bruta de 07/12, não há como saber qual rodada teve 3.750.
+O total de 11.252 é o mesmo nas duas configurações e fica 2 acima de 3 × 50 × 75 = 11.250. O executor `constant-arrival-rate` conta `taxa × duração + 1`: três rodadas de 75 s contra o dev, sem restart, deram 3.751 cada em 20/12, ou 11.253 no total, uma a mais que as 11.252 de 07/12. Sem a saída bruta de 07/12, não há como saber qual rodada teve 3.750.
 
-As rodadas desta seção e da seguinte foram por HTTP na porta 8080, antes do TLS. Hoje os scripts vão por padrão para `https://<host>:8443`, com o host apontado para `127.0.0.1` pelo próprio k6 e sem verificar o certificado da CA local; `BASE` e `HOST` mudam o destino. Conferido com 10 s de cada um: `rollout.js` no dev, 500 de 500 respostas 2xx; `hpa.js` no prod, 3.301 requisições, nenhuma fora de 2xx.
+As rodadas desta seção e as de [HPA sob carga](#hpa-sob-carga) foram por HTTP na porta 8080, antes do TLS. Hoje os scripts vão por padrão para `https://<host>:8443`, com o host apontado para `127.0.0.1` pelo próprio k6 e sem verificar o certificado da CA local; `BASE` e `HOST` mudam o destino. Conferido com 10 s de cada um: `rollout.js` no dev, 500 de 500 respostas 2xx; `hpa.js` no prod, 3.301 requisições, nenhuma fora de 2xx.
 
 ## Upgrade e queda do banco no e2e
 
@@ -59,9 +59,9 @@ Upgrade (`rollout.sh`): o dev sobe com o digest do overlay (`sha256:3a5c538d...`
 | 50948645207 | Com `preStop`, carga de 50 s, promovida e build com a 0002 | 4.004 | 0 |
 | 50947089309 | Sem `preStop` (controle negativo) | 3.976 | 37: 11 respostas 502 e 26 timeouts de 5 s |
 
-No controle, o passo do upgrade ficou vermelho (`failed_requests` em 37 e 7 iterações descartadas) e o da queda do banco nem rodou. O commit que tirou o `preStop` foi revertido em seguida.
+No controle, o passo do upgrade ficou vermelho (`failed_requests` em 37 e 7 iterações descartadas) e o da queda do banco nem rodou.
 
-A carga do upgrade não tem duração fixa. O k6 sobe com teto de 120 s e o script o encerra pela REST API (`PATCH /v1/status` com `stopped: true`) 5 s depois de o pod antigo sair. Um k6 parado assim sai com código 103 com ou sem limite reprovado (testado com o mesmo script, uma rodada sem falha e outra com uma), então o veredito vem do `handleSummary` de `rollout-traffic.js`, que grava os limites reprovados num JSON. A carga era de 50 s fixos até a run 50952466725, que falhou porque o pod antigo saiu aos 46 s, contra 27 a 29 s nas outras. O k6 teve 0 falhas nela, e a runner estava lenta (p95 de 35 ms, contra 3 a 4 ms nas outras). Os eventos do pod antigo mostram duas falhas de readiness, uma por timeout e outra por conexão reiniciada, 26 e 30 s depois do `Killing`. Isso bate com o `preStop` de 10 s mais o `--graceful-timeout 20` do gunicorn: o worker não saiu com o SIGTERM e o master o encerrou no limite. É uma inferência, porque o log desse pod não foi guardado; o script agora imprime o log do pod antigo sem as linhas de acesso.
+A carga do upgrade não tem duração fixa: o k6 sobe com teto de 120 s e o script o encerra pela REST API (`PATCH /v1/status` com `stopped: true`) 5 s depois de o pod antigo sair. Um k6 parado assim sai com código 103 com ou sem limite reprovado (testado com o mesmo script, uma rodada sem falha e outra com uma), então o veredito vem do `handleSummary` de `rollout-traffic.js`, que grava os limites reprovados num JSON. A carga era de 50 s fixos até a run 50952466725, que falhou porque o pod antigo saiu aos 46 s, contra 27 a 29 s nas outras, com 0 falhas no k6 e a runner lenta (p95 de 35 ms, contra 3 a 4 ms). Os eventos do pod antigo mostram duas falhas de readiness, 26 e 30 s depois do `Killing`, o que bate com o `preStop` de 10 s mais o `--graceful-timeout 20` do gunicorn: o worker não saiu com o SIGTERM e o master o encerrou no limite. É uma inferência, porque o log desse pod não foi guardado; o script agora imprime o log do pod antigo sem as linhas de acesso.
 
 | Run | Caso | Resultado |
 | --- | --- | --- |
@@ -70,7 +70,7 @@ A carga do upgrade não tem duração fixa. O k6 sobe com teto de 120 s e o scri
 | 50955849953 | `preStop` de 30 s, script novo | Verde: pod antigo fora aos 47 s, carga encerrada aos 54 s, 4.312 requisições, 0 falhas |
 | 50955854484 | Sem `preStop`, script novo | Vermelho: 36 falhas em 1.770 requisições (11 respostas 502 e 25 timeouts) e 6 iterações descartadas |
 
-Queda do banco (`postgres-outage.sh`): com 5 iterações por segundo, o script cria 5 tarefas, apaga o pod `postgres-0` e consulta o `/ready` a cada 0,5 s. Exige que o `/ready` saia de 200 (senão a queda não foi observada), que volte a 200 em 3 consultas seguidas em até 45 s, que nenhuma resposta seja diferente de 2xx e 503, que o nome, o UID e o `restartCount` dos pods da API não mudem, que o UID do `postgres-0` mude e que as 5 tarefas continuem com o mesmo título.
+Queda do banco (`postgres-outage.sh`), com a API antes de reduzir as esperas do pool: com 5 iterações por segundo, o script cria 5 tarefas, apaga o pod `postgres-0` e consulta o `/ready` a cada 0,5 s. Exige que o `/ready` saia de 200 (senão a queda não foi observada), que volte a 200 em 3 consultas seguidas em até 45 s, que nenhuma resposta seja diferente de 2xx e 503, que o nome, o UID e o `restartCount` dos pods da API não mudem, que o UID do `postgres-0` mude e que as 5 tarefas continuem com o mesmo título.
 
 | Run | `/ready` fora de 200 | `/ready` de volta a 200 | 503 | Outras fora de 2xx | Latência p95 / máxima |
 | --- | --- | --- | --- | --- | --- |
@@ -97,7 +97,7 @@ Testes do `pytest` (`app/tests/test_database_outage.py` e `test_network_partitio
 | Chamada numa conexão cujo par sumiu sem RST | presa depois dos 8 s do limite do teste, nas duas execuções da run 50954895790 | 5,06 s (run 50957342006) |
 | Conexão a um destino mudo com `PGCONNECT_TIMEOUT=30` | 30,0 s | 2,0 s |
 
-Na primeira execução da run 50954895790 o teste de volta a `True` passou com a API antiga; na segunda e nas quatro locais falhou, então o resultado de antes nele varia com o momento em que cai a tentativa do backoff. Os outros três falharam nas duas execuções. Os testes somam cerca de 20 s ao passo do `pytest` do job `app` (14 s na `main`, 33 s com eles).
+Com a API antiga, o teste de volta a `True` passou numa das duas execuções da run 50954895790 e falhou na outra e nas quatro locais, porque o resultado depende do momento em que cai a tentativa do backoff. Os outros três falharam nas duas execuções. Os testes somam cerca de 20 s ao passo do `pytest` do job `app` (14 s na `main`, 33 s com eles).
 
 E2e (`postgres-outage.sh`, 5 iterações por segundo, `kubectl delete pod postgres-0`). O script passou a registrar o instante em que o novo `postgres-0` fica Ready, lido por polling a cada 0,2 s (a precisão é de cerca de 0,4 s), a exigir o `/ready` em 200 até 6 s depois dele e a falhar o k6 com latência máxima de 5 s ou mais. A carga agora só para depois da recuperação mais 5 s, por isso a última coluna tem duração diferente.
 
@@ -107,35 +107,32 @@ E2e (`postgres-outage.sh`, 5 iterações por segundo, `kubectl delete pod postgr
 | 50956451900 | depois | 3,13 s | 10,17 s | 30 de 510 | 2,17 s / 4,08 s | 0 e 0 |
 | 50957342006 | depois | 3,52 s | 10,13 s | 30 de 510 | 2,16 s / 4,07 s | 0 e 0 |
 | 50958083052 | depois | 3,24 s | 9,47 s | 30 de 330 | 2,70 s / 4,09 s | 0 e 0 |
-| 50958946129, 1ª tentativa | depois | 1,45 s | 10,19 s | 30 de 334 | 2,72 s / 3,93 s | 0 e 0 |
-| 50958946129, 2ª tentativa | depois | 3,41 s | 10,90 s | 31 de 331 | 2,78 s / 4,04 s | 0 e 0 |
+| 50958946129 (duas execuções) | depois | 1,45 s e 3,41 s | 10,19 s e 10,90 s | 30 de 334 e 31 de 331 | 2,72 s / 3,93 s e 2,78 s / 4,04 s | 0 e 0 |
 
-Na primeira tentativa da run 50958946129 o passo da queda do banco passou e o seguinte, `tests/ingress/worker-connections.sh`, falhou: contou 2.095 conexões no Traefik antes do smoke e 2.102 depois, contra as 2.102 esperadas. O `e2e` foi reexecutado e passou.
-
-A run de antes usou o script novo contra a API antiga, num PR descartado, porque o `app` fica vermelho com a API antiga e o `e2e` depende dele. O `loadtest/ci.js` em todas as runs de depois terminou com `http_req_failed` em 0,00%, sem nenhum 503.
+A linha de antes é do script novo contra a API antiga, num PR descartado. O `loadtest/ci.js` em todas as runs de depois terminou com `http_req_failed` em 0,00%, sem nenhum 503.
 
 O `/ready` volta a 200 em 1,4 a 3,5 s depois do Ready do `postgres-0`: com o pod fora do Service, a única requisição que chega ao pool é a da readiness, de 5 em 5 s, e o tempo medido cabe nesse período. A latência máxima de até 4,1 s deixa 0,9 s de folga até o limite de 5 s. Os 503 passaram de 8 para 30 ou 31: cada um sai em cerca de 1 s em vez de esperar na fila, e a API segue no Service até a readiness falhar 3 vezes seguidas.
 
 ## HPA sob carga
 
-`loadtest/hpa.js`: k6 nativo no host, 30 s de aquecimento a 10 req/s e depois 300 req/s constantes em `GET /tasks` por 180 s, no prod (HPA de 2 a 4 réplicas). Os limites do script reprovam a rodada com p99 acima de 300 ms ou mais de 0,5% de falhas na fase de carga, ou com qualquer iteração descartada na rodada inteira, quando o k6 não consegue manter a taxa. O limite das iterações descartadas entrou depois das rodadas desta seção, e as tabelas trazem todas elas, inclusive as que algum limite reprova. Cada rodada começou com o HPA de volta em 2 réplicas. Foram três rodadas com o liveness atual e três com o anterior, aplicado com `kubectl patch` e revertido no fim.
+`loadtest/hpa.js`: k6 nativo no host, 30 s de aquecimento a 10 req/s e depois 300 req/s constantes em `GET /tasks` por 180 s, no prod (HPA de 2 a 4 réplicas). Os limites do script reprovam a rodada com p99 acima de 300 ms ou mais de 0,5% de falhas na fase de carga, ou com qualquer iteração descartada na rodada inteira, quando o k6 não consegue manter a taxa. O limite das iterações descartadas entrou depois das rodadas desta seção, e as tabelas trazem todas elas, inclusive as que algum limite reprova. Cada rodada começou com o HPA de volta em 2 réplicas. Foram três rodadas com liveness de timeout 5 s e 6 falhas, a configuração da época, e três com a anterior (2 s e 3 falhas), aplicada com `kubectl patch` e revertida no fim. As duas sondas eram `GET /health`; a de hoje é `GET /metrics` ([Liveness na porta de métricas](#liveness-na-porta-de-métricas-em-2112)).
 
 | Liveness | Rodada | Requisições | Fora de 2xx | Iterações descartadas | p95 / p99 no k6 | p95 no servidor | Restarts |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Atual: timeout 5 s, 6 falhas | 1 | 54.001 | 0 | 0 | 54 ms / 147 ms | 7 ms | 0 |
+| Timeout 5 s, 6 falhas | 1 | 54.001 | 0 | 0 | 54 ms / 147 ms | 7 ms | 0 |
 | | 2 | 53.052 | 0 | 949 | 1,9 s / 3,2 s | 32 ms | 0 |
 | | 3 | 54.001 | 0 | 0 | 31 ms / 84 ms | 8 ms | 0 |
-| Anterior: timeout 2 s, 3 falhas | 1 | 53.662 | 0 | 339 | 452 ms / 895 ms | 33 ms | 0 |
+| Timeout 2 s, 3 falhas | 1 | 53.662 | 0 | 339 | 452 ms / 895 ms | 33 ms | 0 |
 | | 2 | 47.950 | 12.951 (27%) | 6.050 | 10,5 s / 11,5 s | 183 ms | 6 |
 | | 3 | 53.904 | 0 | 96 | 228 ms / 566 ms | 20 ms | 0 |
 
 O HPA chegou a 4 réplicas, o máximo, em todas as rodadas. O p95 no servidor vem do histograma do Flask no Prometheus e mede só o tempo dentro da aplicação; o restante da latência vista pelo k6 passa fora do Flask, no próprio k6, na rede, no Traefik ou na fila do gunicorn.
 
-O k6 e o cluster dividem o mesmo notebook, e por isso as rodadas variam. Na rodada 2 do liveness atual, a mesma carga gastou cerca de 50% mais CPU por réplica que nas outras duas, e a latência subiu sem nenhuma falha. Com o liveness anterior, a saturação virou restart: na rodada 2, o kubelet matou pods que só estavam lentos, a capacidade caiu no pico e 27% das requisições falharam. Três rodadas por configuração mostram que esse restart acontece, mas não com que frequência. A rodada 2 do liveness atual também ficou acima do limite de latência do k6 (`p(99)<300`) e descartou 949 iterações: sem restart, mas fora do SLO de latência.
+O k6 e o cluster dividem o mesmo notebook, e por isso as rodadas variam. Na rodada 2 do liveness de 5 s e 6 falhas, a mesma carga gastou cerca de 50% mais CPU por réplica que nas outras duas, e a latência subiu sem nenhuma falha. Com o liveness anterior, a saturação virou restart: na rodada 2, o kubelet matou pods que só estavam lentos, a capacidade caiu no pico e 27% das requisições falharam. Três rodadas por configuração mostram que esse restart acontece, mas não com que frequência. A rodada 2 do liveness de 5 s e 6 falhas também ficou acima do limite de latência do k6 (`p(99)<300`) e descartou 949 iterações: sem restart, mas fora do SLO de latência.
 
 ### Cinco rodadas com o liveness atual
 
-Em 14/12/2026, por HTTPS na 8443, com o mesmo `hpa.js` e as NetworkPolicies de saída da plataforma já aplicadas. Cada rodada começou 30 s depois de o HPA voltar a 2 réplicas prontas. Os números são da fase de carga, sem o aquecimento, menos as iterações descartadas, que contam a rodada inteira.
+Liveness de 5 s e 6 falhas em `GET /health`, a sonda daquele dia. Em 14/12/2026, por HTTPS na 8443, com o mesmo `hpa.js` e as NetworkPolicies de saída da plataforma já aplicadas. Cada rodada começou 30 s depois de o HPA voltar a 2 réplicas prontas. Os números são da fase de carga, sem o aquecimento, menos as iterações descartadas, que contam a rodada inteira.
 
 | Rodada | Requisições | Erros no k6 | Iterações descartadas | Mediana | p95 | p99 | Réplicas | Restarts |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -200,7 +197,7 @@ O `TasksApiLatencyBudgetBurnFast` disparou às 22:38:59 UTC e o `TasksApiAvailab
 
 ### Liveness na porta de métricas, em 21/12
 
-Em 21/12/2026, das 20:14 às 22:14 no horário local (UTC-3), a sonda de liveness foi medida no dev (`tasks-dev`, 1 réplica, limite de 1 CPU por container pela `LimitRange`) com o `hpa.js` em 300 req/s por 300 s, aquecimento incluído. A rodada de 300 s de 20/12 foi no prod, com 4 réplicas, e o dev satura de outro jeito: com 1 réplica, o pod ficou em 997m de CPU durante as rodadas. Os números são da rodada inteira, com o aquecimento; o p99 é o da fase de carga. Antes de cada rodada o pod estava `Ready`, com mais 60 s de espera, exceto na b1 e na c3 (pod pronto havia mais de 30 min) e na c1 (80 s depois do fim da b3). O `/ready` do prod foi lido a cada 5 s durante todas elas.
+Em 21/12/2026, das 20:14 às 22:14 no horário local (UTC-3), a sonda de liveness foi medida no dev (`tasks-dev`, 1 réplica, limite de 1 CPU por container pela `LimitRange`) com o `hpa.js` em 300 req/s por 300 s, aquecimento incluído. A rodada de 300 s de 20/12 foi no prod, com 4 réplicas, e o dev satura de outro jeito: com 1 réplica, o pod ficou em 997m de CPU durante as rodadas. Os números são da rodada inteira, com o aquecimento; o p99 é o da fase de carga. Antes de cada rodada o pod estava `Ready` havia pelo menos 60 s. O `/ready` do prod foi lido a cada 5 s durante todas elas.
 
 O k6 por `https://tasks.dev.localhost:8443` não passou de 250 VUs. A primeira tentativa, sem limite de VUs (o padrão do script é 1.500), foi parada aos 62 s: o `serverlb` do k3d, um nginx com `worker_connections` de 1.027 por worker e duas conexões por cliente, registrou `worker_connections are not enough` e o `/ready` do prod também parou de responder (3 leituras seguidas com código 000). Como o ingress é o mesmo do dev e do prod, as rodadas por essa porta passaram a ter `MAX_VUS=250`. Com 250 VUs e cerca de 190 req/s a fila na API fica em torno de 1,3 s, abaixo do timeout de 5 s da sonda.
 
@@ -242,7 +239,7 @@ A sonda na porta `metrics` não percebe todas as threads do worker presas com o 
 - `statement_timeout=5000` e `timeout=1` do pool em `app/tasks_api/store.py` limitam a espera de uma thread no banco; o `/ready` usa `pool.connection(timeout=2)` e devolve 503, e a readiness tira o pod do Service depois de 3 falhas seguidas (período de 5 s).
 - O `timeout` de 30 s do gunicorn não mata um worker de threads presas: no gunicorn 27.0.1 do dev, o `notify()` do worker `gthread` é chamado só no laço da thread principal (`workers/gthread.py`, linhas 417 e 446).
 - O `TasksApiNoReplicasAvailable` dispara com menos de 1 réplica disponível por 2 min, e os alertas de queima de orçamento (`TasksApiAvailabilityBudgetBurnFast` e `TasksApiLatencyBudgetBurnFast`) pelo que o Traefik vê. O `TasksApiTargetDown` não dispara com threads presas, porque a coleta da porta `metrics` continua respondendo.
-- Uma conexão com o Postgres perdida sem RST, com dados sem confirmação, solta a thread em 5,06 s pelo `tcp_user_timeout=5000` (medido no CI, na seção [Falha rápida sem banco](#falha-rápida-sem-banco)). O `tcp_user_timeout` só vale para dados enviados e não confirmados; a espera por uma resposta já confirmada fica com os `keepalives` (`keepalives_idle=30`, `keepalives_interval=5` e `keepalives_count=3`).
+- Uma conexão perdida sem RST solta a thread em 5,06 s pelo `tcp_user_timeout=5000` ([Falha rápida sem banco](#falha-rápida-sem-banco)). Ele só vale para dados enviados e não confirmados; a espera por uma resposta já confirmada fica com os `keepalives` (`keepalives_idle=30`, `keepalives_interval=5` e `keepalives_count=3`).
 
 ## O que mudou em relação ao Swarm
 
@@ -267,10 +264,10 @@ Coisas que quebraram durante a montagem e como ficaram resolvidas:
 | --- | --- | --- |
 | `kubectl` sem resposta logo após criar o cluster no Windows | O kubeconfig apontava para `host.docker.internal`, que resolvia para o IP da rede local | `kubeAPI.host` e `hostIP` em `127.0.0.1`, porta fixa 6550, em `cluster/k3d.yaml` |
 | Uma carga no dev derrubou também a entrada do prod | O nginx do `k3d-homelab-serverlb`, que dev e prod dividem, vem com 1024 `worker_connections` por worker e gasta duas por conexão de cliente | `settings.workerConnections=8192` em `cluster/k3d.yaml`, que só vale na criação do cluster; o teste `tests/ingress/worker-connections.sh` cobre no CI |
-| `helm install` do Loki falhava com "more than zero replicas configured for both the monolithic and simple scalable targets" | O chart 21.x mantém réplicas padrão em `backend`, `read` e `write` | Zerar as três em `values/loki.yaml` |
+| `helm install` do Loki falhava com "more than zero replicas configured for both the monolithic and simple scalable targets" | O chart 21.x mantém réplicas padrão em `backend`, `read` e `write` | Zerar as três em `infra/terraform/values/loki.yaml` |
 | Painel de req/s por rota vazio | `flask_http_request_total` só tem `method` e `status`; o label de rota está no histograma | Usar `flask_http_request_duration_seconds_count` |
 | Volume do Postgres 18 montado no caminho antigo | A partir do 18 o `PGDATA` é `/var/lib/postgresql/18/docker` | Montar o PVC em `/var/lib/postgresql` |
-| Sob carga, pods da API reiniciavam no pico e um deles travou em `CreateContainerError` | O `/health` divide as 4 threads do gunicorn com o tráfego; com timeout de 2 s e 3 falhas, o kubelet matava pods que só estavam saturados | Liveness com `timeoutSeconds: 5` e `failureThreshold: 6`; a readiness continua tirando o pod do balanceamento |
+| Sob carga, pods da API reiniciavam no pico e um deles travou em `CreateContainerError` | O `/health` dividia as 4 threads do gunicorn com o tráfego; com timeout de 2 s e 3 falhas, o kubelet matava pods que só estavam saturados | Liveness com `timeoutSeconds: 5` e `failureThreshold: 6` e, depois, em `GET /metrics` na porta `metrics`, que não disputa as threads de requisição ([Liveness na porta de métricas](#liveness-na-porta-de-métricas-em-2112)); a readiness continua tirando o pod do balanceamento |
 | Traefik devolvia 502 logo depois de um rollout | O pod antigo recebia SIGTERM e fechava as conexões enquanto o Traefik ainda o tinha como destino | `preStop` com `sleep`, mais tempo de encerramento e keep-alive do gunicorn acima do pool do Traefik ([Rollout sob carga](#rollout-sob-carga)) |
 | Cada `kubectl apply` do prod derrubava as réplicas de 4 para 2 | O overlay fixava `replicas: 2` e brigava com o HPA | Sem `replicas` nos manifests; o HPA decide |
 | Chart do Loki desatualizado no repositório `grafana` | Desde mar/2026 o chart é mantido em `grafana-community` | Usar `https://grafana-community.github.io/helm-charts` |
