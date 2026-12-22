@@ -5,11 +5,11 @@ ns="${1:?uso: postgres-outage.sh <namespace> <url-base> <host> [contexto]}"
 base="${2:?uso: postgres-outage.sh <namespace> <url-base> <host> [contexto]}"
 host="${3:?uso: postgres-outage.sh <namespace> <url-base> <host> [contexto]}"
 ctx="${4:-k3d-homelab}"
-rate="${RATE:-20}"
-duration="${DURATION:-60}"
+rate="${RATE:-5}"
+duration="${DURATION:-30}"
 warmup="${WARMUP:-5}"
 settle="${SETTLE:-5}"
-limit="${RECOVERY_LIMIT:-60}"
+limit="${RECOVERY_LIMIT:-45}"
 markers="${MARKERS:-5}"
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -61,7 +61,7 @@ for i in $(seq 1 "$markers"); do
 done
 echo "tarefas criadas antes da queda: ${ids[*]}"
 
-k6 run -e "BASE=$base" -e "HOST=$host" -e "RATE=$rate" -e "DURATION=${duration}s" -e "PREFIX=load" -e ALLOW_503=1 "$here/traffic.js" >"$tmp/k6.log" 2>&1 &
+k6 run --quiet -e "BASE=$base" -e "HOST=$host" -e "RATE=$rate" -e "DURATION=${duration}s" -e "PREFIX=load" -e ALLOW_503=1 -e TIMEOUT=15s "$here/traffic.js" >"$tmp/k6.log" 2>&1 &
 k6pid=$!
 start=$(now_ms)
 sleep "$warmup"

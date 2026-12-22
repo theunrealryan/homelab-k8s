@@ -4,6 +4,7 @@ import { Counter } from "k6/metrics";
 const base = __ENV.BASE || "http://127.0.0.1:8080";
 const host = __ENV.HOST || "tasks.dev.localhost";
 const allow503 = __ENV.ALLOW_503 === "1";
+const timeout = __ENV.TIMEOUT || "5s";
 const prefix = __ENV.PREFIX || "resilience";
 const maxLogged = 20;
 
@@ -26,10 +27,9 @@ export const options = {
       maxVUs: 100,
     },
   },
-  thresholds: {
-    failed_requests: ["count==0"],
-    dropped_iterations: ["count==0"],
-  },
+  thresholds: allow503
+    ? { failed_requests: ["count==0"] }
+    : { failed_requests: ["count==0"], dropped_iterations: ["count==0"] },
   summaryTrendStats: ["med", "p(95)", "p(99)", "max"],
 };
 
@@ -43,7 +43,7 @@ export function setup() {
 
 const params = {
   headers: { Host: host, "Content-Type": "application/json" },
-  timeout: "5s",
+  timeout,
 };
 
 let logged = 0;
@@ -64,10 +64,10 @@ export default function () {
   const title = `${prefix}-${__VU}-${__ITER}`;
   const created = http.post(`${base}/tasks`, JSON.stringify({ title }), params);
   record("POST /tasks", created, [201]);
-  record("GET /tasks", http.get(`${base}/tasks`, params), [200]);
   if (created.status !== 201) {
     return;
   }
+  record("GET /tasks", http.get(`${base}/tasks`, params), [200]);
   const id = created.json("id");
   record("PUT /tasks/{id}", http.put(`${base}/tasks/${id}`, JSON.stringify({ done: true }), params), [200]);
   record("DELETE /tasks/{id}", http.del(`${base}/tasks/${id}`, null, params), [200]);

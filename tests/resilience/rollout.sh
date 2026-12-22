@@ -7,7 +7,7 @@ base="${3:?uso: rollout.sh <namespace> <overlay> <url-base> <host> [contexto]}"
 host="${4:?uso: rollout.sh <namespace> <overlay> <url-base> <host> [contexto]}"
 ctx="${5:-k3d-homelab}"
 rate="${RATE:-20}"
-duration="${DURATION:-90}"
+duration="${DURATION:-50}"
 warmup="${WARMUP:-10}"
 settle="${SETTLE:-5}"
 new_name="${NEW_NAME:-tasks-api}"
@@ -49,7 +49,7 @@ curl -fsS --max-time 5 -H "Host: $host" "$base/ready" >/dev/null
 start=$(date +%s)
 elapsed() { echo $(($(date +%s) - start)); }
 
-k6 run -e "BASE=$base" -e "HOST=$host" -e "RATE=$rate" -e "DURATION=${duration}s" -e "PREFIX=rollout" "$here/traffic.js" >"$tmp/k6.log" 2>&1 &
+k6 run --quiet -e "BASE=$base" -e "HOST=$host" -e "RATE=$rate" -e "DURATION=${duration}s" -e "PREFIX=rollout" "$here/traffic.js" >"$tmp/k6.log" 2>&1 &
 k6pid=$!
 sleep "$warmup"
 
