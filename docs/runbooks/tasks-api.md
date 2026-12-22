@@ -139,7 +139,7 @@ kubectl get pods -n <NS> --context k3d-homelab -l app.kubernetes.io/name=tasks-a
 
 A primeira consulta tem de devolver `tasks_app`, e os `client_addr` da segunda têm de ser só IPs de pods da API que o `get pods` lista, sem o pod antigo. Para provar que a senha antiga foi recusada, a antiga tem de ser guardada antes do `apply`, porque o Secret a perde; o ensaio a mantém numa variável do shell.
 
-Medido no run 50960145219 (runner do GitHub, 1 réplica no dev):
+Medido no run 50960145219 (runner do GitHub, 1 réplica no dev, API na imagem `sha-dbd5712`, anterior ao `reconnect_timeout` de 1 s do pool):
 
 | Passo | Duração |
 | --- | --- |
