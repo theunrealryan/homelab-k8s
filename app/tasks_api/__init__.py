@@ -20,6 +20,13 @@ def error(message, status):
     return jsonify({"error": message}), status
 
 
+def read_json():
+    try:
+        return request.get_json(silent=True)
+    except RecursionError:
+        return None
+
+
 def parse_title(value):
     if not isinstance(value, str) or not value.strip() or "\x00" in value:
         return None
@@ -101,7 +108,7 @@ def create_app(store=None, registry=None):
 
     @app.post("/tasks")
     def create_task():
-        data = request.get_json(silent=True)
+        data = read_json()
         if not isinstance(data, dict) or "title" not in data:
             return error("O título é obrigatório", 400)
         title = parse_title(data["title"])
@@ -111,7 +118,7 @@ def create_app(store=None, registry=None):
 
     @app.put("/tasks/<int:task_id>")
     def update_task(task_id):
-        data = request.get_json(silent=True)
+        data = read_json()
         if not isinstance(data, dict) or not data.keys() & {"title", "done"}:
             return error("Dados inválidos", 400)
         title = None
@@ -138,8 +145,11 @@ def create_app(store=None, registry=None):
         return error("Rota não encontrada", 404)
 
     @app.errorhandler(405)
-    def method_not_allowed(_):
-        return error("Método não permitido", 405)
+    def method_not_allowed(exc):
+        response, status = error("Método não permitido", 405)
+        if exc.valid_methods:
+            response.headers["Allow"] = ", ".join(sorted(exc.valid_methods))
+        return response, status
 
     @app.errorhandler(413)
     def payload_too_large(_):
