@@ -1,0 +1,71 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+spec:
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: postgres
+    spec:
+      containers:
+        - name: postgres
+          args:
+            - postgres
+            - -c
+            - archive_mode=on
+            - -c
+            - archive_command=sh /wal-scripts/archive.sh %p %f
+            - -c
+            - archive_timeout=60
+          volumeMounts:
+            - name: wal-archive
+              mountPath: /wal-archive
+            - name: wal-scripts
+              mountPath: /wal-scripts
+              readOnly: true
+        - name: wal-archiver
+          image: postgres
+          command: ["sh", "/wal-scripts/walctl.sh"]
+          env:
+            - name: PGHOST
+              value: /var/run/postgresql
+            - name: PGUSER
+              value: postgres
+            - name: PGDATABASE
+              value: postgres
+            - name: BASE_INTERVAL_HOURS
+              value: "24"
+            - name: BASE_KEEP
+              value: "2"
+            - name: ARCHIVE_BUDGET_MB
+              value: "1536"
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: wal-archive
+              mountPath: /wal-archive
+            - name: wal-scripts
+              mountPath: /wal-scripts
+              readOnly: true
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: wal-archive
+          persistentVolumeClaim:
+            claimName: postgres-wal-archive
+        - name: wal-scripts
+          configMap:
+            name: postgres-wal-archive
