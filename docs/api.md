@@ -9,7 +9,7 @@
 | `GET` | `/tasks/<id>` | Uma tarefa, com o header `ETag`; com `If-None-Match` igual ao atual, 304 sem corpo; 404 se não existe |
 | `PUT` | `/tasks/<id>` | Atualiza `title` e/ou `done` (booleano) e devolve o `ETag` novo; aceita `If-Match` |
 | `DELETE` | `/tasks/<id>` | Remove; aceita `If-Match` |
-| `GET` | `/health` | *Liveness*: só confirma que o processo responde, sem tocar no banco |
+| `GET` | `/health` | Confirma que o processo responde, sem tocar no banco. A sonda de liveness usa a porta `metrics` ([ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)) |
 | `GET` | `/ready` | *Readiness*: testa o Postgres e confere se o schema está na versão que o código espera |
 
 As métricas Prometheus ficam em `:9100/metrics`, na porta `metrics` do mesmo Service. O Ingress só encaminha para a porta `http`, e a NetworkPolicy só deixa o Prometheus chegar na `metrics`. Corpos acima de 16 KiB recebem 413. Um JSON aninhado demais para o parser (16 mil `[` cabem nos 16 KiB) recebe 400 como qualquer corpo inválido. Um método fora dos aceitos pela rota recebe 405 com o header `Allow`.
