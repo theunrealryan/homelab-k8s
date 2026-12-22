@@ -53,6 +53,8 @@ def test_pool_connections_cancel_slow_queries_and_probe_idle_sockets(pg_store):
         assert conn.execute("SHOW statement_timeout").fetchone()["statement_timeout"] == "5s"
         params = conn.info.get_parameters()
         assert [params.get(k) for k in ("keepalives_idle", "keepalives_interval", "keepalives_count")] == ["30", "5", "3"]
+        assert [params.get(k) for k in ("connect_timeout", "tcp_user_timeout")] == ["2", "5000"]
+    assert (pg_store.pool.timeout, pg_store.pool.reconnect_timeout) == (1, 1)
 
 
 def test_title_with_nul_is_rejected_before_reaching_postgres(pg_store):

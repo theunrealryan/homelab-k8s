@@ -6,6 +6,7 @@ const host = __ENV.HOST || "tasks.dev.localhost";
 const allow503 = __ENV.ALLOW_503 === "1";
 const timeout = __ENV.TIMEOUT || "5s";
 const prefix = __ENV.PREFIX || "resilience";
+const maxDuration = __ENV.MAX_DURATION_MS;
 const maxLogged = 20;
 
 const codes = [0, 200, 201, 400, 404, 429, 500, 502, 503, 504];
@@ -27,9 +28,11 @@ export const options = {
       maxVUs: 100,
     },
   },
-  thresholds: allow503
-    ? { failed_requests: ["count==0"] }
-    : { failed_requests: ["count==0"], dropped_iterations: ["count==0"] },
+  thresholds: {
+    failed_requests: ["count==0"],
+    ...(allow503 ? {} : { dropped_iterations: ["count==0"] }),
+    ...(maxDuration ? { http_req_duration: [`max<${maxDuration}`] } : {}),
+  },
   summaryTrendStats: ["med", "p(95)", "p(99)", "max"],
 };
 

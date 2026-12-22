@@ -11,6 +11,8 @@ warmup="${WARMUP:-5}"
 settle="${SETTLE:-5}"
 limit="${RECOVERY_LIMIT:-45}"
 markers="${MARKERS:-5}"
+ready_after="${READY_AFTER_POSTGRES:-6}"
+max_latency="${MAX_LATENCY_MS:-5000}"
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 selector="app.kubernetes.io/name=tasks-api"
@@ -18,8 +20,13 @@ run="outage-$(date +%s)"
 
 tmp="$(mktemp -d)"
 k6pid=""
+watchpid=""
 ids=()
 cleanup() {
+  if [ -n "$watchpid" ]; then
+    kill "$watchpid" 2>/dev/null || true
+    wait "$watchpid" 2>/dev/null || true
+  fi
   if [ -n "$k6pid" ]; then
     kill "$k6pid" 2>/dev/null || true
     wait "$k6pid" 2>/dev/null || true
@@ -39,6 +46,18 @@ api_pods() {
     jq -r '.items[] | "\(.metadata.name) \(.metadata.uid) \([.status.containerStatuses[].restartCount] | add)"' | sort
 }
 postgres_uid() { kubectl get pod postgres-0 -n "$ns" --context "$ctx" -o jsonpath='{.metadata.uid}'; }
+seconds() { awk -v ms="$1" 'BEGIN { printf "%.3f", ms / 1000 }'; }
+watch_postgres_ready() {
+  while :; do
+    uid=$(kubectl get pod postgres-0 -n "$ns" --context "$ctx" -o json 2>/dev/null |
+      jq -r --arg old "$pg_before" 'select(.metadata.uid != $old) | select(any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .metadata.uid' || true)
+    if [ -n "$uid" ]; then
+      now_ms >"$tmp/postgres-ready"
+      return
+    fi
+    sleep 0.2
+  done
+}
 
 failed=0
 bad() {
@@ -61,7 +80,7 @@ for i in $(seq 1 "$markers"); do
 done
 echo "tarefas criadas antes da queda: ${ids[*]}"
 
-k6 run --quiet -e "BASE=$base" -e "HOST=$host" -e "RATE=$rate" -e "DURATION=${duration}s" -e "PREFIX=load" -e ALLOW_503=1 -e TIMEOUT=15s "$here/traffic.js" >"$tmp/k6.log" 2>&1 &
+k6 run --quiet -e "BASE=$base" -e "HOST=$host" -e "RATE=$rate" -e "DURATION=${duration}s" -e "PREFIX=load" -e ALLOW_503=1 -e TIMEOUT=15s -e "MAX_DURATION_MS=$max_latency" "$here/traffic.js" >"$tmp/k6.log" 2>&1 &
 k6pid=$!
 start=$(now_ms)
 sleep "$warmup"
@@ -69,6 +88,8 @@ sleep "$warmup"
 killed=$(now_ms)
 kubectl delete pod postgres-0 -n "$ns" --context "$ctx" --wait=false >/dev/null
 echo "t=$(((killed - start) / 1000))s: pod postgres-0 apagado"
+watch_postgres_ready &
+watchpid=$!
 
 down=""
 up=""
@@ -106,6 +127,21 @@ else
   recovery_s=$((recovery_ms / 1000)).$(printf '%03d' $((recovery_ms % 1000)))
   echo "recuperação: /ready voltou a 200 ${recovery_s} s depois de apagar o pod (limite ${limit} s)"
   echo "t=$(((up - start) / 1000))s: /ready estável"
+  for _ in $(seq 1 10); do
+    [ -s "$tmp/postgres-ready" ] && break
+    sleep 0.2
+  done
+  if [ ! -s "$tmp/postgres-ready" ]; then
+    bad "o pod postgres-0 novo não ficou Ready"
+  else
+    pg_ready=$(cat "$tmp/postgres-ready")
+    after_ms=$((up - pg_ready))
+    echo "t=$(((pg_ready - start) / 1000))s: postgres-0 Ready, $(seconds $((pg_ready - killed))) s depois de apagar o pod"
+    echo "/ready voltou a 200 $(seconds "$after_ms") s depois de o postgres-0 ficar Ready (limite ${ready_after} s)"
+    if [ "$after_ms" -gt $((ready_after * 1000)) ]; then
+      bad "o /ready levou $(seconds "$after_ms") s para voltar a 200 depois de o postgres-0 ficar Ready, acima de ${ready_after} s"
+    fi
+  fi
 fi
 
 elapsed_s=$((($(now_ms) - start) / 1000))
@@ -118,7 +154,7 @@ if [ $((elapsed_s + settle)) -ge "$duration" ]; then
   bad "a carga de ${duration}s acabou antes da recuperação mais ${settle}s: aumente DURATION"
 fi
 if [ "$rc" -ne 0 ]; then
-  bad "k6 terminou com $rc: houve resposta fora de 2xx e 503, ou iteração descartada"
+  bad "k6 terminou com $rc: houve resposta fora de 2xx e 503, iteração descartada ou latência máxima acima de ${max_latency} ms"
 fi
 
 pods_after=$(api_pods)
@@ -139,4 +175,4 @@ for id in "${ids[@]}"; do
   fi
 done
 [ "$failed" -eq 0 ]
-echo "banco apagado sob carga: nenhuma resposta fora de 2xx e 503, API sem reinício, ${#ids[@]} tarefas preservadas"
+echo "banco apagado sob carga: nenhuma resposta fora de 2xx e 503, latência máxima abaixo de ${max_latency} ms, API sem reinício, ${#ids[@]} tarefas preservadas"
