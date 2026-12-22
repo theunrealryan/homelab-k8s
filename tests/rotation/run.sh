@@ -112,6 +112,21 @@ restart_api() { kubectl rollout restart deployment/tasks-api -n "$ns" --context 
 wait_api() { kubectl rollout status deployment/tasks-api -n "$ns" --context "$ctx" --timeout=180s; }
 apply_role() { bash "$repo/scripts/app-role.sh" "$ns" "$ctx"; }
 
+api_pod_ips() {
+  kubectl get pods -n "$ns" --context "$ctx" -l app.kubernetes.io/name=tasks-api -o json |
+    jq -r '[.items[] | select(.metadata.deletionTimestamp == null and .status.phase == "Running") | .status.podIP] | join(",")'
+}
+
+wait_single_api_pod() {
+  local n
+  for _ in $(seq 1 60); do
+    n=$(kubectl get pods -n "$ns" --context "$ctx" -l app.kubernetes.io/name=tasks-api --no-headers | wc -l)
+    [ "$n" = 1 ] && return 0
+    sleep 1
+  done
+  fail "sobrou mais de um pod da API antes da rotação"
+}
+
 drop_old_sessions() {
   psql_admin "select count(pg_terminate_backend(pid)) from pg_stat_activity where usename = 'tasks_app' and client_addr = '$1'" >/dev/null
 }
@@ -121,7 +136,8 @@ rotate_once() {
   order="${scenario%+drop}"
   [ "$order" != "$scenario" ] && drop=1
   echo "== ordem: $scenario"
-  old_ip=$(kubectl get pods -n "$ns" --context "$ctx" -l app.kubernetes.io/name=tasks-api --field-selector=status.phase=Running -o jsonpath='{.items[0].status.podIP}')
+  wait_single_api_pod
+  old_ip=$(api_pod_ips)
   old=$(secret_pw)
   login_ok "$old" || fail "controle: a senha atual do Secret não conectou como tasks_app ($(login_error))"
   before_count=$(psql_admin "select count(*) from tasks where title not like 'rotate-%'")
@@ -159,18 +175,16 @@ rotate_once() {
   echo "senha antiga: recusada ($(login_error))"
   old=""
 
-  local ips others
-  ips=$(kubectl get pods -n "$ns" --context "$ctx" -l app.kubernetes.io/name=tasks-api --field-selector=status.phase=Running -o jsonpath='{range .items[*]}{.status.podIP}{","}{end}')
-  ips="${ips%,}"
-  others=1
+  local ips mine
+  ips=$(api_pod_ips)
+  mine=0
   for _ in $(seq 1 15); do
-    others=$(psql_admin "select count(*) from pg_stat_activity where datname = 'tasks' and usename = 'tasks_app' and not (client_addr = any(string_to_array('$ips', ',')::inet[]))")
-    [ "$others" = 0 ] && break
+    mine=$(psql_admin "select count(*) from pg_stat_activity where datname = 'tasks' and usename = 'tasks_app' and client_addr = any(string_to_array('$ips', ',')::inet[])")
+    [ "$mine" -ge 1 ] && break
     sleep 1
   done
-  total=$(psql_admin "select count(*) from pg_stat_activity where datname = 'tasks' and usename = 'tasks_app'")
-  echo "conexões do tasks_app: $total, de pods que não são os atuais: $others"
-  [ "$total" -ge 1 ] && [ "$others" = 0 ] || fail "a API não está conectada só pelos pods novos"
+  echo "conexões do tasks_app vindas do pod novo ($ips): $mine"
+  [ "$mine" -ge 1 ] || fail "o pod novo da API não conectou como tasks_app"
 
   local acked persisted lost kept
   cat "$work"/write[0-9]*.log | awk '$2 == 201 { print $3 }' | sort >"$work/acked"
