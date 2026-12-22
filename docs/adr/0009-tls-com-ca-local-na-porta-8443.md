@@ -29,7 +29,7 @@ A API respondia só em HTTP, em `127.0.0.1:8080`. Os hosts são `*.localhost`, e
 - O `k3d node edit` deixou o prod sem resposta por cerca de 7 s (15 de 169 requisições).
 - O curl com Schannel, no Git Bash do Windows, recusa a CA local por falta de CRL, e o `smoke.sh` passa `--ssl-revoke-best-effort`.
 - O ServiceMonitor padrão do chart troca o label `namespace` da métrica de expiração pelo do cert-manager. Com `honorLabels: true`, o alerta mostra o namespace do certificado.
-- Quem usa o navegador precisa instalar a CA no repositório do usuário (`certutil -user`). O Firefox tem repositório próprio.
+- Quem usa o navegador precisa instalar a CA no repositório do sistema ou do usuário (no Windows, `certutil -user`; os outros sistemas estão em [TLS](../entrega.md#tls)). O Firefox tem repositório próprio.
 - O Grafana continua em HTTP.
 - O chart do cert-manager roda o Job `startupapicheck` como hook `post-install`, e o Helm só conclui o release depois que ele passa. O release da CA depende desse, então não cria Issuer antes de o webhook responder.
 - No prod, o Certificate está na sync wave -1 e o Ingress na 0, para o Argo esperar o certificado ficar pronto antes de trocar o Ingress para HTTPS.

@@ -36,6 +36,8 @@ Helm instala os componentes de terceiros e os charts locais, e Kustomize cuida d
 
 O job `from-scratch` do workflow `bootstrap` ainda não é check obrigatório: as regras da `main` exigem `app`, `manifests`, `terraform` e `e2e`. Detalhes em [Entrega](docs/entrega.md).
 
+O CI também testa o contrato da API com fuzz (Schemathesis contra o `openapi.yaml`), faz o upgrade da imagem promovida e derruba o Postgres sob carga a cada PR, e confere no `from-scratch` a recuperação do banco do dev a um ponto no tempo, com WAL arquivado. Os jobs estão em [Segurança e CI](docs/seguranca.md#ci).
+
 ## Como subir
 
 Pré-requisitos: Docker, k3d, kubectl, Terraform, curl, jq e o GitHub CLI autenticado. As portas 8080, 8443 e 6550 do `127.0.0.1` e cerca de 5 GiB de memória precisam estar livres. No Windows, rode no Git Bash. As versões usadas estão em [Pré-requisitos](docs/bootstrap.md#pré-requisitos).
@@ -49,8 +51,15 @@ O script cria o cluster, aplica o Terraform, sobe dev e prod, testa backup e res
 ```bash
 k3d cluster delete homelab
 rm -f infra/terraform/terraform.tfstate*
-certutil -user -delstore Root "homelab local CA"
 ```
+
+Se instalou a CA local no sistema (`homelab local CA`), remova-a:
+
+- Windows: `certutil -user -delstore Root "homelab local CA"`
+- Linux, Debian e Ubuntu: `sudo rm /usr/local/share/ca-certificates/homelab-ca.crt && sudo update-ca-certificates --fresh`
+- macOS: `sudo security remove-trusted-cert -d homelab-ca.crt && sudo security delete-certificate -c "homelab local CA" -t /Library/Keychains/System.keychain`
+
+A instalação e a remoção no Chrome do Linux estão em [TLS](docs/entrega.md#tls).
 
 ## O que quebrou e o que aprendi
 
@@ -84,7 +93,7 @@ Medições feitas num notebook com Intel i5-11320H e 32 GB de RAM; o Docker Desk
 | [Bootstrap](docs/bootstrap.md) | Pré-requisitos com versões, o que o `bootstrap.sh` faz e o workflow `bootstrap` |
 | [Cluster kubeadm](docs/kubeadm.md) | Segundo cluster em duas VMs do VirtualBox, variáveis e manutenção |
 | [Runbooks](docs/runbooks/) | O que fazer em cada alerta: [backup](docs/runbooks/backup.md), [plataforma](docs/runbooks/platform.md) e [API de tarefas](docs/runbooks/tasks-api.md) |
-| [ADRs](docs/adr/) | As 19 decisões de arquitetura e o motivo de cada uma |
+| [ADRs](docs/adr/) | As 20 decisões de arquitetura e o motivo de cada uma |
 | [Diagramas](docs/img/src/README.md) | Como regenerar as duas imagens deste README |
 
 ## Licença

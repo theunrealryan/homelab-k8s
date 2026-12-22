@@ -41,5 +41,12 @@ Para destruir tudo:
 ```bash
 k3d cluster delete homelab
 rm -f infra/terraform/terraform.tfstate*
-certutil -user -delstore Root "homelab local CA"
 ```
+
+Se instalou a CA local no sistema (`homelab local CA`), remova-a:
+
+- Windows: `certutil -user -delstore Root "homelab local CA"`
+- Linux, Debian e Ubuntu: `sudo rm /usr/local/share/ca-certificates/homelab-ca.crt && sudo update-ca-certificates --fresh`
+- macOS: `sudo security remove-trusted-cert -d homelab-ca.crt && sudo security delete-certificate -c "homelab local CA" -t /Library/Keychains/System.keychain`
+
+A instalação e a remoção no Chrome do Linux estão em [TLS](entrega.md#tls).
