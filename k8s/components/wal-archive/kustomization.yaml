@@ -1,0 +1,24 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - pvc.yaml
+configMapGenerator:
+  - name: postgres-wal-archive
+    files:
+      - archive.sh
+      - lib.sh
+      - recover.sh
+      - walctl.sh
+patches:
+  - path: statefulset.yaml
+replacements:
+  - source:
+      kind: StatefulSet
+      name: postgres
+      fieldPath: spec.template.spec.containers.[name=postgres].image
+    targets:
+      - select:
+          kind: StatefulSet
+          name: postgres
+        fieldPaths:
+          - spec.template.spec.containers.[name=wal-archiver].image
