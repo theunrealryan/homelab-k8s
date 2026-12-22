@@ -21,6 +21,9 @@ ports:
 options:
   k3d:
     wait: true
+    loadbalancer:
+      configOverrides:
+        - settings.workerConnections=8192
   k3s:
     extraArgs:
       - arg: --secrets-encryption
