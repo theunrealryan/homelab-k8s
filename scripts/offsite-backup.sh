@@ -6,7 +6,7 @@ recipients="${AGE_RECIPIENTS_FILE:-$HOME/.config/homelab-k8s/age-recipient.txt}"
 age_bin="${AGE:-age}"
 keep="${KEEP:-14}"
 ctx="${CONTEXT:-k3d-homelab}"
-state="${TF_STATE:-$(dirname "$0")/../infra/terraform/terraform.tfstate}"
+state="${TF_STATE-$(dirname "$0")/../infra/terraform/terraform.tfstate}"
 metrics_node="${METRICS_NODE:-k3d-homelab-server-0}"
 textfile_dir=/var/lib/node-exporter/textfile
 dump_re='^tasks-[0-9]{8}T[0-9]{6}Z\.dump'
@@ -40,7 +40,11 @@ failed=0
 
 backup_state() {
   local sum target
-  [ -s "$state" ] || return 0
+  if [ -z "$state" ]; then
+    log "cópia do state desativada (TF_STATE vazio)"
+    return 0
+  fi
+  [ -s "$state" ] || { log "state do Terraform ausente ou vazio: $state (TF_STATE= vazio desativa a cópia)"; return 1; }
   mkdir -p "$dest/terraform" || return 1
   sum=$(sha256sum "$state" | cut -d' ' -f1) || return 1
   if [ "$sum" != "$(cat "$dest/terraform/last.sha256" 2>/dev/null || true)" ]; then
