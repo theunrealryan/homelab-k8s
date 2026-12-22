@@ -73,6 +73,16 @@ EXEMPTIONS = (
         reason="o alerta olha o estado fora de Healthy e Progressing, que só existe com uma Application degradada",
     ),
     Exemption(
+        metrics=("kube_pod_container_status_waiting_reason", "kube_pod_init_container_status_waiting_reason"),
+        contains='reason="CreateContainerError"',
+        reason="o kube-state-metrics só emite a série enquanto algum container está em espera; sem container preso a métrica não existe",
+    ),
+    Exemption(
+        metrics=("kube_job_failed",),
+        contains='condition="true"',
+        reason="o kube-state-metrics só emite a série de um Job que registrou falha; sem Job falhado a métrica não existe",
+    ),
+    Exemption(
         metrics=("homelab_offsite_backup_newest_dump_timestamp_seconds",),
         reason="gravada por scripts/offsite-backup.sh no arquivo de texto do node-exporter do notebook; o runner não faz a cópia fora do cluster",
     ),
