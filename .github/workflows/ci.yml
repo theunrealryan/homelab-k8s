@@ -347,12 +347,6 @@ jobs:
         run: |
           sed -i '/^  - tls$/d' k8s/overlays/dev/kustomization.yaml
           ! grep -qE '^[[:space:]]*- \.?/?tls$' k8s/overlays/dev/kustomization.yaml
-      - name: Run this commit's build instead of the promoted image
-        run: |
-          yq -i '.images = [{"name": "tasks-api", "newName": "tasks-api", "newTag": "dev"}]' k8s/overlays/dev/kustomization.yaml
-          kubectl kustomize k8s/overlays/dev | grep -E '^ +image: ' | sort -u | tee "$RUNNER_TEMP/images"
-          test "$(grep -c 'tasks-api' "$RUNNER_TEMP/images")" -eq 1
-          grep -q 'image: tasks-api:dev$' "$RUNNER_TEMP/images"
       - name: Deploy dev overlay
         run: |
           crd="$(mktemp)"
@@ -380,8 +374,6 @@ jobs:
           fi
       - name: Smoke test through Traefik
         run: bash scripts/smoke.sh http://127.0.0.1:8080 tasks.dev.localhost
-      - name: Load balancer serves the smoke test and kubectl with more idle connections than the default worker limit
-        run: bash tests/ingress/worker-connections.sh http://127.0.0.1:8080 tasks.dev.localhost k3d-homelab k3d-homelab-serverlb
       - name: Install k6
         run: |
           base="https://github.com/grafana/k6/releases/download/${K6_VERSION}"
@@ -390,6 +382,12 @@ jobs:
           curl -fsSL -o "$dir/$tarball" "$base/$tarball"
           echo "${K6_SHA256}  $dir/$tarball" | sha256sum -c -
           sudo tar xzf "$dir/$tarball" -C /usr/local/bin --strip-components=1 "k6-${K6_VERSION}-linux-amd64/k6"
+      - name: Upgrade from the promoted image to this commit's build under load
+        run: bash tests/resilience/rollout.sh tasks-dev k8s/overlays/dev http://127.0.0.1:8080 tasks.dev.localhost
+      - name: Postgres outage under load returns 503, keeps the API running and keeps the data
+        run: bash tests/resilience/postgres-outage.sh tasks-dev http://127.0.0.1:8080 tasks.dev.localhost
+      - name: Load balancer serves the smoke test and kubectl with more idle connections than the default worker limit
+        run: bash tests/ingress/worker-connections.sh http://127.0.0.1:8080 tasks.dev.localhost k3d-homelab k3d-homelab-serverlb
       - name: Load test through Traefik
         run: k6 run loadtest/ci.js
       - name: Debug on failure
@@ -397,7 +395,9 @@ jobs:
         run: |
           kubectl get pods -A -o wide
           kubectl -n tasks-dev describe pods
+          kubectl -n tasks-dev get events --sort-by=.lastTimestamp
           kubectl -n tasks-dev logs deployment/tasks-api --tail=100 || true
+          kubectl -n tasks-dev logs statefulset/postgres --tail=50 || true
 
   image:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
