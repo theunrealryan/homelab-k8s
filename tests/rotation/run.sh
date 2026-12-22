@@ -95,7 +95,7 @@ new_revisions() {
 
 terraform_rotate() {
   local revs="$1"
-  "${tf[@]}" plan -input=false -no-color -refresh=false -var "postgres_api_password_revisions=$revs" -out="$work/rotate.tfplan" >"$work/plan.txt"
+  "${tf[@]}" plan -input=false -no-color -var "postgres_api_password_revisions=$revs" -out="$work/rotate.tfplan" >"$work/plan.txt"
   grep -E '^Plan:' "$work/plan.txt"
   changes=$("${tf[@]}" show -json "$work/rotate.tfplan" | jq -r '.resource_changes[] | select(.change.actions != ["no-op"]) | "\(.address) \(.change.actions | join(","))"')
   if [ "$changes" != 'kubernetes_secret_v1.postgres_api["tasks-dev"] update' ]; then
