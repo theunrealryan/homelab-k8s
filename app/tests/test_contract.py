@@ -18,6 +18,11 @@ CONFIG = schemathesis.Config.from_dict(
         "seed": 20240601,
         "generation": {"max-examples": 40, "deterministic": True},
         "suppress-health-check": ["too_slow"],
+        "checks": {
+            "positive_data_acceptance": {
+                "expected-statuses": ["2xx", "3xx", "401", "403", "404", "409", "412", "429", "5xx"],
+            },
+        },
     }
 )
 

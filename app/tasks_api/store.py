@@ -1,6 +1,7 @@
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
+from .errors import PreconditionFailed
 from .migrate import latest_version
 
 
@@ -42,17 +43,44 @@ class PostgresStore:
                 (title,),
             ).fetchone()
 
-    def update(self, task_id, title=None, done=None):
+    def get(self, task_id):
         with self.pool.connection() as conn:
             return conn.execute(
-                "UPDATE tasks SET title = COALESCE(%s, title), done = COALESCE(%s, done) "
-                "WHERE id = %s RETURNING id, title, done",
-                (title, done, task_id),
+                "SELECT id, title, done, version FROM tasks WHERE id = %s",
+                (task_id,),
             ).fetchone()
 
-    def delete(self, task_id):
+    def update(self, task_id, title=None, done=None, versions=None):
+        sql = (
+            "UPDATE tasks SET title = COALESCE(%s, title), done = COALESCE(%s, done), version = version + 1 "
+            "WHERE id = %s"
+        )
+        params = [title, done, task_id]
+        if versions is not None:
+            sql += " AND version = ANY(%s::bigint[])"
+            params.append(list(versions))
         with self.pool.connection() as conn:
-            return conn.execute("DELETE FROM tasks WHERE id = %s RETURNING id", (task_id,)).fetchone() is not None
+            task = conn.execute(sql + " RETURNING id, title, done, version", params).fetchone()
+            if task is None and versions is not None and self.exists(conn, task_id):
+                raise PreconditionFailed
+            return task
+
+    def delete(self, task_id, versions=None):
+        sql = "DELETE FROM tasks WHERE id = %s"
+        params = [task_id]
+        if versions is not None:
+            sql += " AND version = ANY(%s::bigint[])"
+            params.append(list(versions))
+        with self.pool.connection() as conn:
+            if conn.execute(sql + " RETURNING id", params).fetchone() is not None:
+                return True
+            if versions is not None and self.exists(conn, task_id):
+                raise PreconditionFailed
+            return False
+
+    @staticmethod
+    def exists(conn, task_id):
+        return conn.execute("SELECT 1 FROM tasks WHERE id = %s", (task_id,)).fetchone() is not None
 
     def close(self):
         self.pool.close()
