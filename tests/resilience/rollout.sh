@@ -76,6 +76,8 @@ done
 gone=$(elapsed)
 echo "t=${gone}s: pod(s) antigo(s) encerrado(s)"
 
+kubectl logs -n "$ns" -l "$selector" -c migrate --context "$ctx" --tail=3
+
 sleep "$settle"
 rc=0
 wait "$k6pid" || rc=$?
