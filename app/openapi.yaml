@@ -1,0 +1,362 @@
+openapi: 3.0.3
+info:
+  title: Tasks API
+  version: 1.0.0
+  description: >-
+    Contrato da API de tarefas, escrito à mão e conferido por testes contra o Postgres real.
+    HEAD e OPTIONS são atendidos pelo Flask em toda rota e não aparecem aqui.
+servers:
+  - url: /
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Liveness, sem tocar no banco
+      responses:
+        "200":
+          description: O processo responde
+          headers:
+            X-Content-Type-Options:
+              $ref: "#/components/headers/XContentTypeOptions"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [healthy]
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+  /ready:
+    get:
+      operationId: getReady
+      summary: Readiness, testa o Postgres e a versão do schema
+      responses:
+        "200":
+          description: Banco alcançável e schema na versão esperada
+          headers:
+            X-Content-Type-Options:
+              $ref: "#/components/headers/XContentTypeOptions"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ready]
+        "503":
+          description: Banco inalcançável ou schema atrás da versão do código
+          headers:
+            X-Content-Type-Options:
+              $ref: "#/components/headers/XContentTypeOptions"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [unavailable]
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+  /tasks:
+    get:
+      operationId: listTasks
+      summary: Lista tarefas em ordem de id
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Tamanho da página
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: after
+          in: query
+          required: false
+          description: Devolve só tarefas com id maior que este
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 9223372036854775807
+            default: 0
+      responses:
+        "200":
+          description: Página de tarefas
+          headers:
+            X-Content-Type-Options:
+              $ref: "#/components/headers/XContentTypeOptions"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+            Link:
+              description: Presente só quando há outra página, no formato `</tasks?limit=N&after=ID>; rel="next"`
+              required: false
+              schema:
+                type: string
+                pattern: '^</tasks\?limit=[0-9]+&after=[0-9]+>; rel="next"$'
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 100
+                items:
+                  $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DatabaseUnavailable"
+    post:
+      operationId: createTask
+      summary: Cria uma tarefa
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewTask"
+      responses:
+        "201":
+          description: Tarefa criada
+          headers:
+            X-Content-Type-Options:
+              $ref: "#/components/headers/XContentTypeOptions"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DatabaseUnavailable"
+  /tasks/{task_id}:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    put:
+      operationId: updateTask
+      summary: Atualiza título e/ou estado
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskUpdate"
+      responses:
+        "200":
+          description: Tarefa atualizada
+          headers:
+            X-Content-Type-Options:
+              $ref: "#/components/headers/XContentTypeOptions"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DatabaseUnavailable"
+    delete:
+      operationId: deleteTask
+      summary: Remove uma tarefa
+      responses:
+        "200":
+          description: Tarefa removida
+          headers:
+            X-Content-Type-Options:
+              $ref: "#/components/headers/XContentTypeOptions"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [result]
+                properties:
+                  result:
+                    type: boolean
+                    enum: [true]
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DatabaseUnavailable"
+components:
+  parameters:
+    TaskId:
+      name: task_id
+      in: path
+      required: true
+      description: Id da tarefa; qualquer outra coisa que não seja inteiro sem sinal cai em 404 de rota
+      schema:
+        type: integer
+        format: int64
+        minimum: 0
+        maximum: 9223372036854775807
+  headers:
+    XContentTypeOptions:
+      description: Sempre `nosniff`
+      required: true
+      schema:
+        type: string
+        enum: [nosniff]
+    CacheControl:
+      description: Sempre `no-store`
+      required: true
+      schema:
+        type: string
+        enum: [no-store]
+    Allow:
+      description: Métodos aceitos pela rota
+      required: true
+      schema:
+        type: string
+        pattern: '^(DELETE|GET|HEAD|OPTIONS|POST|PUT)(, (DELETE|GET|HEAD|OPTIONS|POST|PUT))*$'
+  schemas:
+    Task:
+      type: object
+      required: [id, title, done]
+      properties:
+        id:
+          type: integer
+          format: int64
+        title:
+          type: string
+        done:
+          type: boolean
+    Title:
+      type: string
+      minLength: 1
+      maxLength: 200
+      pattern: '^[^\u0000]*[^\s\u0000][^\u0000]*$'
+      description: >-
+        Texto de 1 a 200 caracteres depois de remover espaços das pontas; sem NUL e sem
+        surrogates soltos. Em branco é recusado.
+    NewTask:
+      type: object
+      required: [title]
+      properties:
+        title:
+          $ref: "#/components/schemas/Title"
+    TaskUpdate:
+      type: object
+      minProperties: 1
+      anyOf:
+        - required: [title]
+        - required: [done]
+      properties:
+        title:
+          $ref: "#/components/schemas/Title"
+        done:
+          type: boolean
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+  responses:
+    InvalidRequest:
+      description: Parâmetro, corpo ou JSON inválido, inclusive aninhado demais para o parser
+      headers:
+        X-Content-Type-Options:
+          $ref: "#/components/headers/XContentTypeOptions"
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Tarefa inexistente ou rota que não existe
+      headers:
+        X-Content-Type-Options:
+          $ref: "#/components/headers/XContentTypeOptions"
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    MethodNotAllowed:
+      description: Método fora dos aceitos pela rota
+      headers:
+        X-Content-Type-Options:
+          $ref: "#/components/headers/XContentTypeOptions"
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+        Allow:
+          $ref: "#/components/headers/Allow"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    PayloadTooLarge:
+      description: Corpo acima de 16 KiB
+      headers:
+        X-Content-Type-Options:
+          $ref: "#/components/headers/XContentTypeOptions"
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InternalError:
+      description: Falha inesperada
+      headers:
+        X-Content-Type-Options:
+          $ref: "#/components/headers/XContentTypeOptions"
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    DatabaseUnavailable:
+      description: Postgres inalcançável
+      headers:
+        X-Content-Type-Options:
+          $ref: "#/components/headers/XContentTypeOptions"
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
