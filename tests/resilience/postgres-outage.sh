@@ -6,7 +6,7 @@ base="${2:?uso: postgres-outage.sh <namespace> <url-base> <host> [contexto]}"
 host="${3:?uso: postgres-outage.sh <namespace> <url-base> <host> [contexto]}"
 ctx="${4:-k3d-homelab}"
 rate="${RATE:-5}"
-duration="${DURATION:-30}"
+max_duration="${MAX_DURATION:-120}"
 warmup="${WARMUP:-5}"
 settle="${SETTLE:-5}"
 limit="${RECOVERY_LIMIT:-45}"
@@ -80,7 +80,8 @@ for i in $(seq 1 "$markers"); do
 done
 echo "tarefas criadas antes da queda: ${ids[*]}"
 
-k6 run --quiet -e "BASE=$base" -e "HOST=$host" -e "RATE=$rate" -e "DURATION=${duration}s" -e "PREFIX=load" -e ALLOW_503=1 -e TIMEOUT=15s -e "MAX_DURATION_MS=$max_latency" "$here/traffic.js" >"$tmp/k6.log" 2>&1 &
+k6_address="127.0.0.1:6565"
+k6 run --quiet --address "$k6_address" -e "BASE=$base" -e "HOST=$host" -e "RATE=$rate" -e "DURATION=${max_duration}s" -e "PREFIX=load" -e ALLOW_503=1 -e TIMEOUT=15s -e "MAX_LATENCY_MS=$max_latency" -e "SUMMARY_FILE=$tmp/summary.json" "$here/rollout-traffic.js" >"$tmp/k6.log" 2>&1 &
 k6pid=$!
 start=$(now_ms)
 sleep "$warmup"
@@ -144,17 +145,26 @@ else
   fi
 fi
 
-elapsed_s=$((($(now_ms) - start) / 1000))
 sleep "$settle"
-rc=0
-wait "$k6pid" || rc=$?
-k6pid=""
-cat "$tmp/k6.log"
-if [ $((elapsed_s + settle)) -ge "$duration" ]; then
-  bad "a carga de ${duration}s acabou antes da recuperação mais ${settle}s: aumente DURATION"
+if ! kill -0 "$k6pid" 2>/dev/null; then
+  cat "$tmp/k6.log"
+  echo "a carga acabou antes da recuperação mais ${settle}s (teto de ${max_duration}s): aumente MAX_DURATION" >&2
+  exit 1
 fi
-if [ "$rc" -ne 0 ]; then
-  bad "k6 terminou com $rc: houve resposta fora de 2xx e 503, iteração descartada ou latência máxima acima de ${max_latency} ms"
+curl -fsS --max-time 5 -X PATCH "http://$k6_address/v1/status" -H 'Content-Type: application/json' \
+  -d '{"data":{"type":"status","id":"default","attributes":{"stopped":true}}}' >/dev/null
+wait "$k6pid" || true
+k6pid=""
+echo "t=$((($(now_ms) - start) / 1000))s: carga encerrada"
+cat "$tmp/k6.log"
+if [ ! -s "$tmp/summary.json" ]; then
+  bad "o k6 não gravou o resumo"
+else
+  cat "$tmp/summary.json"
+  echo
+  if ! jq -e '.failed | length == 0' "$tmp/summary.json" >/dev/null; then
+    bad "houve resposta fora de 2xx e 503, iteração descartada ou latência máxima acima de ${max_latency} ms"
+  fi
 fi
 
 pods_after=$(api_pods)
