@@ -17,9 +17,12 @@ class PostgresStore:
                 "keepalives_idle": 30,
                 "keepalives_interval": 5,
                 "keepalives_count": 3,
+                "connect_timeout": 2,
+                "tcp_user_timeout": 5000,
             },
             check=ConnectionPool.check_connection,
-            timeout=5,
+            timeout=1,
+            reconnect_timeout=1,
             open=True,
         )
         self.expected_version = latest_version()
