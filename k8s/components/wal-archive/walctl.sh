@@ -1,12 +1,12 @@
 #!/bin/sh
 set -u
-. /wal-scripts/lib.sh
+. "${WAL_SCRIPTS:-/wal-scripts}/lib.sh"
 
-root=/wal-archive
+root=${ARCHIVE_ROOT:-/wal-archive}
 interval=$((${BASE_INTERVAL_HOURS:-24} * 3600))
 keep=${BASE_KEEP:-2}
 budget_kb=$((${ARCHIVE_BUDGET_MB:-1536} * 1024))
-state=/tmp/walctl
+state=${WALCTL_STATE:-/tmp/walctl}
 stop=0
 trap 'stop=1' TERM INT
 
@@ -144,6 +144,7 @@ tick() {
 log "arquivador iniciado: base a cada ${BASE_INTERVAL_HOURS:-24} h, ${keep} bases, orçamento de $((budget_kb / 1024)) MiB"
 while [ "$stop" = 0 ]; do
   (tick) || log "rodada falhou"
+  [ -z "${WALCTL_ONCE:-}" ] || break
   sleep 60 &
   wait $!
 done
