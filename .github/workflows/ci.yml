@@ -220,6 +220,7 @@ jobs:
       - run: terraform fmt -check -recursive
       - run: terraform init -backend=false -input=false -lockfile=readonly
       - run: terraform validate
+      - run: terraform test
 
   postgres-check:
     runs-on: ubuntu-latest
@@ -443,7 +444,11 @@ jobs:
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
-          docker pull "$IMAGE@$DIGEST"
+          for attempt in 1 2 3 4 5; do
+            docker pull "$IMAGE@$DIGEST" && break
+            if [ "$attempt" -eq 5 ]; then exit 1; fi
+            sleep $((attempt * 3))
+          done
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
             image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE@$DIGEST"
 
@@ -577,7 +582,11 @@ jobs:
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
-          docker pull "$IMAGE@$DIGEST"
+          for attempt in 1 2 3 4 5; do
+            docker pull "$IMAGE@$DIGEST" && break
+            if [ "$attempt" -eq 5 ]; then exit 1; fi
+            sleep $((attempt * 3))
+          done
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
             image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE@$DIGEST"
 
