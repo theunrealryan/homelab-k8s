@@ -35,10 +35,13 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Scan every image the prod overlay pins
+      - name: Scan every image the prod overlay and the alert sink pin
         run: |
           images=$(kubectl kustomize k8s/overlays/prod | sed -n 's/^ *image: //p' | sort -u)
           test -n "$images"
+          sink=$(sed -n '/^variable "alert_sink_image"/,/^}/s/^ *default *= *"\(.*\)"$/\1/p' infra/terraform/variables.tf)
+          test -n "$sink"
+          images=$(printf '%s\n%s\n' "$images" "$sink" | sort -u)
           status=0
           for img in $images; do
             echo "::group::$img"
