@@ -133,3 +133,8 @@ def test_parse_star_and_weak_rules():
     assert parse('W/"3", "4"', allow_weak=False) == {4}
     assert parse('W/"3", "4"', allow_weak=True) == {3, 4}
     assert parse('"3" "4"', allow_weak=True) == frozenset()
+
+
+@pytest.mark.parametrize("header", ['"3",', ',"3"', '"3" ,, "4"', "W/3", '"3"x'])
+def test_parse_rejects_malformed_lists(header):
+    assert parse(header, allow_weak=True) == frozenset()
