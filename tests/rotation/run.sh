@@ -11,9 +11,9 @@ ctx=k3d-homelab
 ns=tasks-dev
 host=tasks.dev.localhost
 port=8443
-orders="${ROTATE_ORDERS:-documented}"
+orders="${ROTATE_ORDERS:-documented documented+drop}"
 budget_s="${ROTATE_BUDGET_S:-90}"
-max_gap_ms="${ROTATE_MAX_GAP_MS:-0}"
+max_gap_ms="${ROTATE_MAX_GAP_MS:-10000}"
 writers="${ROTATE_WRITERS:-3}"
 pause="${ROTATE_PAUSE:-0.2}"
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -132,10 +132,9 @@ drop_old_sessions() {
 }
 
 rotate_once() {
-  local scenario="$1" idx="$2" order old revs before_count drop=0 old_ip
-  order="${scenario%+drop}"
-  [ "$order" != "$scenario" ] && drop=1
-  echo "== ordem: $scenario"
+  local scenario="$1" idx="$2" old revs before_count drop=0 old_ip
+  [ "$scenario" = documented+drop ] && drop=1
+  echo "== rotação: terraform, app-role.sh, restart$([ "$drop" = 1 ] && echo ", com as sessões da API derrubadas depois do app-role.sh")"
   wait_single_api_pod
   old_ip=$(api_pod_ips)
   old=$(secret_pw)
@@ -149,20 +148,9 @@ rotate_once() {
   t_tf=$(now_ms)
   terraform_rotate "$revs"
   t_tf_done=$(now_ms)
-  case "$order" in
-    documented)
-      t_role=$(now_ms); apply_role; t_role_done=$(now_ms)
-      [ "$drop" = 1 ] && drop_old_sessions "$old_ip"
-      t_restart=$(now_ms); restart_api; wait_api
-      ;;
-    restart-first)
-      t_restart=$(now_ms); restart_api
-      t_role=$(now_ms); apply_role; t_role_done=$(now_ms)
-      [ "$drop" = 1 ] && drop_old_sessions "$old_ip"
-      wait_api
-      ;;
-    *) fail "ordem desconhecida: $order" ;;
-  esac
+  t_role=$(now_ms); apply_role; t_role_done=$(now_ms)
+  [ "$drop" = 1 ] && drop_old_sessions "$old_ip"
+  t_restart=$(now_ms); restart_api; wait_api
   t_done=$(now_ms)
   sleep 3
   load_off
@@ -185,6 +173,9 @@ rotate_once() {
   done
   echo "conexões do tasks_app vindas do pod novo ($ips): $mine"
   [ "$mine" -ge 1 ] || fail "o pod novo da API não conectou como tasks_app"
+  case ",$ips," in
+    *",$old_ip,"*) fail "o pod da API não foi recriado depois da rotação" ;;
+  esac
 
   local acked persisted lost kept
   cat "$work"/write[0-9]*.log | awk '$2 == 201 { print $3 }' | sort >"$work/acked"
@@ -201,8 +192,10 @@ rotate_once() {
   read -r wn wg < <(gap "$work/merged.log" 201)
   echo "GET /ready a cada 100 ms: $(wc -l <"$work/ready.log") respostas, $rn falhas, maior janela contínua de falha $rg ms"
   echo "POST /tasks, $writers clientes com pausa de ${pause}s: $(wc -l <"$work/merged.log") pedidos, $wn falhas, maior janela contínua de falha $wg ms"
-  if [ "$max_gap_ms" -gt 0 ] && [ "$rg" -gt "$max_gap_ms" ]; then
-    fail "a API ficou $rg ms sem responder em /ready, limite $max_gap_ms ms"
+  if [ "$drop" = 1 ]; then
+    [ "$rg" -le "$max_gap_ms" ] || fail "a API ficou $rg ms sem responder em /ready, limite $max_gap_ms ms"
+  else
+    [ "$rn" = 0 ] || fail "rotação sem reconexão forçada teve $rn falhas em /ready"
   fi
 }
 
