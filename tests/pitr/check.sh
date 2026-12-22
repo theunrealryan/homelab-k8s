@@ -82,7 +82,7 @@ echo "falhas do archive_command: $failed_before antes, $failed_after depois"
 [ "$failed_after" = "$failed_before" ] || { echo "o archive_command falhou durante o teste" >&2; exit 1; }
 if [ -n "${OLD_COUNT:-}" ]; then
   start=$(date +%s)
-  old=$(kubectl exec -n "$ns" postgres-0 -c wal-archiver --context "$ctx" -- ls /wal-archive | grep -v -x -e "$sysid" -e 'lost+found' | head -n 1 || true)
+  old=$(kubectl exec -n "$ns" postgres-0 -c wal-archiver --context "$ctx" -- sh -c 'ls /wal-archive' | grep -v -x -e "$sysid" -e 'lost+found' | head -n 1 || true)
   [ -n "$old" ] || { echo "o arquivo não tem o identificador do banco anterior ao volume novo" >&2; exit 1; }
   at_old=$(SYSID="$old" bash "$root/scripts/pitr-restore.sh" "$ns" latest "$ctx")
   wrong=$(SYSID=1 bash "$root/scripts/pitr-restore.sh" "$ns" latest "$ctx" 2>&1 || true)

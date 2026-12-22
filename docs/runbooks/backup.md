@@ -161,14 +161,14 @@ Só o `tasks-dev` arquiva WAL ([ADR 0020](../adr/0020-arquivamento-de-wal-e-pitr
 Se o `data-postgres-0` foi apagado ou recriado, o banco novo tem outro `system_identifier` e o arquivo do banco antigo continua em `/wal-archive/<identificador antigo>`. O `pitr-restore.sh` olharia o diretório do banco novo, vazio. Liste os identificadores e recupere do antigo até o fim do arquivo:
 
 ```bash
-kubectl exec postgres-0 -c wal-archiver -n tasks-dev --context k3d-homelab -- ls /wal-archive
+kubectl exec postgres-0 -c wal-archiver -n tasks-dev --context k3d-homelab -- sh -c 'ls /wal-archive'
 SYSID=<IDENTIFICADOR_ANTIGO> bash scripts/pitr-restore.sh tasks-dev latest
 ```
 
 Com `SYSID` e `latest`, o script não consulta o banco em uso. Com um instante no lugar de `latest`, ele ainda precisa do banco em uso para normalizar o fuso; use `latest` se o banco novo ainda não está de pé. A troca do banco novo segue o passo 4 (`DUMP=` e `restore.sh`). Depois de conferir os dados, apague o diretório antigo para liberar o disco do nó:
 
 ```bash
-kubectl exec postgres-0 -c wal-archiver -n tasks-dev --context k3d-homelab -- rm -rf /wal-archive/<IDENTIFICADOR_ANTIGO>
+kubectl exec postgres-0 -c wal-archiver -n tasks-dev --context k3d-homelab -- sh -c 'rm -rf /wal-archive/<IDENTIFICADOR_ANTIGO>'
 ```
 
 Erros do `pitr-restore.sh`:
