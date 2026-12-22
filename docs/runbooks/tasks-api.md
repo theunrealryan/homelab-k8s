@@ -139,16 +139,16 @@ kubectl get pods -n <NS> --context k3d-homelab -l app.kubernetes.io/name=tasks-a
 
 A primeira consulta tem de devolver `tasks_app`, e os `client_addr` da segunda têm de ser só IPs de pods da API que o `get pods` lista, sem o pod antigo. Para provar que a senha antiga foi recusada, a antiga tem de ser guardada antes do `apply`, porque o Secret a perde; o ensaio a mantém numa variável do shell.
 
-Medido no run 50958679391 (commit `2f1bf25`, runner do GitHub, 1 réplica no dev):
+Medido no run 50960145219 (runner do GitHub, 1 réplica no dev):
 
 | Passo | Duração |
 | --- | --- |
-| `terraform plan` e `apply` (com refresh) | 11,9 s |
-| `app-role.sh` | 0,5 s |
-| `rollout restart` até o Deployment disponível | 3,8 s |
-| Ensaio inteiro, duas rotações | 59 s |
+| `terraform plan` e `apply` (com refresh) | 7,5 s |
+| `app-role.sh` | 0,4 s |
+| `rollout restart` até o Deployment disponível | 4,8 s |
+| Ensaio inteiro, duas rotações | 50 s |
 
-As duas rotações do run (a segunda é o pior caso, abaixo) terminaram com a senha nova conectando como `tasks_app`, a antiga recusada com `password authentication failed`, as conexões do `tasks_app` só no pod novo, 277 e 195 gravações confirmadas com 201 todas presentes no banco, e as 3 tarefas anteriores intactas.
+As duas rotações do run (a segunda é o pior caso, abaixo) terminaram com a senha nova conectando como `tasks_app`, a antiga recusada com `password authentication failed`, as conexões do `tasks_app` só no pod novo, 255 e 149 gravações confirmadas com 201 todas presentes no banco, e as 3 tarefas anteriores intactas.
 
 As duas janelas da ordem:
 
@@ -157,8 +157,8 @@ As duas janelas da ordem:
 | Entre o `apply` e o `app-role.sh` | Secret novo, banco com a senha antiga | Pod criado nesse intervalo (reinício, HPA) lê a senha nova, não autentica e o `/ready` responde 503. Os pods antigos seguem nas conexões que já têm; com `maxUnavailable: 0` o Service não perde réplica |
 | Entre o `app-role.sh` e o pod novo pronto | Banco novo, pods antigos com a senha antiga no ambiente | O `ALTER ROLE` não derruba sessões, então o pod antigo serve enquanto o pool tem conexões abertas. Se ele precisar abrir uma (sessão derrubada, reinício do Postgres, `max_lifetime` de 1 h do pool do `psycopg_pool`), a conexão falha e o `/ready` responde 503 até o pod novo ficar pronto |
 
-Sem forçar reconexão, o mesmo run teve 0 falhas em 169 respostas de `/ready` e em 277 `POST /tasks`; com 8 clientes saturando o pool, run 50953978898, também foram 0 falhas em ambas as ordens. No pior caso, o ensaio derruba as sessões do pod antigo logo depois do `app-role.sh`: `/ready` ficou 4,3 s sem 200 (3 falhas em 120 respostas), e os `POST /tasks` tiveram 6 falhas, a maior janela de 6,4 s (cada falha espera até 3 s do `curl`). O limite do ensaio é 10 s.
+Sem forçar reconexão, a primeira rotação do run teve 0 falhas em 160 respostas de `/ready` e em 255 `POST /tasks`; com 8 clientes saturando o pool, run 50953978898, também foram 0 falhas em ambas as ordens. No pior caso, o ensaio derruba as sessões do pod antigo logo depois do `app-role.sh`: `/ready` ficou 4,2 s sem 200 (3 falhas em 97 respostas; de 4,24 s a 5,25 s nas 6 medições com sessões derrubadas), e os `POST /tasks` tiveram 6 falhas, com a maior janela entre 0,4 s e 6,4 s (cada falha espera até 3 s do `curl`). O limite do ensaio é 10 s.
 
-Reiniciar a API antes do `app-role.sh` não encurta o pior caso: 4,25 s nas duas ordens, run 50957098963. Nenhuma ordem zera a janela, porque o pod novo só fica pronto depois do `ALTER ROLE`, e o Postgres guarda uma senha por papel. Zerar exige dois papéis com os mesmos privilégios, `tasks_app` e um segundo, alternando a cada rotação: o Deployment passa a usar o papel livre com a senha nova enquanto os pods antigos seguem no outro. É uma mudança em Terraform, `app-role.sh`, Deployment e `restore.sh`, e não foi feita.
+Reiniciar a API antes do `app-role.sh` não encurta o pior caso: duas medições em cada ordem no run 50957098963, de 4,25 s a 5,25 s com o `app-role.sh` primeiro e 4,25 s e 4,27 s com o restart primeiro. Nenhuma ordem zera a janela, porque o pod novo só fica pronto depois do `ALTER ROLE`, e o Postgres guarda uma senha por papel. Zerar exige dois papéis com os mesmos privilégios, `tasks_app` e um segundo, alternando a cada rotação: o Deployment passa a usar o papel livre com a senha nova enquanto os pods antigos seguem no outro. É uma mudança em Terraform, `app-role.sh`, Deployment e `restore.sh`, e não foi feita.
 
 O ensaio muda a revisão de `tasks-dev` no state do runner (de 1 para 2 e depois para 3), então um `terraform plan` depois dele no mesmo job proporia voltar o Secret à revisão 1 e gerar outra senha. O passo roda por último no job `from-scratch`.
