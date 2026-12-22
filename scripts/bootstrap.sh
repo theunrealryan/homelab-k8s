@@ -91,6 +91,9 @@ if [ "$api_conn" -lt 1 ] || [ "$owner_conn" -ne 0 ]; then
 fi
 bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost "$work/ca.crt"
 
+step "pitr no dev"
+bash tests/pitr/check.sh tasks-dev "$ctx"
+
 step "prod sync em $revision"
 bash scripts/prod-preflight.sh "$revision" "$ctx"
 kubectl patch application tasks-prod -n argocd --context "$ctx" --type merge \

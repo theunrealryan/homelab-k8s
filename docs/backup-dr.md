@@ -31,6 +31,7 @@ O Terraform ocupa 347 dos 552 s. O dump do prod tinha 0 tarefas, então o restor
 | | Valor |
 | --- | --- |
 | Perda máxima de dados (RPO) | Meta de 24 h, quando as duas rodadas diárias acontecem: o CronJob às 21h e a cópia cifrada às 21h30, que só roda com o usuário logado e o Docker de pé. O cluster alerta quando o último dump tem mais de 26 h ([Backup agendado](#backup-agendado)). Fora do notebook, o alerta olha a idade do dump mais novo de cada namespace na pasta sincronizada e também dispara com 26 h ([Cópia fora do cluster](#cópia-fora-do-cluster)) |
+| Perda máxima no dev para erro lógico ou perda do volume de dados | 61 s (`archive_timeout` de 60 s mais o tempo de gravar o segmento), numa janela de 24 a 48 h ([Arquivamento de WAL](#arquivamento-de-wal-e-recuperação-para-um-instante-dev)). Vale enquanto o arquivo sobrevive: ele fica no mesmo disco do notebook, e a perda da máquina continua com RPO de 24 h |
 | Tempo medido para reconstruir tudo com restore | 552 s no ensaio manual, com os passos acima. No workflow `bootstrap`, o job `from-scratch` levou de 220 s a 339 s (mediana de 272 s) em 51 runs de PR com sucesso, de 58 em que o job rodou (14/12 a 20/12/2026, corte às 20:55 UTC), com backup e restore no dev em vez dos dumps do OneDrive |
 
 ## Backup e restore
@@ -87,6 +88,28 @@ Medido:
 - No dev, os dois primeiros jobs falharam com `Connection refused`. A NetworkPolicy libera o pod do backup, mas o kube-router ainda não tinha o IP do pod novo quando a primeira conexão saiu. O script agora tenta o `pg_isready` até 30 vezes, com 1 s entre as tentativas; no job seguinte, bastou 1 nova tentativa.
 - Com o papel `backup`, `SELECT` funciona, `INSERT` dá `permission denied for table tasks` e `CREATE TABLE` dá `permission denied for schema public`.
 - Num Postgres 18 com 500 mil linhas (63 MB), o script gerou um dump de 14,6 MB e verificou o restore em 4 s, nas duas rodadas.
+
+### Arquivamento de WAL e recuperação para um instante (dev)
+
+O `pg_dump` diário deixa até 24 h de perda: um `DELETE` errado às 20h só volta ao dump da noite anterior. No `tasks-dev`, o componente `k8s/components/wal-archive` guarda o WAL e bases físicas verificadas e permite voltar a um instante ([ADR 0020](adr/0020-arquivamento-de-wal-e-pitr-no-dev.md)). O prod não tem o componente, e o `kubectl kustomize k8s/overlays/prod` ficou idêntico (802 linhas, mesmo sha256) antes e depois da mudança.
+
+| Peça | O que faz |
+| --- | --- |
+| `archive_command` (`archive.sh`) | Comprime o segmento com `gzip`, grava num temporário, faz `sync`, cria o nome final com `ln` (nunca sobrescreve) e faz `sync` do diretório. Um segmento já arquivado com o mesmo conteúdo sai com 0; com conteúdo diferente, sai com 1 |
+| `archive_timeout=60` | Fecha o segmento 60 s depois da última troca, se houve atividade. Um segmento quase vazio comprimido tem 16,3 a 22,6 KB, no máximo 1.440 por dia |
+| PVC `postgres-wal-archive` (2 Gi) | Separado do volume de dados. Caminho `/wal-archive/<system_identifier>/{wal,base}`; o identificador evita colisão quando o volume de dados é recriado |
+| Contêiner `wal-archiver` | A cada 24 h, `pg_basebackup` pelo socket do pod, `pg_verifybackup` e só então o nome final. Guarda 2 bases e apaga só o WAL anterior ao segmento inicial da mais antiga. Orçamento de 1.536 MiB medido com `du`, porque o `local-path` não aplica o tamanho do PVC |
+| `scripts/pitr-restore.sh` | Sobe o pod `postgres-pitr`, sem rede e com o arquivo somente leitura, recupera até o instante, mostra a contagem de `tasks` e apaga o pod |
+
+O `pg_basebackup` roda pelo socket do pod e como `postgres`: o `pg_hba.conf` da imagem aceita replicação local sem senha, então não há papel, Secret ou NetworkPolicy novos. Um `pg_basebackup` de outro contêiner, com a senha certa, recebeu `no pg_hba.conf entry for replication connection`.
+
+O instante é o `now()` do banco, com fuso. O relógio do Windows não serve: o Docker Desktop roda numa VM. A recuperação só para num instante se o arquivo tiver um commit depois dele; num banco ocioso depois do erro, force `select pg_current_xact_id()` e `select pg_switch_wal()` antes. O passo a passo, com a troca manual do banco em uso, está no [runbook](runbooks/backup.md#recuperar-o-dev-para-um-instante-pitr).
+
+Medido no job `from-scratch` (run 50951000940, commit `4760945`): 3 tarefas, 5 criadas (8), instante do banco registrado, `DELETE` (3), commit e `pg_switch_wal()`. A recuperação até o instante antes do `DELETE` contou 8 tarefas, e a posterior contou 3, cada uma em 4 s, sem falha do `archive_command`. O RPO medido, sem forçar a troca de segmento, foi de 55,2 s entre o commit e o segmento arquivado. O passo levou 100 s e o job 485 s, contra 368 s, 393 s, 403 s e 388 s nos quatro runs com sucesso anteriores. O teste falhou antes do componente no run 50947540862.
+
+Crescimento do arquivo no pior caso, com a base de 47 MiB, 22,7 MiB por dia de segmentos forçados e 61 bytes de WAL comprimido por linha: 139 MiB de pico com mil linhas por dia, 255 MiB com um milhão e 1.302 MiB com dez milhões. Acima de 12 milhões de linhas por dia, o arquivador descarta a base mais antiga para ficar no orçamento. Se o `archive_command` falhar de qualquer jeito, o `pg_wal` cresce no volume de dados; o `wal-archiver` registra o erro e o [runbook](runbooks/backup.md#arquivamento-de-wal-falhando-ou-cheio-dev) lista as consultas. Não há alerta, porque o repositório não tem `postgres_exporter`.
+
+O arquivo fica no mesmo disco do notebook. Ele reduz a perda por erro lógico e por perda do volume de dados; a perda da máquina continua coberta só pelo dump diário e pela cópia fora do cluster.
 
 ### Cópia fora do cluster
 
