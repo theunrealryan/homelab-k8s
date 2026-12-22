@@ -3,8 +3,10 @@ set -eu
 
 keep="${KEEP:-7}"
 out="/backups/tasks-$(date -u +%Y%m%dT%H%M%SZ).dump"
+partial_stale_min=16
 PGDATA=""
 snap_pid=""
+child=""
 
 cleanup() {
   status=$?
@@ -19,9 +21,27 @@ cleanup() {
     pg_ctl --wait --mode=immediate stop >/dev/null 2>&1 || true
     rm -rf "$PGDATA"
   fi
+  if [ -n "$child" ]; then
+    kill "$child" 2>/dev/null || true
+  fi
   rm -f "$out.partial" /tmp/snap.in /tmp/snap.out
 }
 trap cleanup EXIT
+trap 'exit 143' TERM
+
+find /backups -maxdepth 1 -type f -name 'tasks-*.dump.partial' -mmin "+$partial_stale_min" -print -delete || true
+
+run() {
+  "$@" &
+  child=$!
+  if wait "$child"; then
+    child=""
+  else
+    status=$?
+    child=""
+    return "$status"
+  fi
+}
 
 tries=0
 until pg_isready --quiet; do
@@ -51,7 +71,7 @@ until [ "$(wc -l </tmp/snap.out)" -ge 2 ]; do
 done
 snapshot=$(sed -n 1p /tmp/snap.out)
 source_rows=$(sed -n 2p /tmp/snap.out)
-pg_dump --format=custom --snapshot="$snapshot" --file="$out.partial"
+run pg_dump --format=custom --snapshot="$snapshot" --file="$out.partial"
 printf '%s\n' 'COMMIT;' >&3
 exec 3>&-
 wait "$snap_pid"
@@ -64,7 +84,7 @@ pg_ctl --wait --log=/tmp/pg.log \
   --options="-k /tmp -c listen_addresses='' -c shared_buffers=32MB -c max_connections=10 -c fsync=off -c autovacuum=off" \
   start >/dev/null
 createdb --host=/tmp --username=postgres verify
-pg_restore --host=/tmp --username=postgres --dbname=verify --exit-on-error --no-owner --no-acl "$out.partial"
+run pg_restore --host=/tmp --username=postgres --dbname=verify --exit-on-error --no-owner --no-acl "$out.partial"
 rows=$(psql --host=/tmp --username=postgres --dbname=verify -XAtq -c 'SELECT count(*) FROM tasks')
 pg_ctl --wait --mode=fast stop >/dev/null
 rm -rf "$PGDATA"
