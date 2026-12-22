@@ -1,0 +1,171 @@
+mock_provider "kubernetes" {
+  override_during = plan
+
+  mock_resource "kubernetes_secret_v1" {
+    defaults = {
+      data = { unset = "x" }
+    }
+  }
+}
+mock_provider "helm" {}
+mock_provider "random" {}
+
+override_data {
+  target          = data.kubernetes_nodes.all
+  override_during = plan
+  values = {
+    nodes = [
+      { status = [{ addresses = [{ type = "InternalIP", address = "172.20.0.2" }] }] },
+    ]
+  }
+}
+
+run "secrets_carry_no_plain_data" {
+  command = plan
+
+  assert {
+    condition = alltrue(concat(
+      [for s in values(kubernetes_secret_v1.postgres) : nonsensitive(s.data) == tomap({ unset = "x" })],
+      [for s in values(kubernetes_secret_v1.postgres_api) : nonsensitive(s.data) == tomap({ unset = "x" })],
+      [for s in values(kubernetes_secret_v1.postgres_backup) : nonsensitive(s.data) == tomap({ unset = "x" })],
+      [
+        nonsensitive(kubernetes_secret_v1.grafana_admin.data) == tomap({ unset = "x" }),
+        nonsensitive(kubernetes_secret_v1.argocd_admin.data) == tomap({ unset = "x" }),
+        nonsensitive(kubernetes_secret_v1.argocd_secret.data) == tomap({ unset = "x" }),
+      ],
+    ))
+    error_message = "A Secret managed by Terraform sets data. Passwords must only go through data_wo, otherwise they land in state and plan output (ADR 0007)."
+  }
+}
+
+run "platform_namespaces_deny_all_ingress_by_default" {
+  command = plan
+
+  assert {
+    condition = toset(keys(kubernetes_network_policy_v1.platform_default_deny)) == toset([
+      "argocd", "cert-manager", "cosign-system", "monitoring",
+    ])
+    error_message = "A platform namespace lost (or gained without review) its default-deny ingress policy."
+  }
+
+  assert {
+    condition = toset([
+      for p in values(kubernetes_network_policy_v1.platform_default_deny) : p.metadata[0].namespace
+      ]) == toset([
+      kubernetes_namespace_v1.argocd.metadata[0].name,
+      kubernetes_namespace_v1.cert_manager.metadata[0].name,
+      kubernetes_namespace_v1.cosign_system.metadata[0].name,
+      kubernetes_namespace_v1.monitoring.metadata[0].name,
+    ])
+    error_message = "default-deny does not target the argocd, cert-manager, cosign-system and monitoring namespaces."
+  }
+
+  assert {
+    condition = alltrue([
+      for p in values(kubernetes_network_policy_v1.platform_default_deny) :
+      length(p.spec[0].ingress) == 0
+      && p.spec[0].policy_types == tolist(["Ingress"])
+      && p.spec[0].pod_selector[0].match_labels == null
+    ])
+    error_message = "default-deny must select every pod, list only Ingress and have no ingress rule; anything else opens the namespace."
+  }
+}
+
+run "admission_webhook_fails_closed_and_stays_available" {
+  command = plan
+
+  assert {
+    condition     = yamldecode(helm_release.policy_controller.values[0]).webhook.configData["no-match-policy"] == "deny"
+    error_message = "no-match-policy must be deny: with allow, an image with no matching ClusterImagePolicy is admitted in prod (ADR 0010)."
+  }
+
+  assert {
+    condition     = try(yamldecode(helm_release.policy_controller.values[0]).webhook.failurePolicy, "Fail") == "Fail"
+    error_message = "webhook.failurePolicy must stay Fail: Ignore admits unsigned images whenever the webhook is down (ADR 0010)."
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.policy_controller.values[0]).webhook.replicaCount >= 2
+    error_message = "The webhook needs at least 2 replicas: with failurePolicy Fail and one replica, a node drain blocks every new prod pod (ADR 0010)."
+  }
+}
+
+run "platform_namespaces_enforce_restricted_pod_security" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for ns in [
+        kubernetes_namespace_v1.argocd,
+        kubernetes_namespace_v1.cert_manager,
+        kubernetes_namespace_v1.cosign_system,
+        kubernetes_namespace_v1.monitoring,
+      ] : ns.metadata[0].labels["pod-security.kubernetes.io/enforce"] == "restricted"
+    ])
+    error_message = "argocd, cert-manager, cosign-system and monitoring must enforce the restricted Pod Security level; only node-exporter needs privileged."
+  }
+}
+
+run "argocd_roles_never_delete_pvcs_or_touch_secrets" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for role in [kubernetes_role_v1.argocd_controller, kubernetes_role_v1.argocd_server] :
+      !anytrue([
+        for r in role.rule :
+        contains(r.resources, "persistentvolumeclaims") && contains(r.verbs, "delete")
+      ])
+    ])
+    error_message = "No Argo CD Role may delete PVCs: a prune would take the Postgres and backup volumes with it (ADR 0008)."
+  }
+
+  assert {
+    condition = alltrue([
+      for role in [kubernetes_role_v1.argocd_controller, kubernetes_role_v1.argocd_server] :
+      !anytrue([
+        for r in role.rule :
+        anytrue([for res in r.resources : contains(["secrets", "serviceaccounts", "roles", "rolebindings", "*"], res)])
+        || contains(r.verbs, "*")
+      ])
+    ])
+    error_message = "Argo CD Roles must not cover secrets, serviceaccounts, RBAC or wildcards (ADR 0008)."
+  }
+
+  assert {
+    condition = !anytrue([
+      for r in kubernetes_role_v1.argocd_controller.rule :
+      anytrue([for res in r.resources : contains(["pods", "jobs", "replicasets", "controllerrevisions", "endpoints", "endpointslices", "certificaterequests"], res)])
+      && anytrue([for v in r.verbs : contains(["create", "update", "patch", "delete"], v)])
+    ])
+    error_message = "The Argo CD controller may only read the child resources it observes (ADR 0008)."
+  }
+
+  assert {
+    condition = alltrue([
+      for role in [kubernetes_role_v1.argocd_controller, kubernetes_role_v1.argocd_server] :
+      role.metadata[0].namespace == "tasks-prod"
+    ])
+    error_message = "Argo CD Roles must live only in tasks-prod."
+  }
+}
+
+run "node_ip_inside_node_cidr_is_accepted" {
+  command = plan
+}
+
+run "node_ip_outside_node_cidr_blocks_platform_egress" {
+  command = plan
+
+  override_data {
+    target          = data.kubernetes_nodes.all
+    override_during = plan
+    values = {
+      nodes = [
+        { status = [{ addresses = [{ type = "InternalIP", address = "10.9.9.9" }] }] },
+      ]
+    }
+  }
+
+  expect_failures = [kubernetes_network_policy_v1.platform_egress]
+}

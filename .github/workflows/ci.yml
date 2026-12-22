@@ -218,6 +218,7 @@ jobs:
       - run: terraform fmt -check -recursive
       - run: terraform init -backend=false -input=false -lockfile=readonly
       - run: terraform validate
+      - run: terraform test
 
   postgres-check:
     runs-on: ubuntu-latest
