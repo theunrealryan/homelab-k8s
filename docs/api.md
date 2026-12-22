@@ -11,8 +11,23 @@
 | `GET` | `/health` | *Liveness*: só confirma que o processo responde, sem tocar no banco |
 | `GET` | `/ready` | *Readiness*: testa o Postgres e confere se o schema está na versão que o código espera |
 
-As métricas Prometheus ficam em `:9100/metrics`, na porta `metrics` do mesmo Service. O Ingress só encaminha para a porta `http`, e a NetworkPolicy só deixa o Prometheus chegar na `metrics`. Corpos acima de 16 KiB recebem 413.
+As métricas Prometheus ficam em `:9100/metrics`, na porta `metrics` do mesmo Service. O Ingress só encaminha para a porta `http`, e a NetworkPolicy só deixa o Prometheus chegar na `metrics`. Corpos acima de 16 KiB recebem 413. Um JSON aninhado demais para o parser (16 mil `[` cabem nos 16 KiB) recebe 400 como qualquer corpo inválido. Um método fora dos aceitos pela rota recebe 405 com o header `Allow`.
 
 As rotas e o formato das respostas são os da versão Swarm; a validação de entrada ficou mais estrita (tamanho do título e `done` booleano).
 
 O schema vem de migrations SQL numeradas em `app/tasks_api/migrations/`, aplicadas por um *initContainer* (`python -m tasks_api.migrate`) com a mesma imagem da API. Cada versão aplicada fica registrada em `schema_migrations`. O runner roda numa transação só, sob `pg_advisory_xact_lock` e com `lock_timeout` de 10 s: pods subindo juntos esperam o primeiro e não aplicam nada de novo, e uma migration que falha não deixa nada pela metade. Com o Postgres pronto, 5 de 69 inícios do init container em 7 dias receberam `Connection refused` na primeira conexão e passaram na execução seguinte, uns 2 s depois; por isso a conexão tenta de novo até 10 vezes, com 1 s de intervalo, e cada tentativa espera no máximo os 3 s do `PGCONNECT_TIMEOUT` do ConfigMap. Como o rollout mantém pods da versão anterior servindo, uma migration nova só acrescenta (coluna, tabela, índice) e nunca remove algo que a versão anterior ainda use. Por rodar dentro de uma transação, uma migration não pode usar `CREATE INDEX CONCURRENTLY` nem `VACUUM`. Migration já aplicada não se edita: a correção entra como arquivo novo.
+
+## Contrato
+
+[`app/openapi.yaml`](../app/openapi.yaml) (OpenAPI 3.0.3) descreve as rotas, os códigos de status, os headers (`Link`, `Allow`, `X-Content-Type-Options`, `Cache-Control`) e o corpo de cada erro. Foi escrito à mão e não é servido pela API nem entra na imagem.
+
+`app/tests/test_contract.py` o confere de duas formas, no job `app` do CI, contra o Postgres real da fixture `pg_store`:
+
+- O Schemathesis (`4.36.5`) monta a API em WSGI, sem rede, e gera requisições válidas e inválidas para cada operação. Cada resposta é validada contra a spec: status declarado, headers, corpo e `Allow` no 405. A semente é fixa e cada operação recebe 40 exemplos, o que leva cerca de 8 s.
+- Dois testes comparam as rotas registradas no Flask com os caminhos e métodos da spec, nos dois sentidos. `HEAD`, `OPTIONS` e a rota `static` do Flask ficam de fora.
+
+O fuzz não gera 16 mil níveis de aninhamento, então esse caso tem teste próprio em `test_api.py`. O limite de recursão varia com a plataforma e a versão do Python; o número vale para o Python 3.13 em Linux, o mesmo do CI e da imagem.
+
+Com o código anterior à correção do `Allow`, o fuzz falhava em 4 testes com o erro `ST204` (405 sem `Allow`).
+
+`app/requirements-dev.txt` é gerado do `.in` com `pip-compile --allow-unsafe --generate-hashes --output-file=requirements-dev.txt --strip-extras requirements-dev.in`, em Python 3.13. O Schemathesis e o PyYAML só entram nele, não no `requirements.txt` da imagem.

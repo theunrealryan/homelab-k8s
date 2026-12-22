@@ -127,7 +127,7 @@ O Trivy escaneia o digest depois do push; com vulnerabilidade HIGH ou CRITICAL q
 | `sbom` | Gera o SBOM SPDX do digest publicado com o `anchore/sbom-action`, só com `packages: read`. Fica fora do `attest`, porque a identidade OIDC desse job é a que o policy-controller aceita |
 | `postgres-check` | Constrói `images/postgres` e reprova se o Trivy achar HIGH ou CRITICAL com correção, ou segredo, na imagem. Sobe o container, confere que roda como UID 999, que aceita conexão e que não tem `gosu` nem a chave do `ssl-cert-snakeoil` |
 | `postgres-image`, `postgres-sbom`, `postgres-attest` | Mesmo desenho dos jobs `image`, `sbom` e `attest`, para `ghcr.io/<OWNER>/homelab-k8s/postgres` (contexto `images/postgres`): só na `main`, mesmas permissões, mesmo BuildKit, sem cache do Actions, scan do digest publicado e atestado de proveniência e de SBOM com a identidade de `ci.yml@refs/heads/main`. O SBOM viaja no artefato `postgres-sbom` |
-| `rescan` (workflow separado) | Sob demanda e pelo cron de segunda-feira às 10h23 UTC: Trivy em cada imagem que o overlay do prod fixa. Achado HIGH ou CRITICAL com correção falha o job se a imagem for deste repositório e vira aviso se for de terceiros. [Detalhes](#job-rescan) |
+| `rescan` (workflow separado) | Sob demanda e pelo cron de segunda-feira às 10h23 UTC: Trivy em cada imagem que o overlay do prod fixa e na do alert sink (`alert_sink_image`, em `infra/terraform/variables.tf`). Achado HIGH ou CRITICAL com correção falha o job se a imagem for deste repositório e vira aviso se for de terceiros. [Detalhes](#job-rescan) |
 
 Os binários baixados no CI (k3d, k6 e kubeconform) e o CRD do `ServiceMonitor` usado no e2e são conferidos por sha256.
 
@@ -176,6 +176,8 @@ O SBOM chega como artefato do job `sbom` e é atestado aqui. Com `id-token: writ
 
 ### Job rescan
 
-Sob demanda e pelo cron de segunda-feira às 10h23 UTC: Trivy em cada imagem que o overlay do prod fixa. Achado HIGH ou CRITICAL com correção falha o job se a imagem for deste repositório; numa imagem de terceiros, vira aviso para trocar o digest quando o upstream reconstruir.
+Sob demanda e pelo cron de segunda-feira às 10h23 UTC: Trivy em cada imagem que o overlay do prod fixa e na do alert sink (`alert_sink_image`, em `infra/terraform/variables.tf`), que roda no `monitoring` e o overlay não lista. Achado HIGH ou CRITICAL com correção falha o job se a imagem for deste repositório; numa imagem de terceiros, vira aviso para trocar o digest quando o upstream reconstruir.
 
 Na primeira rodada local, a API saiu limpa e o `postgres:18.7` oficial teve 12 HIGH corrigidos no Debian (glibc, OpenSSL, zstd) em 15/12/2026, e 14 em 20/12/2026 (Trivy 0.77.0). Com o Postgres construído aqui, o job falha por ele também ([ADR 0016](adr/0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)).
+
+O alert sink roda o `python:3.13-slim` direto, sem o `apt` que o Dockerfile da API executa por cima. Em 22/12/2026 (Trivy 0.77.0), a camada Debian saiu sem achados e os pacotes Python da imagem tiveram 5 HIGH corrigidos (msgpack, setuptools e urllib3): o job passou com um aviso, como previsto para imagem de terceiros.
