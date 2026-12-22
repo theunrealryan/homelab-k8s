@@ -146,5 +146,5 @@ def test_connect_timeout_in_the_connection_kwargs_beats_the_pgconnect_timeout_va
         elapsed = time.monotonic() - started
         assert 1.5 < elapsed < 4, f"connect gave up after {elapsed:.2f} s with PGCONNECT_TIMEOUT=30"
     finally:
-        store.pool.close(timeout=0)
         silent.close()
+        store.pool.close()

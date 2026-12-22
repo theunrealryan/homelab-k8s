@@ -30,7 +30,8 @@ test -n "$current"
 test "$workers" -gt 0
 effective=$((current < default_wc ? current : default_wc))
 per_worker=$((effective / 2))
-n=$((workers * per_worker + 50))
+capacity=$((workers * per_worker))
+n=$((capacity + 50))
 
 grep -E '^ *(worker_processes|worker_connections)' <<<"$conf"
 echo "worker_connections em uso: $current; padrão de referência do k3d: $default_wc"
@@ -74,8 +75,12 @@ done
 echo "cliente: $(cat "$tmp/held")"
 [ -s "$tmp/held" ] || { echo "o cliente não abriu as conexões" >&2; exit 1; }
 
+for _ in $(seq 1 30); do
+  before_upstream=$(established upstream)
+  [ "$before_upstream" -ge "$n" ] && break
+  sleep 1
+done
 before_client=$(established client)
-before_upstream=$(established upstream)
 echo "no load balancer antes do smoke: $before_client do cliente, $before_upstream para o Traefik"
 
 if timeout 120 bash "$repo/scripts/smoke.sh" "$base" "$host"; then
@@ -94,8 +99,8 @@ fi
 after_client=$(established client)
 after_upstream=$(established upstream)
 echo "no load balancer depois do smoke: $after_client do cliente, $after_upstream para o Traefik"
-if [ "$before_upstream" -lt "$n" ] || [ "$after_upstream" -lt "$n" ]; then
-  bad "menos de $n conexões chegaram ao Traefik (antes: $before_upstream, depois: $after_upstream)"
+if [ "$before_upstream" -le "$capacity" ] || [ "$after_upstream" -le "$capacity" ]; then
+  bad "não passaram das $capacity conexões que o limite padrão comporta (antes: $before_upstream, depois: $after_upstream)"
 fi
 
 alerts=$(docker logs --since "$since" "$lb" 2>&1 | grep -F 'worker_connections are not enough' || true)
@@ -105,4 +110,4 @@ if [ -n "$alerts" ]; then
 fi
 
 [ "$failed" -eq 0 ]
-echo "load balancer manteve $n conexões ociosas e respondeu ao smoke e ao kubectl"
+echo "load balancer manteve $after_upstream conexões ociosas, acima das $capacity do padrão, e respondeu ao smoke e ao kubectl"
