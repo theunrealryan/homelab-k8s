@@ -61,6 +61,15 @@ Upgrade (`rollout.sh`): o dev sobe com o digest do overlay (`sha256:3a5c538d...`
 
 No controle, o passo do upgrade ficou vermelho (`failed_requests` em 37 e 7 iterações descartadas) e o da queda do banco nem rodou. O commit que tirou o `preStop` foi revertido em seguida.
 
+A carga do upgrade não tem duração fixa. O k6 sobe com teto de 120 s e o script o encerra pela REST API (`PATCH /v1/status` com `stopped: true`) 5 s depois de o pod antigo sair. Um k6 parado assim sai com código 103 com ou sem limite reprovado (testado com o mesmo script, uma rodada sem falha e outra com uma), então o veredito vem do `handleSummary` de `rollout-traffic.js`, que grava os limites reprovados num JSON. A carga era de 50 s fixos até a run 50952466725, que falhou porque o pod antigo saiu aos 46 s, contra 27 a 29 s nas outras. O k6 teve 0 falhas nela, e a runner estava lenta (p95 de 35 ms, contra 3 a 4 ms nas outras). Os eventos do pod antigo mostram duas falhas de readiness, uma por timeout e outra por conexão reiniciada, 26 e 30 s depois do `Killing`. Isso bate com o `preStop` de 10 s mais o `--graceful-timeout 20` do gunicorn: o worker não saiu com o SIGTERM e o master o encerrou no limite. É uma inferência, porque o log desse pod não foi guardado; o script agora imprime o log do pod antigo sem as linhas de acesso.
+
+| Run | Caso | Resultado |
+| --- | --- | --- |
+| 50955835834 | Normal | Verde: pod antigo fora aos 27 s, carga encerrada aos 33 s |
+| 50955844458 | `preStop` de 30 s, script antigo | Vermelho: pod antigo fora aos 48 s e "a carga de 50s acabou antes do fim do rollout" |
+| 50955849953 | `preStop` de 30 s, script novo | Verde: pod antigo fora aos 47 s, carga encerrada aos 54 s, 4.312 requisições, 0 falhas |
+| 50955854484 | Sem `preStop`, script novo | Vermelho: 36 falhas em 1.770 requisições (11 respostas 502 e 25 timeouts) e 6 iterações descartadas |
+
 Queda do banco (`postgres-outage.sh`): com 5 iterações por segundo, o script cria 5 tarefas, apaga o pod `postgres-0` e consulta o `/ready` a cada 0,5 s. Exige que o `/ready` saia de 200 (senão a queda não foi observada), que volte a 200 em 3 consultas seguidas em até 45 s, que nenhuma resposta seja diferente de 2xx e 503, que o nome, o UID e o `restartCount` dos pods da API não mudem, que o UID do `postgres-0` mude e que as 5 tarefas continuem com o mesmo título.
 
 | Run | `/ready` fora de 200 | `/ready` de volta a 200 | 503 | Outras fora de 2xx | Latência p95 / máxima |
