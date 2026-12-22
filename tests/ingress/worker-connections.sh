@@ -33,7 +33,7 @@ per_worker=$((effective / 2))
 n=$((workers * per_worker + 50))
 
 grep -E '^ *(worker_processes|worker_connections)' <<<"$conf"
-echo "worker_connections em uso: $current; padrão do k3d para este cluster: $default_wc"
+echo "worker_connections em uso: $current; padrão de referência do k3d: $default_wc"
 echo "workers: $workers; conexões de cliente por worker no padrão: $per_worker; conexões a abrir: $n"
 
 nofile=$(lbx sh -c 'for p in $(ps -o pid,args | awk "/^ *[0-9]+ +nginx: worker/ {print \$1}"); do awk "/Max open files/ {print \$4}" /proc/$p/limits; done' | sort -n | head -n1)
