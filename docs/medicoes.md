@@ -127,6 +127,54 @@ O restart foi da sonda de liveness. Uma réplica criada pelo HPA às 22:36:33 fa
 
 O `TasksApiLatencyBudgetBurnFast` disparou às 22:38:59 UTC e o `TasksApiAvailabilityBudgetBurnFast` às 22:41:29, os dois `critical`, e resolveram às 23:10:59 e às 23:10:29. O `TasksApiLatencyBudgetBurnSlow` disparou às 22:54:29 e resolveu às 00:40:59 de 21/12. O `alert-sink` recebeu o `firing` e o `resolved` dos três. Foi queima planejada, como prevê a [ADR 0013](adr/0013-politica-de-orcamento-de-erro.md).
 
+### Liveness na porta de métricas, em 21/12
+
+Em 21/12/2026, das 20:14 às 22:14 no horário local (UTC-3), a sonda de liveness foi medida no dev (`tasks-dev`, 1 réplica, limite de 1 CPU por container pela `LimitRange`) com o `hpa.js` em 300 req/s por 300 s, aquecimento incluído. A rodada de 300 s de 20/12 foi no prod, com 4 réplicas, e o dev satura de outro jeito: com 1 réplica, o pod ficou em 997m de CPU durante as rodadas. Os números são da rodada inteira, com o aquecimento; o p99 é o da fase de carga. Antes de cada rodada o pod estava `Ready`, com mais 60 s de espera, exceto na b1 e na c3 (pod pronto havia mais de 30 min) e na c1 (80 s depois do fim da b3). O `/ready` do prod foi lido a cada 5 s durante todas elas.
+
+O k6 por `https://tasks.dev.localhost:8443` não passou de 250 VUs. A primeira tentativa, sem limite de VUs (o padrão do script é 1.500), foi parada aos 62 s: o `serverlb` do k3d, um nginx com `worker_connections` de 1.024 e duas conexões por requisição, registrou `worker_connections are not enough` e o `/ready` do prod também parou de responder (3 leituras seguidas com código 000). Como o ingress é o mesmo do dev e do prod, as rodadas por essa porta passaram a ter `MAX_VUS=250`. Com 250 VUs e cerca de 190 req/s a fila na API fica em torno de 1,3 s, abaixo do timeout de 5 s da sonda.
+
+| Rodada | Caminho do k6 | Início | Requisições | Falhas | Iterações descartadas | p99 | Restarts | Falhas de Liveness | Falhas de Readiness |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| b1 | `:8443`, 250 VUs | 20:17 | 64.311 | 0 | 25.990 | 1,37 s | 0 | 0 | 0 |
+| b2 | `:8443`, 250 VUs | 20:25 | 63.116 | 0 | 27.186 | 1,53 s | 0 | 0 | 0 |
+| b3 | `:8443`, 250 VUs | 20:33 | 63.949 | 0 | 26.352 | 1,34 s | 0 | 0 | 0 |
+
+Sem restart nas três, o k6 foi apontado para o Service do dev por `kubectl port-forward svc/tasks-api 18080:80` (`BASE=http://127.0.0.1:18080`), com até 1.500 VUs. Esse caminho não passa pelo `serverlb`, pelo Traefik nem pelo rate limit, e nenhuma das 199 leituras do `/ready` do prod falhou nas três rodadas. Com a sonda de antes, `GET /health` na porta `http`:
+
+| Rodada | Início | Requisições | Falhas | Iterações descartadas | p99 | Restarts | Falhas de Liveness | Falhas de Readiness |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| c1 | 20:40 | 51.141 | 38.287 | 39.161 | 10,0 s | 1 | 6 | 18 |
+| c2 | 20:47 | 52.020 | 37.966 | 38.282 | 10,0 s | 1 | 6 | 19 |
+| c3 | 21:40 | 49.232 | 38.931 | 41.069 | 10,1 s | 1 | 6 | 18 |
+
+As três repetem o padrão do prod em 20/12: p99 no timeout de 10 s do k6, 6 falhas de Liveness seguidas e 1 restart, com o evento `Container api failed liveness probe, will be restarted`. Com `livenessProbe` em `GET /metrics` na porta `metrics`, mesmos tempos (período 10 s, timeout 5 s, 6 falhas), aplicada só no dev com `kubectl apply -k`:
+
+| Rodada | Início | Requisições | Falhas | Iterações descartadas | p99 | Restarts | Falhas de Liveness | Falhas de Readiness |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| d1 | 21:48 | 60.383 | 39.070 | 29.919 | 11,2 s | 0 | 0 | 66 |
+| d2 | 21:56 | 64.797 | 14.430 | 25.504 | 10,0 s | 0 | 0 | 62 |
+| d3 | 22:03 | 61.082 | 24.231 | 29.219 | 10,8 s | 0 | 0 | 63 |
+
+O pod não reiniciou em nenhuma das três e ficou fora do Service, pela readiness, durante a maior parte de cada rodada. As falhas do k6 caíram de cerca de 38 mil para 14 mil a 39 mil, mas a comparação é entre 3 rodadas e 3 rodadas, num pod só, e a variação entre rodadas (14.430 a 39.070) é maior que a diferença entre as médias; o que as duas séries separam é o restart. No `/ready` do prod, 1 leitura de 64 deu código 000 (21:51:48, 4 ms) durante a d1; as outras 194 leituras das três rodadas deram 200, e a causa dessa leitura não foi investigada.
+
+Para ver se a sonda nova ainda reinicia um pod travado, o worker do gunicorn foi congelado com `SIGSTOP` por `kubectl exec` (Python na própria imagem, sem `kill`):
+
+| Teste | O que foi feito | Resultado |
+| --- | --- | --- |
+| A | `SIGSTOP` uma vez no worker (PID 8) | O master do gunicorn matou o worker 31 s depois (`timeout` padrão de 30 s) e subiu outro (PID 265) em 31,5 s. Restarts: 0. Falhas de Liveness: 3 |
+| B | `SIGSTOP` repetido a cada 50 ms em todo worker novo | O worker 265 ficou parado, o master subiu o 294 em 31 s e ele foi parado também. O kubelet reiniciou o container 86 s depois do primeiro congelamento (`Killing` às 01:14:27 UTC, congelamento às 01:13:01), com 6 falhas de Liveness |
+
+Os 86 s passam dos 60 s do `failureThreshold` (6 falhas a cada 10 s); a diferença não foi isolada. O `timeout` do gunicorn cobre um worker congelado uma vez (teste A) antes de a sonda chegar a 6 falhas, e a sonda só reinicia quando o travamento se repete ou o master não consegue substituir o worker (teste B).
+
+A sonda na porta `metrics` não percebe todas as threads do worker presas com o processo vivo: o servidor de métricas do `wsgi.py` roda em thread própria e responde `200` mesmo com as quatro threads de requisição ocupadas. Pelo código, o que cobre esse caso hoje:
+
+- `statement_timeout=5000` e `timeout=5` do pool em `app/tasks_api/store.py` limitam a espera de uma thread no banco; o `/ready` usa `pool.connection(timeout=2)` e devolve 503, e a readiness tira o pod do Service depois de 3 falhas seguidas (período de 5 s).
+- O `timeout` de 30 s do gunicorn não mata um worker de threads presas: no gunicorn 27.0.1 do dev, o `notify()` do worker `gthread` é chamado só no laço da thread principal (`workers/gthread.py`, linhas 417 e 446).
+- O `TasksApiNoReplicasAvailable` dispara com menos de 1 réplica disponível por 2 min, e os alertas de queima de orçamento (`TasksApiAvailabilityBudgetBurnFast` e `TasksApiLatencyBudgetBurnFast`) pelo que o Traefik vê. O `TasksApiTargetDown` não dispara com threads presas, porque a coleta da porta `metrics` continua respondendo.
+- O `conninfo` do pool não define `tcp_user_timeout`; só há `keepalives_idle=30`, `keepalives_interval=5` e `keepalives_count=3`. Se uma thread ficar presa numa conexão com o Postgres perdida com dados sem confirmação, o tempo até ela soltar não foi medido.
+
+Ficou sem medida: o prod com a sonda nova, mais de uma réplica no dev e mais de um dia.
+
 ## O que mudou em relação ao Swarm
 
 | Docker Swarm (devops-api-flask) | Kubernetes (aqui) |
@@ -134,7 +182,7 @@ O `TasksApiLatencyBudgetBurnFast` disparou às 22:38:59 UTC e o `TasksApiAvailab
 | `service` com `replicas` | `Deployment` + `Service`; HPA no prod |
 | `deploy.labels` do Traefik | `Ingress` com `ingressClassName: traefik` |
 | *Overlay network* compartilhada | DNS de `Service` e NetworkPolicies com bloqueio de entrada e saída por padrão |
-| `healthcheck` | `livenessProbe` em `/health` e `readinessProbe` em `/ready` |
+| `healthcheck` | `livenessProbe` em `/metrics` na porta `metrics` e `readinessProbe` em `/ready` |
 | Docker secrets | `Secret` gravado pelo Terraform com senha gerada no apply |
 | `docker stack deploy` por SSH | `kubectl apply -k` por ambiente |
 | Tarefas em memória | Postgres com volume persistente |
