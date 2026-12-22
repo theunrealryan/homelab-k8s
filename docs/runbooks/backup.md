@@ -156,17 +156,32 @@ Só o `tasks-dev` arquiva WAL ([ADR 0020](../adr/0020-arquivamento-de-wal-e-pitr
 
    O que foi gravado depois do instante se perde. O dump do job fica em `postgres-backups` e permite desfazer a troca.
 
+### Volume de dados perdido
+
+Se o `data-postgres-0` foi apagado ou recriado, o banco novo tem outro `system_identifier` e o arquivo do banco antigo continua em `/wal-archive/<identificador antigo>`. O `pitr-restore.sh` olharia o diretório do banco novo, vazio. Liste os identificadores e recupere do antigo até o fim do arquivo:
+
+```bash
+kubectl exec postgres-0 -c wal-archiver -n tasks-dev --context k3d-homelab -- ls /wal-archive
+SYSID=<IDENTIFICADOR_ANTIGO> bash scripts/pitr-restore.sh tasks-dev latest
+```
+
+Com `SYSID` e `latest`, o script não consulta o banco em uso. Com um instante no lugar de `latest`, ele ainda precisa do banco em uso para normalizar o fuso; use `latest` se o banco novo ainda não está de pé. A troca do banco novo segue o passo 4 (`DUMP=` e `restore.sh`). Depois de conferir os dados, apague o diretório antigo para liberar o disco do nó:
+
+```bash
+kubectl exec postgres-0 -c wal-archiver -n tasks-dev --context k3d-homelab -- rm -rf /wal-archive/<IDENTIFICADOR_ANTIGO>
+```
+
 Erros do `pitr-restore.sh`:
 
 | Mensagem | Causa | O que fazer |
 | --- | --- | --- |
-| `nenhuma base verificada termina antes de <instante>` | O instante é anterior à base mais antiga guardada (2 bases, uma a cada 24 h) | Usar um dump de `postgres-backups` |
+| `nenhuma base verificada em /wal-archive/<ID> termina antes de <instante>`, seguida de `identificadores no arquivo` | O instante é anterior à base mais antiga guardada (2 bases, uma a cada 24 h), ou o diretório do banco em uso não é o que tem os dados (volume recriado) | Escolher um identificador da lista e repetir com `SYSID=<ID>`; se nenhum serve, usar um dump de `postgres-backups` |
 | `recovery ended before configured recovery target was reached` | Nenhum commit arquivado depois do instante | Passo 2 e repetir |
 | `o pod postgres-pitr já existe` | Execução anterior interrompida ou `KEEP=1` | `kubectl delete pod postgres-pitr -n tasks-dev --context k3d-homelab` |
 
 ## Arquivamento de WAL falhando ou cheio (dev)
 
-O `archive_command` que falha deixa o `pg_wal` do banco crescer, no volume de dados de 1 Gi, até o Postgres parar com `PANIC`; com escrita a cada minuto são cerca de 64 min. Não há alerta: o repositório não tem `postgres_exporter`, então a verificação é manual. O contêiner `wal-archiver` registra `ERRO archive_command está falhando` e `ERRO arquivo acima do orçamento` no log, que o Alloy envia ao Loki como o dos outros pods (label `container="wal-archiver"`):
+O `archive_command` que falha deixa o `pg_wal` do banco crescer, no volume de dados de 1 Gi, até o Postgres parar com `PANIC`; com escrita a cada minuto são cerca de 64 min. Não há alerta: o repositório não tem `postgres_exporter`, então a verificação é manual. O contêiner `wal-archiver` registra `ERRO archive_command está falhando` e `ERRO arquivo acima do orçamento` e `ERRO ... só resta uma base` no log, que o Alloy envia ao Loki como o dos outros pods (label `container="wal-archiver"`):
 
 ```bash
 kubectl logs postgres-0 -c wal-archiver -n tasks-dev --context k3d-homelab --tail=20
@@ -177,7 +192,9 @@ kubectl exec postgres-0 -c postgres -n tasks-dev --context k3d-homelab -- sh -c 
 | Sintoma | Causa | O que fazer |
 | --- | --- | --- |
 | `last_failed_time` maior que `last_archived_time` e o log do `postgres` com o erro do `gzip` ou do `sync` (`No space left on device`, por exemplo) | O disco do nó encheu. O `local-path` não aplica o tamanho do PVC, então o limite real é o do nó | Liberar espaço no nó; o PostgreSQL tenta de novo sozinho |
-| `ERRO arquivo acima do orçamento com uma base só` | Uma base e o WAL desde ela passam de `ARCHIVE_BUDGET_MB` | O arquivador faz uma base nova na próxima rodada e descarta o que ficou para trás; se repetir, subir o orçamento e o PVC |
+| `ERRO arquivo acima do orçamento com uma base só` | Uma base e o WAL desde ela passam de `ARCHIVE_CAPACITY_MB` | O arquivador faz uma base nova na próxima rodada e descarta o que ficou para trás; se repetir, subir o orçamento e o PVC |
+| `ERRO sem espaço para duas bases e uma nova` ou `ERRO base nova falhou e só resta uma base verificada` | A base mais antiga saiu para abrir espaço e a nova falhou no `pg_basebackup` ou no `pg_verifybackup` (o `walctl.sh` tenta de novo em 15 min) | Ler o log logo acima do `ERRO`, corrigir a causa e esperar a base nova; enquanto isso a janela de recuperação é a de uma base só |
+| `AVISO arquivo de outro identificador (<ID>, <N> KiB)` | Um diretório de um banco anterior (volume recriado) fica no PVC. O arquivador não o apaga nem o conta no orçamento | Recuperar o que precisar dele (seção anterior) e apagar com `rm -rf /wal-archive/<ID>` pelo contêiner `wal-archiver` |
 | `failed_count` sobe, o log do `postgres` só diz `archive command failed with exit code 1` e o disco tem espaço | O segmento já existe no arquivo com outro conteúdo (o `archive.sh` não sobrescreve). Acontece se dois bancos usam o mesmo `system_identifier`, por exemplo um volume de dados restaurado de uma cópia física antiga | Mover o diretório `/wal-archive/<ID>` do identificador e deixar o arquivador fazer outra base |
 
 Para pausar o arquivamento de propósito, o PostgreSQL aceita `archive_command` vazio, mas o `pg_wal` passa a crescer: faça só por minutos.
