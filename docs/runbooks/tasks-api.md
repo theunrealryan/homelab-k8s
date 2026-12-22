@@ -45,7 +45,7 @@ kubectl scale deploy/tasks-api -n tasks-prod --replicas=2 --context k3d-homelab
 kubectl get events -n tasks-prod --field-selector involvedObject.kind=ReplicaSet,type=Warning --context k3d-homelab
 ```
 
-Com o Deployment a zero, o HPA para de ajustar as réplicas até alguém escalar de novo. Uma imagem negada aparece como `FailedCreate`, com o motivo do policy-controller, por exemplo `no matching CertificateIdentity found` ([Verificação de imagem](../entrega.md#verificação-de-imagem)).
+Com o Deployment a zero, o HPA para de ajustar as réplicas até alguém escalar de novo. O `restore.sh` também recusa rodar com o Deployment a zero (uma execução anterior pode ter morrido sem devolver as réplicas); depois de escalar, ou com `REPLICAS=<n>`, ele segue. Uma imagem negada aparece como `FailedCreate`, com o motivo do policy-controller, por exemplo `no matching CertificateIdentity found` ([Verificação de imagem](../entrega.md#verificação-de-imagem)).
 
 O alerta some quando nenhum dos dois pares vale mais. A janela de 5 min do par de 1 h limpa 5 min depois da volta. Se o par de 6 h também ficou verdadeiro (queda longa, ou outra queda nas últimas 6 h), o alerta só some quando a janela de 30 min limpa, uns 30 min depois da volta: nas duas quedas medidas no prod, 29,5 min.
 

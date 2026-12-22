@@ -260,3 +260,34 @@ def test_hardening_headers_on_server_error(client, store):
     assert response.status_code == 500
     assert response.headers["X-Content-Type-Options"] == "nosniff"
     assert response.headers["Cache-Control"] == "no-store"
+
+
+DEEP_ARRAY = "[" * 16000
+
+
+def test_create_rejects_deeply_nested_body(client):
+    response = client.post("/tasks", data=DEEP_ARRAY, content_type="application/json")
+    assert response.status_code == 400
+    assert response.get_json() == {"error": "O título é obrigatório"}
+
+
+def test_update_rejects_deeply_nested_body(client, store):
+    store.create("a")
+    response = client.put("/tasks/1", data=DEEP_ARRAY, content_type="application/json")
+    assert response.status_code == 400
+    assert response.get_json() == {"error": "Dados inválidos"}
+
+
+@pytest.mark.parametrize(
+    "method, path, allow",
+    [
+        ("patch", "/tasks", {"GET", "HEAD", "OPTIONS", "POST"}),
+        ("post", "/tasks/1", {"DELETE", "OPTIONS", "PUT"}),
+        ("delete", "/health", {"GET", "HEAD", "OPTIONS"}),
+    ],
+)
+def test_method_not_allowed_lists_allowed_methods(client, method, path, allow):
+    response = getattr(client, method)(path)
+    assert response.status_code == 405
+    assert response.get_json() == {"error": "Método não permitido"}
+    assert {m.strip() for m in response.headers["Allow"].split(",")} == allow
