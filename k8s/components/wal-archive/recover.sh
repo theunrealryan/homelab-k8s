@@ -1,0 +1,67 @@
+#!/bin/sh
+set -eu
+umask 077
+. /wal-scripts/lib.sh
+
+root=/wal-archive/${SYSID:?}
+target=${TARGET:?}
+target_epoch=${TARGET_EPOCH:?}
+pgdata=/restore/data
+stop=0
+trap 'stop=1' TERM INT
+
+best=
+for d in "$root"/base/*; do
+  [ -d "$d" ] || continue
+  if [ $(($(stamp_epoch "${d##*/}") + 2)) -le "$target_epoch" ]; then
+    best=$d
+  fi
+done
+if [ -z "$best" ]; then
+  echo "nenhuma base verificada termina antes de $target" >&2
+  exit 1
+fi
+echo "base ${best##*/}"
+echo "${best##*/}" >/tmp/base
+
+mkdir -p "$pgdata"
+cp -a "$best/." "$pgdata/"
+cat >>"$pgdata/postgresql.conf" <<CONF
+listen_addresses = ''
+unix_socket_directories = '/tmp'
+archive_mode = off
+shared_buffers = 32MB
+fsync = off
+restore_command = 'test -f $root/wal/%f.gz && gzip -dc $root/wal/%f.gz > "%p"'
+recovery_target_time = '$target'
+recovery_target_action = 'promote'
+CONF
+touch "$pgdata/recovery.signal"
+
+if ! pg_ctl -D "$pgdata" -l /tmp/pg.log -w -t 600 start >/dev/null; then
+  tail -n 30 /tmp/pg.log >&2
+  exit 1
+fi
+
+tries=0
+while :; do
+  state=$(psql -XAtq -c 'select pg_is_in_recovery()') || {
+    tail -n 30 /tmp/pg.log >&2
+    exit 1
+  }
+  [ "$state" = f ] && break
+  tries=$((tries + 1))
+  if [ "$tries" -ge 1200 ]; then
+    echo "a recuperação não terminou em 600 s" >&2
+    tail -n 30 /tmp/pg.log >&2
+    exit 1
+  fi
+  sleep 0.5
+done
+psql -XAtq -c 'select pg_last_xact_replay_timestamp()' >/tmp/replayed
+
+touch /tmp/ready
+while [ "$stop" = 0 ]; do
+  sleep 3600 &
+  wait $! || true
+done

@@ -45,6 +45,45 @@ O total de 11.252 é o mesmo nas duas configurações e fica 2 acima de 3 × 50 
 
 As rodadas desta seção e da seguinte foram por HTTP na porta 8080, antes do TLS. Hoje os scripts vão por padrão para `https://<host>:8443`, com o host apontado para `127.0.0.1` pelo próprio k6 e sem verificar o certificado da CA local; `BASE` e `HOST` mudam o destino. Conferido com 10 s de cada um: `rollout.js` no dev, 500 de 500 respostas 2xx; `hpa.js` no prod, 3.301 requisições, nenhuma fora de 2xx.
 
+## Upgrade e queda do banco no e2e
+
+`tests/resilience/` roda no job `e2e` do CI, depois do smoke, contra o dev com 1 réplica. O k6 (`traffic.js`) faz 20 iterações por segundo de `POST`, `GET`, `PUT` e `DELETE` em `/tasks` pelo Traefik. Conta como falha qualquer resposta fora de 2xx, qualquer timeout e qualquer iteração descartada; na queda do banco, o 503 deixa de contar como falha.
+
+Upgrade (`rollout.sh`): o dev sobe com o digest do overlay (`sha256:3a5c538d...`, o mesmo do prod), o k6 liga, e aos 10 s o script troca a imagem pela do build com `kubectl apply -k`. O rollout usa `maxSurge: 1` e `maxUnavailable: 0`, o dev não tem PDB e o pod a mais coube na quota. Em todas as rodadas com `preStop` o rollout terminou 4 a 5 s depois do `apply` e o pod antigo saiu aos 28 ou 29 s, depois do `preStop` de 10 s. Na run 50947777064 a imagem promovida (`sha-19cccf4`) tinha só a migration 0001 e o build tem a 0002, que o `initContainer` do pod novo aplica enquanto o antigo atende. Na run 50948645207 o overlay já apontava para uma imagem com a 0002 (`sha-dbd5712`) e o `initContainer` registrou `schema up to date`.
+
+| Run | Configuração | Requisições | Fora de 2xx |
+| --- | --- | --- | --- |
+| 50944992599 | Com `preStop`, carga de 90 s | 7.204 | 0 |
+| 50946259560 | Com `preStop`, carga de 50 s | 4.004 | 0 |
+| 50947777064 | Com `preStop`, carga de 50 s, promovida sem a migration 0002 e build com ela | 4.004 | 0 |
+| 50948645207 | Com `preStop`, carga de 50 s, promovida e build com a 0002 | 4.004 | 0 |
+| 50947089309 | Sem `preStop` (controle negativo) | 3.976 | 37: 11 respostas 502 e 26 timeouts de 5 s |
+
+No controle, o passo do upgrade ficou vermelho (`failed_requests` em 37 e 7 iterações descartadas) e o da queda do banco nem rodou. O commit que tirou o `preStop` foi revertido em seguida.
+
+A carga do upgrade não tem duração fixa. O k6 sobe com teto de 120 s e o script o encerra pela REST API (`PATCH /v1/status` com `stopped: true`) 5 s depois de o pod antigo sair. Um k6 parado assim sai com código 103 com ou sem limite reprovado (testado com o mesmo script, uma rodada sem falha e outra com uma), então o veredito vem do `handleSummary` de `rollout-traffic.js`, que grava os limites reprovados num JSON. A carga era de 50 s fixos até a run 50952466725, que falhou porque o pod antigo saiu aos 46 s, contra 27 a 29 s nas outras. O k6 teve 0 falhas nela, e a runner estava lenta (p95 de 35 ms, contra 3 a 4 ms nas outras). Os eventos do pod antigo mostram duas falhas de readiness, uma por timeout e outra por conexão reiniciada, 26 e 30 s depois do `Killing`. Isso bate com o `preStop` de 10 s mais o `--graceful-timeout 20` do gunicorn: o worker não saiu com o SIGTERM e o master o encerrou no limite. É uma inferência, porque o log desse pod não foi guardado; o script agora imprime o log do pod antigo sem as linhas de acesso.
+
+| Run | Caso | Resultado |
+| --- | --- | --- |
+| 50955835834 | Normal | Verde: pod antigo fora aos 27 s, carga encerrada aos 33 s |
+| 50955844458 | `preStop` de 30 s, script antigo | Vermelho: pod antigo fora aos 48 s e "a carga de 50s acabou antes do fim do rollout" |
+| 50955849953 | `preStop` de 30 s, script novo | Verde: pod antigo fora aos 47 s, carga encerrada aos 54 s, 4.312 requisições, 0 falhas |
+| 50955854484 | Sem `preStop`, script novo | Vermelho: 36 falhas em 1.770 requisições (11 respostas 502 e 25 timeouts) e 6 iterações descartadas |
+
+Queda do banco (`postgres-outage.sh`): com 5 iterações por segundo, o script cria 5 tarefas, apaga o pod `postgres-0` e consulta o `/ready` a cada 0,5 s. Exige que o `/ready` saia de 200 (senão a queda não foi observada), que volte a 200 em 3 consultas seguidas em até 45 s, que nenhuma resposta seja diferente de 2xx e 503, que o nome, o UID e o `restartCount` dos pods da API não mudem, que o UID do `postgres-0` mude e que as 5 tarefas continuem com o mesmo título.
+
+| Run | `/ready` fora de 200 | `/ready` de volta a 200 | 503 | Outras fora de 2xx | Latência p95 / máxima |
+| --- | --- | --- | --- | --- | --- |
+| 50944992599 | 2 s depois | 7,2 s | 0 (30 timeouts de 5 s) | 0 | não medida |
+| 50946259560 | 2 s depois | 14,8 s | 8 de 488 | 0 | 7,65 s / 12,83 s |
+| 50947777064 | 2 s depois | 14,2 s | 8 de 488 | 0 | 7,32 s / 12,62 s |
+| 50948645207 | 2 s depois | 13,8 s | 8 de 496 | 0 | 6,62 s / 11,93 s |
+| 50949464424 | 2 s depois | 6,9 s | 3 de 571 | 0 | 127 ms / 6,04 s |
+
+Os tempos contam a partir do `kubectl delete pod`; a recuperação variou de 6,9 a 14,8 s em cinco rodadas. O limite de 45 s é 3 vezes o pior tempo medido (14,8 s). Na primeira rodada o timeout do cliente era de 5 s e 30 de 4.498 requisições estouraram sem resposta; nas outras o timeout é de 15 s e todas as requisições tiveram resposta. A API devolve o 503 só depois de o pool esperar até 5 s por uma conexão, e com 4 threads do gunicorn presas nessa espera as requisições seguintes ficam na fila, por isso a latência chega a 12 s. Nenhuma resposta foi 500 em nenhuma rodada.
+
+O acréscimo no job `e2e` foi de 81 s: 3 min 17 s na run 50947777064 contra 1 min 56 s na `main` (run 50945931456), com 52 s do upgrade e 31 s da queda. Os dois testes não olham o caminho nem o valor das probes: usam o `/ready` pelo Traefik e o `restartCount` dos pods.
+
 ## HPA sob carga
 
 `loadtest/hpa.js`: k6 nativo no host, 30 s de aquecimento a 10 req/s e depois 300 req/s constantes em `GET /tasks` por 180 s, no prod (HPA de 2 a 4 réplicas). Os limites do script reprovam a rodada com p99 acima de 300 ms ou mais de 0,5% de falhas na fase de carga, ou com qualquer iteração descartada na rodada inteira, quando o k6 não consegue manter a taxa. O limite das iterações descartadas entrou depois das rodadas desta seção, e as tabelas trazem todas elas, inclusive as que algum limite reprova. Cada rodada começou com o HPA de volta em 2 réplicas. Foram três rodadas com o liveness atual e três com o anterior, aplicado com `kubectl patch` e revertido no fim.

@@ -7,6 +7,7 @@ resources:
   - ../../base
 components:
   - ../../components/monitoring
+  - ../../components/wal-archive
   - tls
 images:
   - name: tasks-api
