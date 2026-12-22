@@ -143,8 +143,8 @@ done
 elapsed=$(($(date +%s) - start))
 
 count=$(k exec "$pod" -- psql -XAtq -c 'select count(*) from tasks')
-echo "base: $(k exec "$pod" -- cat /tmp/base)" >&2
-echo "recuperado até o último commit em: $(k exec "$pod" -- cat /tmp/replayed)" >&2
+echo "base: $(k exec "$pod" -- sh -c 'cat /tmp/base')" >&2
+echo "recuperado até o último commit em: $(k exec "$pod" -- sh -c 'cat /tmp/replayed')" >&2
 echo "recuperação em ${elapsed} s" >&2
 echo "tarefas em $instant: $count" >&2
 if [ -n "${DUMP:-}" ]; then
