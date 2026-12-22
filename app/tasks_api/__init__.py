@@ -7,6 +7,9 @@ from prometheus_client import CollectorRegistry
 from prometheus_flask_exporter import PrometheusMetrics
 from psycopg_pool import PoolTimeout
 
+from .errors import PreconditionFailed
+from .etag import ANY, format_etag, parse
+
 MAX_TITLE_LENGTH = 200
 MAX_BODY_BYTES = 16 * 1024
 DEFAULT_PAGE_SIZE = 50
@@ -25,6 +28,28 @@ def read_json():
         return request.get_json(silent=True)
     except RecursionError:
         return None
+
+
+def public_task(task):
+    return {key: task[key] for key in ("id", "title", "done")}
+
+
+def with_etag(task):
+    response = jsonify(public_task(task))
+    response.headers["ETag"] = format_etag(task["version"])
+    return response
+
+
+def required_versions():
+    header = request.headers.get("If-Match")
+    if header is None:
+        return None
+    parsed = parse(header, allow_weak=False)
+    return None if parsed == ANY else sorted(parsed)
+
+
+def precondition_failed():
+    return error("A versão da tarefa mudou", 412)
 
 
 def parse_title(value):
@@ -116,6 +141,20 @@ def create_app(store=None, registry=None):
             return error(f"O título deve ser texto entre 1 e {MAX_TITLE_LENGTH} caracteres", 400)
         return jsonify(store.create(title)), 201
 
+    @app.get("/tasks/<int:task_id>")
+    def get_task(task_id):
+        task = store.get(task_id)
+        if task is None:
+            return error("Tarefa não encontrada", 404)
+        header = request.headers.get("If-None-Match")
+        if header is not None:
+            parsed = parse(header, allow_weak=True)
+            if parsed == ANY or task["version"] in parsed:
+                response = app.response_class(status=304)
+                response.headers["ETag"] = format_etag(task["version"])
+                return response
+        return with_etag(task)
+
     @app.put("/tasks/<int:task_id>")
     def update_task(task_id):
         data = read_json()
@@ -129,14 +168,21 @@ def create_app(store=None, registry=None):
         done = data.get("done")
         if "done" in data and not isinstance(done, bool):
             return error("O campo done deve ser booleano", 400)
-        task = store.update(task_id, title=title, done=done)
+        try:
+            task = store.update(task_id, title=title, done=done, versions=required_versions())
+        except PreconditionFailed:
+            return precondition_failed()
         if task is None:
             return error("Tarefa não encontrada", 404)
-        return jsonify(task)
+        return with_etag(task)
 
     @app.delete("/tasks/<int:task_id>")
     def delete_task(task_id):
-        if not store.delete(task_id):
+        try:
+            deleted = store.delete(task_id, versions=required_versions())
+        except PreconditionFailed:
+            return precondition_failed()
+        if not deleted:
             return error("Tarefa não encontrada", 404)
         return jsonify({"result": True})
 

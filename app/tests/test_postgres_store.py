@@ -15,6 +15,8 @@ import pytest
 from tasks_api import create_app, migrate as migrate_module
 from tasks_api.migrate import LOCK_ID, available, latest_version, migrate
 
+ALL_MIGRATIONS = [name for _, name, _ in available()]
+
 LEGACY_DDL = """
 CREATE TABLE tasks (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -68,20 +70,20 @@ def test_title_with_lone_surrogate_is_rejected_before_reaching_postgres(pg_store
 
 
 def test_migrate_is_idempotent(empty_db):
-    assert migrate(empty_db) == ["0001_create_tasks.sql"]
+    assert migrate(empty_db) == ALL_MIGRATIONS
     assert migrate(empty_db) == []
-    assert applied_versions(empty_db) == [1]
+    assert applied_versions(empty_db) == [version for version, _, _ in available()]
 
 
 def test_migrate_adopts_legacy_table(empty_db):
     with psycopg.connect(empty_db) as conn:
         conn.execute(LEGACY_DDL)
         conn.execute("INSERT INTO tasks (title) VALUES ('antes das migrations')")
-    assert migrate(empty_db) == ["0001_create_tasks.sql"]
+    assert migrate(empty_db) == ALL_MIGRATIONS
     with psycopg.connect(empty_db) as conn:
         titles = [row[0] for row in conn.execute("SELECT title FROM tasks")]
     assert titles == ["antes das migrations"]
-    assert applied_versions(empty_db) == [1]
+    assert applied_versions(empty_db) == [version for version, _, _ in available()]
 
 
 def test_migrate_waits_for_the_advisory_lock(empty_db):
@@ -92,7 +94,7 @@ def test_migrate_waits_for_the_advisory_lock(empty_db):
             with pytest.raises(TimeoutError):
                 pending.result(timeout=1)
             holder.execute("SELECT pg_advisory_unlock(%s)", (LOCK_ID,))
-            assert pending.result(timeout=5) == ["0001_create_tasks.sql"]
+            assert pending.result(timeout=5) == ALL_MIGRATIONS
     assert migrate(empty_db) == []
 
 
@@ -118,7 +120,7 @@ def test_migrate_retries_while_postgres_refuses_connections(empty_db, monkeypatc
     monkeypatch.setattr(psycopg, "connect", connect_refused_twice)
     monkeypatch.setattr(migrate_module, "CONNECT_DELAY", 0)
     with caplog.at_level(logging.WARNING, logger=migrate_module.__name__):
-        assert migrate(empty_db) == ["0001_create_tasks.sql"]
+        assert migrate(empty_db) == ALL_MIGRATIONS
     assert len(calls) == 3
     warnings = [record.getMessage() for record in caplog.records]
     assert len(warnings) == 2
