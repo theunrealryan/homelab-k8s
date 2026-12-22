@@ -107,10 +107,14 @@ E2e (`postgres-outage.sh`, 5 iterações por segundo, `kubectl delete pod postgr
 | 50956451900 | depois | 3,13 s | 10,17 s | 30 de 510 | 2,17 s / 4,08 s | 0 e 0 |
 | 50957342006 | depois | 3,52 s | 10,13 s | 30 de 510 | 2,16 s / 4,07 s | 0 e 0 |
 | 50958083052 | depois | 3,24 s | 9,47 s | 30 de 330 | 2,70 s / 4,09 s | 0 e 0 |
+| 50958946129, 1ª tentativa | depois | 1,45 s | 10,19 s | 30 de 334 | 2,72 s / 3,93 s | 0 e 0 |
+| 50958946129, 2ª tentativa | depois | 3,41 s | 10,90 s | 31 de 331 | 2,78 s / 4,04 s | 0 e 0 |
 
-A run de antes usou o script novo contra a API antiga, num PR descartado, porque o `app` fica vermelho com a API antiga e o `e2e` depende dele. O `loadtest/ci.js` nas três runs de depois terminou com `http_req_failed` em 0,00%, sem nenhum 503.
+Na primeira tentativa da run 50958946129 o passo da queda do banco passou e o seguinte, `tests/ingress/worker-connections.sh`, falhou: contou 2.095 conexões no Traefik antes do smoke e 2.102 depois, contra as 2.102 esperadas. O `e2e` foi reexecutado e passou.
 
-O `/ready` volta a 200 em 3,1 a 3,5 s depois do Ready do `postgres-0`: com o pod fora do Service, a única requisição que chega ao pool é a da readiness, de 5 em 5 s, e o tempo medido cabe nesse período. A latência máxima de 4,1 s deixa 0,9 s de folga até o limite de 5 s. Os 503 passaram de 8 para 30: cada um sai em cerca de 1 s em vez de esperar na fila, e a API segue no Service até a readiness falhar 3 vezes seguidas.
+A run de antes usou o script novo contra a API antiga, num PR descartado, porque o `app` fica vermelho com a API antiga e o `e2e` depende dele. O `loadtest/ci.js` em todas as runs de depois terminou com `http_req_failed` em 0,00%, sem nenhum 503.
+
+O `/ready` volta a 200 em 1,4 a 3,5 s depois do Ready do `postgres-0`: com o pod fora do Service, a única requisição que chega ao pool é a da readiness, de 5 em 5 s, e o tempo medido cabe nesse período. A latência máxima de até 4,1 s deixa 0,9 s de folga até o limite de 5 s. Os 503 passaram de 8 para 30 ou 31: cada um sai em cerca de 1 s em vez de esperar na fila, e a API segue no Service até a readiness falhar 3 vezes seguidas.
 
 ## HPA sob carga
 
