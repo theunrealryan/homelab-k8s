@@ -30,7 +30,7 @@ fi
 
 IFS='|' read -r target epoch sysid < <(k exec postgres-0 -c postgres -- psql -U postgres -XAtq -c \
   "select to_char(t at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') || '+00', extract(epoch from t)::bigint, system_identifier from (select '$instant'::timestamptz as t) s, pg_control_system()")
-[[ $sysid =~ ^[0-9]+$ && $epoch =~ ^[0-9]+$ ]]
+[[ $sysid =~ ^[0-9]+$ && $epoch =~ ^[0-9]+$ ]] || { echo "resposta inesperada do banco para o instante" >&2; exit 1; }
 
 image=$(k get statefulset postgres -o jsonpath='{.spec.template.spec.containers[?(@.name=="postgres")].image}')
 scripts=$(k get statefulset postgres -o jsonpath='{.spec.template.spec.volumes[?(@.name=="wal-scripts")].configMap.name}')
@@ -39,7 +39,7 @@ cleanup() {
   if [ "${KEEP:-}" = 1 ]; then
     echo "pod $pod mantido; apague com: kubectl delete pod $pod -n $ns --context $ctx" >&2
   else
-    k delete pod "$pod" --now --ignore-not-found >/dev/null
+    k delete pod "$pod" --now --ignore-not-found >/dev/null || true
   fi
 }
 trap cleanup EXIT

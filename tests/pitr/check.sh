@@ -25,6 +25,7 @@ until [ "$(kubectl exec -n "$ns" postgres-0 -c wal-archiver --context "$ctx" -- 
   sleep 2
 done
 echo "base verificada em /wal-archive/$sysid/base"
+sleep 3
 
 failed_before=$(q "select failed_count from pg_stat_archiver")
 archived() {

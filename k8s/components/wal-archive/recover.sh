@@ -63,5 +63,5 @@ psql -XAtq -c 'select pg_last_xact_replay_timestamp()' >/tmp/replayed
 touch /tmp/ready
 while [ "$stop" = 0 ]; do
   sleep 3600 &
-  wait $!
+  wait $! || true
 done

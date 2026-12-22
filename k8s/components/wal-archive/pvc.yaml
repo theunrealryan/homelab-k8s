@@ -4,6 +4,8 @@ metadata:
   name: postgres-wal-archive
   labels:
     app.kubernetes.io/name: postgres-wal-archive
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   accessModes:
     - ReadWriteOnce

@@ -6,8 +6,7 @@ root=/wal-archive
 interval=$((${BASE_INTERVAL_HOURS:-24} * 3600))
 keep=${BASE_KEEP:-2}
 budget_kb=$((${ARCHIVE_BUDGET_MB:-1536} * 1024))
-retry_after=0
-force=0
+state=/tmp/walctl
 stop=0
 trap 'stop=1' TERM INT
 
@@ -52,7 +51,11 @@ take_base() {
     return 1
   fi
   stamp=$(stamp_now)
-  mv "$tmp" "$base/$stamp"
+  if ! mv -T "$tmp" "$base/$stamp"; then
+    log "não foi possível dar o nome final à base"
+    rm -rf "$tmp"
+    return 1
+  fi
   sync "$base"
   log "base $stamp verificada, $(du -sk "$base/$stamp" | cut -f1) KiB"
 }
@@ -65,7 +68,12 @@ prune() {
   done
   trim_wal
   find "$wal" -name '.*.tmp' -mmin +60 -delete
-  find "$root" -mindepth 1 -maxdepth 1 -type d ! -name "$sysid" -mtime +7 -exec rm -rf {} +
+  for d in "$root"/*; do
+    [ -d "$d" ] && [ "$d" != "$root/$sysid" ] || continue
+    if [ -z "$(find "$d" -type f -mtime -7 | head -n 1)" ]; then
+      rm -rf -- "$d"
+    fi
+  done
   while [ "$(used_kb)" -gt "$budget_kb" ] && [ "$n" -gt 1 ]; do
     log "arquivo acima do orçamento de $((budget_kb / 1024)) MiB: descartando a base mais antiga"
     drop_oldest_base
@@ -74,7 +82,7 @@ prune() {
   done
   if [ "$(used_kb)" -gt "$budget_kb" ]; then
     log "ERRO arquivo acima do orçamento com uma base só; nova base na próxima rodada"
-    force=1
+    touch "$state.force"
   fi
 }
 
@@ -83,6 +91,17 @@ check_archiver() {
   if [ "$stuck" = t ]; then
     log "ERRO archive_command está falhando: o pg_wal do banco cresce até ele voltar"
   fi
+}
+
+make_room() {
+  n=$(ls -1 "$base" | wc -l)
+  size=$(du -sk "$base/$(ls -1 "$base" | tail -n 1)" | cut -f1)
+  while [ "$n" -gt 1 ] && [ $(($(used_kb) + size)) -gt "$budget_kb" ]; do
+    log "sem espaço para uma base nova: descartando a base mais antiga"
+    drop_oldest_base
+    n=$((n - 1))
+    trim_wal
+  done
 }
 
 tick() {
@@ -95,19 +114,28 @@ tick() {
   check_archiver
   newest=$(ls -1 "$base" | tail -n 1)
   now=$(date -u +%s)
+  retry_after=$(cat "$state.retry" 2>/dev/null || echo 0)
   due=0
   if [ -z "$newest" ]; then
     due=1
-  elif [ $((now - $(stamp_epoch "$newest"))) -ge "$interval" ]; then
-    due=1
-  elif [ "$force" = 1 ] && [ $((now - $(stamp_epoch "$newest"))) -ge 3600 ]; then
-    due=1
+  else
+    case $newest in
+      [0-9]*Z) ;;
+      *) log "ERRO nome inesperado em $base: $newest"; return 1 ;;
+    esac
+    age=$((now - $(stamp_epoch "$newest")))
+    if [ "$age" -ge "$interval" ]; then
+      due=1
+    elif [ -e "$state.force" ] && [ "$age" -ge 3600 ]; then
+      due=1
+    fi
   fi
   if [ "$due" = 1 ] && [ "$now" -ge "$retry_after" ]; then
+    [ -z "$newest" ] || make_room
     if take_base; then
-      force=0
+      rm -f "$state.force" "$state.retry"
     else
-      retry_after=$((now + 900))
+      echo $((now + 900)) >"$state.retry"
     fi
   fi
   prune
@@ -115,7 +143,7 @@ tick() {
 
 log "arquivador iniciado: base a cada ${BASE_INTERVAL_HOURS:-24} h, ${keep} bases, orçamento de $((budget_kb / 1024)) MiB"
 while [ "$stop" = 0 ]; do
-  tick || log "rodada falhou"
+  (tick) || log "rodada falhou"
   sleep 60 &
   wait $!
 done
