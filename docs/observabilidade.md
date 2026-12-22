@@ -13,6 +13,7 @@
 | Métricas da plataforma | Loki, Alloy e policy-controller (2 pods), por `ServiceMonitor` dos charts. A queda de qualquer um deles dispara o `TargetDown` do chart, que olha cada `job` e `namespace`: mais de 10% dos targets fora por 10 min. A NetworkPolicy deixa o Prometheus entrar no Alloy (12345) e no policy-controller (9090); o Loki já aceitava |
 | Alertas | 154 regras de alerta em 22/12/2026 (UTC), com o chart 94.5.0: 134 padrão do kube-prometheus-stack, como `KubePodCrashLooping` e `KubePersistentVolumeFillingUp`, com `runbook_url` para os runbooks do prometheus-operator; e 20 deste projeto, em `additionalPrometheusRulesMap`: a queima do orçamento de erro dos SLOs do prod ([SLOs](#slos)), `TasksApiNoReplicasAvailable`, `TasksApiTargetDown`, `TraefikMetricsDown`, `PodStuckCreateContainerError`, `AlloyNotDeliveringLogs` ([Logs](#logs-do-alloy-ao-loki)), `NamespaceAdmissionLabelMissing` ([Quebra de vidro](entrega.md#quebra-de-vidro)), `CertificateExpiringSoon` e `CertManagerMetricsAbsent` ([TLS](entrega.md#tls)), os três do Argo CD ([Argo CD](entrega.md#argo-cd)) e os cinco de backup ([Backup agendado](backup-dr.md#backup-agendado) e [Cópia fora do cluster](backup-dr.md#cópia-fora-do-cluster)). Todos aparecem em Alerting no Grafana e no Prometheus e passam pelo Alertmanager ([Roteamento de alertas](#roteamento-de-alertas)). Cada alerta do projeto leva a anotação `runbook_url`, que aponta para a seção dele em [`docs/runbooks`](runbooks) |
 | Logs | Alloy lê os logs de todos os pods pela API do Kubernetes e envia ao Loki com os labels `namespace`, `pod`, `container` e `app`. [Entrega ao Loki](#logs-do-alloy-ao-loki) |
+| Recursos | Grafana, os dois sidecars dele, prometheus-operator, kube-state-metrics e Alloy têm `requests` e limite de memória, sem limite de CPU ([ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)). [Valores](#recursos-dos-pods) |
 
 Consultas úteis no Explore:
 
@@ -78,6 +79,21 @@ Medido em 14/12/2026:
 O `AlloyNotDeliveringLogs` dispara quando `sum(rate(loki_write_sent_entries_total{job="alloy"}[10m]))` fica em zero por 10 min, ou quando a série não existe (`or vector(0)`). O contador é o de entradas que o `loki.write` entregou ([documentação do componente](https://grafana.com/docs/alloy/v1.22/reference/components/loki/loki.write/)). Ele cobre o que o `TargetDown` não cobre: o Alloy de pé, com `up` em 1, que não entrega porque o Loki caiu ou porque ele não alcança a API do Kubernetes, e o Alloy sem nenhum target (Deployment em zero réplicas, ServiceMonitor removido), em que `up` some e o `TargetDown` não tem série para dividir. O Alloy que cai com o target ainda registrado dispara os dois, e o `KubePodNotReady` depois de 15 min.
 
 O `TargetDown` do chart (`100 * count(up == 0) / count(up) > 10` por `job`, `namespace` e `service`, `for: 10m`) cobre o Loki (`monitoring/loki`) e o policy-controller (`policy-controller-webhook-metrics`, dois targets: um fora dá 50%). Conferido com o `promtool test rules` sobre o `TargetDown` renderizado do chart 94.5.0, fora do CI: com `up` em 0 por 10 min no Loki, no Alloy e em um dos dois pods do policy-controller, os três alertas dispararam, com 100%, 100% e 50%.
+
+### Recursos dos pods
+
+Pico de memória e p95 de CPU em 3 dias, do Prometheus em 22/12/2026 (UTC), com os pods vivos de 160 a 175 h e 1 reinício cada. O request de memória fica perto do uso típico, e o limite de memória em cerca de 2 vezes o pico. Não há limite de CPU ([ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)).
+
+| Container | Pico de memória | CPU p95 | Request | Limite de memória |
+| --- | --- | --- | --- | --- |
+| `grafana` | 540 MiB | 22 m | 25m, 512 MiB | 1 GiB |
+| `grafana-sc-dashboard` | 98 MiB | 1,5 m | 10m, 96 MiB | 192 MiB |
+| `grafana-sc-datasources` | 86 MiB | 0,2 m | 10m, 96 MiB | 192 MiB |
+| `kube-prometheus-stack` (operator) | 48 MiB | 4,5 m | 10m, 64 MiB | 128 MiB |
+| `kube-state-metrics` | 36 MiB | 1,5 m | 10m, 48 MiB | 128 MiB |
+| `alloy` | 120 MiB | 8,9 m | 25m, 128 MiB | 256 MiB |
+
+Os seis somam 90m de CPU e 944 MiB de request, e 1,9 GiB de limite. Antes, os nós tinham 1.175m de CPU e 1.838 MiB de request alocados (`kubectl describe nodes`), e depois ficam com 1.265m e 2.782 MiB, contra 8 vCPUs e 15,6 GiB por nó no Docker Desktop de 16 GB. No runner `ubuntu-latest` de repositório público, que o job `from-scratch` usa, a [documentação do GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) dá 4 vCPUs e 16 GB. Os três nós do k3d são containers do mesmo host e anunciam a capacidade dele, como no Docker Desktop, então 1.265m de request cabem em 4 CPUs.
 
 ### Roteamento de alertas
 

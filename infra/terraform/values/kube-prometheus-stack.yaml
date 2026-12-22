@@ -66,6 +66,14 @@ alertmanager:
       limits:
         memory: 128Mi
 
+prometheusOperator:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
+
 kubeControllerManager:
   enabled: false
 kubeScheduler:
@@ -106,6 +114,12 @@ prometheus:
               storage: 5Gi
 
 grafana:
+  resources:
+    requests:
+      cpu: 25m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
   admin:
     existingSecret: ${grafana_admin_secret}
   ingress:
@@ -117,6 +131,12 @@ grafana:
     namespaced: true
     useExistingRole: ${grafana_sidecar_role}
   sidecar:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 96Mi
+      limits:
+        memory: 192Mi
     dashboards:
       enabled: true
       label: grafana_dashboard
@@ -151,6 +171,12 @@ prometheus-node-exporter:
       readOnly: true
 
 kube-state-metrics:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 48Mi
+    limits:
+      memory: 128Mi
   collectorsExclude:
     - secrets
     - configmaps
