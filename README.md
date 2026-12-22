@@ -84,7 +84,7 @@ Medições feitas num notebook com Intel i5-11320H e 32 GB de RAM; o Docker Desk
 | [Bootstrap](docs/bootstrap.md) | Pré-requisitos com versões, o que o `bootstrap.sh` faz e o workflow `bootstrap` |
 | [Cluster kubeadm](docs/kubeadm.md) | Segundo cluster em duas VMs do VirtualBox, variáveis e manutenção |
 | [Runbooks](docs/runbooks/) | O que fazer em cada alerta: [backup](docs/runbooks/backup.md), [plataforma](docs/runbooks/platform.md) e [API de tarefas](docs/runbooks/tasks-api.md) |
-| [ADRs](docs/adr/) | As 18 decisões de arquitetura e o motivo de cada uma |
+| [ADRs](docs/adr/) | As 19 decisões de arquitetura e o motivo de cada uma |
 | [Diagramas](docs/img/src/README.md) | Como regenerar as duas imagens deste README |
 
 ## Licença

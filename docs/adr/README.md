@@ -24,3 +24,4 @@ Cada decisão tem contexto, decisão, alternativas e consequências.
 | [0016](0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md) | Imagem do Postgres construída e atestada neste repositório |
 | [0017](0017-repositorio-unico-para-app-e-gitops.md) | Repositório único para a aplicação e o GitOps |
 | [0018](0018-api-com-papel-so-dml.md) | API com um papel do Postgres só com DML |
+| [0019](0019-versao-da-tarefa-e-etag-forte.md) | Versão da tarefa como ETag forte, com `If-Match` opcional |
