@@ -14,6 +14,8 @@ case "$(kubectl get statefulset postgres -n "$ns" --context "$ctx" -o jsonpath='
   *) echo "o StatefulSet postgres de $ns não tem o contêiner wal-archiver" >&2; exit 1 ;;
 esac
 
+bash "$root/tests/pitr/quota.sh" "$ns" "$ctx"
+
 sysid=$(q "select system_identifier from pg_control_system()")
 tries=0
 until [ "$(kubectl exec -n "$ns" postgres-0 -c wal-archiver --context "$ctx" -- sh -c "ls /wal-archive/$sysid/base | grep -c '^2'" 2>/dev/null || true)" -ge 1 ]; do
