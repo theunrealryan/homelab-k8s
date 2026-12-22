@@ -19,6 +19,8 @@ resource "helm_release" "policy_controller" {
   timeout    = 600
 
   values = [file("${path.module}/values/policy-controller.yaml")]
+
+  depends_on = [helm_release.kube_prometheus_stack]
 }
 
 resource "helm_release" "image_policies" {

@@ -16,6 +16,8 @@ webhook:
       type: RuntimeDefault
   configData:
     no-match-policy: deny
+serviceMonitor:
+  enabled: true
 cosign:
   webhookTimeoutSeconds:
     validating: 25
