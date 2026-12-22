@@ -75,8 +75,12 @@ done
 echo "cliente: $(cat "$tmp/held")"
 [ -s "$tmp/held" ] || { echo "o cliente não abriu as conexões" >&2; exit 1; }
 
+for _ in $(seq 1 30); do
+  before_upstream=$(established upstream)
+  [ "$before_upstream" -ge "$n" ] && break
+  sleep 1
+done
 before_client=$(established client)
-before_upstream=$(established upstream)
 echo "no load balancer antes do smoke: $before_client do cliente, $before_upstream para o Traefik"
 
 if timeout 120 bash "$repo/scripts/smoke.sh" "$base" "$host"; then
