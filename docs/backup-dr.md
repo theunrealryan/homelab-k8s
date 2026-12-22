@@ -97,6 +97,7 @@ O `pg_dump` diário deixa até 24 h de perda: um `DELETE` errado às 20h só vol
 | --- | --- |
 | `archive_command` (`archive.sh`) | Comprime o segmento com `gzip`, grava num temporário, faz `sync`, cria o nome final com `ln` (nunca sobrescreve) e faz `sync` do diretório. Um segmento já arquivado com o mesmo conteúdo sai com 0; com conteúdo diferente, sai com 1 |
 | `archive_timeout=60` | Fecha o segmento 60 s depois da última troca, se houve atividade. Um segmento quase vazio comprimido tem 16,3 a 22,6 KB, no máximo 1.440 por dia |
+| `checkpoint_timeout=60` | Mantém o RPO depois de um reinício: com o padrão de 300 s, a primeira conferência do `archive_timeout` só acontece 5 min depois de o servidor subir |
 | PVC `postgres-wal-archive` (2 Gi) | Separado do volume de dados. Caminho `/wal-archive/<system_identifier>/{wal,base}`; o identificador evita colisão quando o volume de dados é recriado |
 | Contêiner `wal-archiver` | A cada 24 h, `pg_basebackup` pelo socket do pod, `pg_verifybackup` e só então o nome final. Guarda 2 bases e apaga só o WAL anterior ao segmento inicial da mais antiga. Orçamento de 1.536 MiB (`ARCHIVE_CAPACITY_MB`) medido com `du` só no diretório do banco em uso, porque o `local-path` não aplica o tamanho do PVC |
 | `scripts/pitr-restore.sh` | Sobe o pod `postgres-pitr`, sem rede e com o arquivo somente leitura, recupera até o instante (ou até o fim do arquivo, com `latest`), mostra a contagem de `tasks` e apaga o pod. `SYSID=<id>` escolhe o arquivo de um banco anterior, para o caso de o volume de dados ter sido perdido |
