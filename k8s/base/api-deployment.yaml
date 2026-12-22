@@ -79,10 +79,6 @@ spec:
                 secretKeyRef:
                   name: postgres-api
                   key: password
-          lifecycle:
-            preStop:
-              sleep:
-                seconds: 10
           readinessProbe:
             httpGet:
               path: /ready
