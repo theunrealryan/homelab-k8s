@@ -69,8 +69,9 @@ Queda do banco (`postgres-outage.sh`): com 5 iterações por segundo, o script c
 | 50946259560 | 2 s depois | 14,8 s | 8 de 488 | 0 | 7,65 s / 12,83 s |
 | 50947777064 | 2 s depois | 14,2 s | 8 de 488 | 0 | 7,32 s / 12,62 s |
 | 50948645207 | 2 s depois | 13,8 s | 8 de 496 | 0 | 6,62 s / 11,93 s |
+| 50949464424 | 2 s depois | 6,9 s | 3 de 571 | 0 | 127 ms / 6,04 s |
 
-Os tempos contam a partir do `kubectl delete pod`. O limite de 45 s é 3 vezes o pior tempo medido (14,8 s). Na primeira rodada o timeout do cliente era de 5 s e 30 de 4.498 requisições estouraram sem resposta; nas outras o timeout é de 15 s e todas as requisições tiveram resposta. A API devolve o 503 só depois de o pool esperar até 5 s por uma conexão, e com 4 threads do gunicorn presas nessa espera as requisições seguintes ficam na fila, por isso a latência chega a 12 s. Nenhuma resposta foi 500 em nenhuma rodada.
+Os tempos contam a partir do `kubectl delete pod`; a recuperação variou de 6,9 a 14,8 s em cinco rodadas. O limite de 45 s é 3 vezes o pior tempo medido (14,8 s). Na primeira rodada o timeout do cliente era de 5 s e 30 de 4.498 requisições estouraram sem resposta; nas outras o timeout é de 15 s e todas as requisições tiveram resposta. A API devolve o 503 só depois de o pool esperar até 5 s por uma conexão, e com 4 threads do gunicorn presas nessa espera as requisições seguintes ficam na fila, por isso a latência chega a 12 s. Nenhuma resposta foi 500 em nenhuma rodada.
 
 O acréscimo no job `e2e` foi de 81 s: 3 min 17 s na run 50947777064 contra 1 min 56 s na `main` (run 50945931456), com 52 s do upgrade e 31 s da queda. Os dois testes não olham o caminho nem o valor das probes: usam o `/ready` pelo Traefik e o `restartCount` dos pods.
 
