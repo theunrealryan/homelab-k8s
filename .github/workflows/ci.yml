@@ -74,7 +74,9 @@ jobs:
           cache: pip
           cache-dependency-path: app/requirements-dev.txt
       - run: pip install -r requirements-dev.txt
-      - run: pytest --cov-fail-under=90
+      - name: Expose the service image to the network partition test
+        run: echo "PG_PARTITION_IMAGE=$(docker inspect --format '{{.Config.Image}}' "$(docker ps -q --filter publish=5432)")" >> "$GITHUB_ENV"
+      - run: pytest --cov-fail-under=90 --durations=6
 
   manifests:
     runs-on: ubuntu-latest
