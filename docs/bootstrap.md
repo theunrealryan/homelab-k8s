@@ -14,7 +14,7 @@
 | GitHub CLI (`gh`) | 2.105, autenticado, para o `gh attestation verify` do `prod-preflight.sh` |
 | k6 | 2.4, só para os testes de carga |
 
-O cluster usa as portas 8080, 8443 e 6550 do `127.0.0.1` e cerca de 5 GiB de memória (ver [Consumo medido](medicoes.md#consumo-medido)). O Terraform baixa os charts da internet. No Windows os comandos abaixo rodam no Git Bash.
+O cluster usa as portas 8080, 8443 e 6550 do `127.0.0.1` e cerca de 5 GiB de memória (ver [Consumo medido](medicoes.md#consumo-medido)). O Terraform baixa os charts da internet. No Windows os comandos abaixo rodam no Git Bash. Ele troca um argumento que começa com `/` por um caminho do Windows, então os comandos que passam um caminho a um container usam `sh -c '...'`, que funciona igual no Linux e no macOS.
 
 ## Subir do zero
 
