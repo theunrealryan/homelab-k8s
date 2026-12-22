@@ -112,9 +112,16 @@ restart_api() { kubectl rollout restart deployment/tasks-api -n "$ns" --context 
 wait_api() { kubectl rollout status deployment/tasks-api -n "$ns" --context "$ctx" --timeout=180s; }
 apply_role() { bash "$repo/scripts/app-role.sh" "$ns" "$ctx"; }
 
+drop_old_sessions() {
+  psql_admin "select count(pg_terminate_backend(pid)) from pg_stat_activity where usename = 'tasks_app' and client_addr = '$1'" >/dev/null
+}
+
 rotate_once() {
-  local order="$1" idx="$2" old revs before_count
-  echo "== ordem: $order"
+  local scenario="$1" idx="$2" order old revs before_count drop=0 old_ip
+  order="${scenario%+drop}"
+  [ "$order" != "$scenario" ] && drop=1
+  echo "== ordem: $scenario"
+  old_ip=$(kubectl get pods -n "$ns" --context "$ctx" -l app.kubernetes.io/name=tasks-api --field-selector=status.phase=Running -o jsonpath='{.items[0].status.podIP}')
   old=$(secret_pw)
   login_ok "$old" || fail "controle: a senha atual do Secret não conectou como tasks_app ($(login_error))"
   before_count=$(psql_admin "select count(*) from tasks where title not like 'rotate-%'")
@@ -129,12 +136,13 @@ rotate_once() {
   case "$order" in
     documented)
       t_role=$(now_ms); apply_role; t_role_done=$(now_ms)
+      [ "$drop" = 1 ] && drop_old_sessions "$old_ip"
       t_restart=$(now_ms); restart_api; wait_api
       ;;
     restart-first)
       t_restart=$(now_ms); restart_api
-      sleep 8
       t_role=$(now_ms); apply_role; t_role_done=$(now_ms)
+      [ "$drop" = 1 ] && drop_old_sessions "$old_ip"
       wait_api
       ;;
     *) fail "ordem desconhecida: $order" ;;
@@ -165,7 +173,7 @@ rotate_once() {
   [ "$total" -ge 1 ] && [ "$others" = 0 ] || fail "a API não está conectada só pelos pods novos"
 
   local acked persisted lost kept
-  cat "$work"/write*.log | awk '$2 == 201 { print $3 }' | sort >"$work/acked"
+  cat "$work"/write[0-9]*.log | awk '$2 == 201 { print $3 }' | sort >"$work/acked"
   psql_admin "select id from tasks where title like '$tag-%'" | sort >"$work/persisted"
   lost=$(comm -23 "$work/acked" "$work/persisted" | wc -l)
   kept=$(psql_admin "select count(*) from tasks where title not like 'rotate-%'")
@@ -175,10 +183,10 @@ rotate_once() {
 
   local rn rg wn wg
   read -r rn rg < <(gap "$work/ready.log" 200)
-  cat "$work"/write*.log | sort -n >"$work/writes.log"
-  read -r wn wg < <(gap "$work/writes.log" 201)
+  cat "$work"/write[0-9]*.log | sort -n >"$work/merged.log"
+  read -r wn wg < <(gap "$work/merged.log" 201)
   echo "GET /ready a cada 100 ms: $(wc -l <"$work/ready.log") respostas, $rn falhas, maior janela contínua de falha $rg ms"
-  echo "POST /tasks, $writers clientes com pausa de ${pause}s: $(wc -l <"$work/writes.log") pedidos, $wn falhas, maior janela contínua de falha $wg ms"
+  echo "POST /tasks, $writers clientes com pausa de ${pause}s: $(wc -l <"$work/merged.log") pedidos, $wn falhas, maior janela contínua de falha $wg ms"
   if [ "$max_gap_ms" -gt 0 ] && [ "$rg" -gt "$max_gap_ms" ]; then
     fail "a API ficou $rg ms sem responder em /ready, limite $max_gap_ms ms"
   fi
