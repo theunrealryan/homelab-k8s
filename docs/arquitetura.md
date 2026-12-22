@@ -202,7 +202,7 @@ O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubern
 │  └─ overlays/{dev,prod}   # Namespace, imagem, HPA e PDB (prod)
 ├─ loadtest/                # Scripts do k6
 ├─ scripts/                 # bootstrap.sh (sobe tudo do zero), smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, app-role.sh, backup-role.sh, offsite-backup.sh, post-reboot.sh, slo-gate.sh e prod-preflight.sh
-├─ tests/                   # Testes das regras do Prometheus (promtool) e do health check em Lua do Argo CD
+├─ tests/                   # Testes das regras do Prometheus (promtool), do health check em Lua do Argo CD e de upgrade e queda do banco sob carga (resilience)
 └─ .github/                 # CI e Dependabot (Renovate em renovate.json)
 ```
 

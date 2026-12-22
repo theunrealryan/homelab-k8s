@@ -19,6 +19,7 @@ Um `StatefulSet` de uma réplica por ambiente, imagem do Postgres 18.7 construí
 ## Consequências
 
 - Um único pod: reiniciar o Postgres deixa a API sem banco por alguns segundos. A readiness tira a API do balanceamento nesse intervalo, e o pool descarta conexões mortas com `check_connection`.
+- A queda foi medida no e2e em 22/12/2026 com `kubectl delete pod postgres-0` sob carga: o `/ready` voltou a 200 em 6,9 a 14,8 s (cinco rodadas), nenhuma resposta foi 500, a API não reiniciou e as tarefas criadas antes continuaram lá. Durante a queda, a latência chegou a 12,8 s antes do 503 ([Medições](../medicoes.md#upgrade-e-queda-do-banco-no-e2e)).
 - O script de initdb só roda com o volume vazio. Trocar a senha depois exige `ALTER ROLE` no banco além de atualizar o Secret.
 - Na imagem oficial, a partir do 18 o `PGDATA` inclui a versão (`/var/lib/postgresql/18/docker`). Uma imagem de major diferente inicializa um banco vazio em outro diretório; atualizar de major exige `pg_dump` e restore, ou `pg_upgrade`.
 - O PV do `local-path` vive dentro do container do nó k3d. `k3d cluster delete` apaga os dados.
