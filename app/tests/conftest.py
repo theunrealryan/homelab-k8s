@@ -5,11 +5,13 @@ import psycopg
 import pytest
 
 from tasks_api import create_app
+from tasks_api.errors import PreconditionFailed
 
 
 class FakeStore:
     def __init__(self):
         self.tasks = {}
+        self.versions = {}
         self.ids = itertools.count(1)
         self.healthy = True
         self.schema_ok = True
@@ -25,20 +27,37 @@ class FakeStore:
     def create(self, title):
         task = {"id": next(self.ids), "title": title, "done": False}
         self.tasks[task["id"]] = task
+        self.versions[task["id"]] = 1
         return task
 
-    def update(self, task_id, title=None, done=None):
+    def get(self, task_id):
         task = self.tasks.get(task_id)
-        if task is None:
+        return None if task is None else {**task, "version": self.versions[task_id]}
+
+    def check_versions(self, task_id, versions):
+        if task_id not in self.tasks:
+            return False
+        if versions is not None and self.versions[task_id] not in versions:
+            raise PreconditionFailed
+        return True
+
+    def update(self, task_id, title=None, done=None, versions=None):
+        if not self.check_versions(task_id, versions):
             return None
+        task = self.tasks[task_id]
         if title is not None:
             task["title"] = title
         if done is not None:
             task["done"] = done
-        return task
+        self.versions[task_id] += 1
+        return self.get(task_id)
 
-    def delete(self, task_id):
-        return self.tasks.pop(task_id, None) is not None
+    def delete(self, task_id, versions=None):
+        if not self.check_versions(task_id, versions):
+            return False
+        del self.tasks[task_id]
+        del self.versions[task_id]
+        return True
 
 
 @pytest.fixture

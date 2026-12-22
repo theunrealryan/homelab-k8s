@@ -282,7 +282,7 @@ def test_update_rejects_deeply_nested_body(client, store):
     "method, path, allow",
     [
         ("patch", "/tasks", {"GET", "HEAD", "OPTIONS", "POST"}),
-        ("post", "/tasks/1", {"DELETE", "OPTIONS", "PUT"}),
+        ("post", "/tasks/1", {"DELETE", "GET", "HEAD", "OPTIONS", "PUT"}),
         ("delete", "/health", {"GET", "HEAD", "OPTIONS"}),
     ],
 )

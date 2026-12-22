@@ -377,6 +377,8 @@ jobs:
           fi
       - name: Smoke test through Traefik
         run: bash scripts/smoke.sh http://127.0.0.1:8080 tasks.dev.localhost
+      - name: Load balancer serves the smoke test and kubectl with more idle connections than the default worker limit
+        run: bash tests/ingress/worker-connections.sh http://127.0.0.1:8080 tasks.dev.localhost k3d-homelab k3d-homelab-serverlb
       - name: Install k6
         run: |
           base="https://github.com/grafana/k6/releases/download/${K6_VERSION}"

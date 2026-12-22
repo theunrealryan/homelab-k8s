@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Tasks API
-  version: 1.0.0
+  version: 1.1.0
   description: >-
     Contrato da API de tarefas, escrito à mão e conferido por testes contra o Postgres real.
     HEAD e OPTIONS são atendidos pelo Flask em toda rota e não aparecem aqui.
@@ -156,9 +156,47 @@ paths:
   /tasks/{task_id}:
     parameters:
       - $ref: "#/components/parameters/TaskId"
+    get:
+      operationId: getTask
+      summary: Lê uma tarefa e devolve o ETag dela
+      parameters:
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: A tarefa; o ETag forte identifica a versão dela
+          headers:
+            X-Content-Type-Options:
+              $ref: "#/components/headers/XContentTypeOptions"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "304":
+          description: O ETag atual está em `If-None-Match`; sem corpo
+          headers:
+            X-Content-Type-Options:
+              $ref: "#/components/headers/XContentTypeOptions"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+            ETag:
+              $ref: "#/components/headers/ETag"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DatabaseUnavailable"
     put:
       operationId: updateTask
-      summary: Atualiza título e/ou estado
+      summary: Atualiza título e/ou estado, e incrementa a versão
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
       requestBody:
         required: true
         content:
@@ -167,12 +205,14 @@ paths:
               $ref: "#/components/schemas/TaskUpdate"
       responses:
         "200":
-          description: Tarefa atualizada
+          description: Tarefa atualizada; o ETag é o da versão nova
           headers:
             X-Content-Type-Options:
               $ref: "#/components/headers/XContentTypeOptions"
             Cache-Control:
               $ref: "#/components/headers/CacheControl"
+            ETag:
+              $ref: "#/components/headers/ETag"
           content:
             application/json:
               schema:
@@ -183,6 +223,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "500":
@@ -192,6 +234,8 @@ paths:
     delete:
       operationId: deleteTask
       summary: Remove uma tarefa
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
       responses:
         "200":
           description: Tarefa removida
@@ -213,6 +257,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
         "500":
           $ref: "#/components/responses/InternalError"
         "503":
@@ -229,7 +275,31 @@ components:
         format: int64
         minimum: 0
         maximum: 9223372036854775807
+    IfMatch:
+      name: If-Match
+      in: header
+      required: false
+      description: >-
+        `*` vale se a tarefa existe; ETags fortes valem se algum for o atual. Ausente, a escrita
+        não é condicional. ETag fraco, mal formado ou de outra versão dá 412.
+      schema:
+        type: string
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      required: false
+      description: >-
+        `*` ou ETags, fortes ou fracos; se algum for o atual, a resposta é 304 sem corpo. Valor mal
+        formado é ignorado.
+      schema:
+        type: string
   headers:
+    ETag:
+      description: ETag forte da versão da tarefa, no formato `"<inteiro>"`
+      required: true
+      schema:
+        type: string
+        pattern: '^"[1-9][0-9]*"$'
     XContentTypeOptions:
       description: Sempre `nosniff`
       required: true
@@ -323,6 +393,17 @@ components:
           $ref: "#/components/headers/CacheControl"
         Allow:
           $ref: "#/components/headers/Allow"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    PreconditionFailed:
+      description: A tarefa existe, mas a versão dela não é a de `If-Match`
+      headers:
+        X-Content-Type-Options:
+          $ref: "#/components/headers/XContentTypeOptions"
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
       content:
         application/json:
           schema:
