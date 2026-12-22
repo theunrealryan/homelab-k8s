@@ -91,7 +91,7 @@ Medido:
 
 ### Arquivamento de WAL e recuperação para um instante (dev)
 
-O `pg_dump` diário deixa até 24 h de perda: um `DELETE` errado às 20h só volta ao dump da noite anterior. No `tasks-dev`, o componente `k8s/components/wal-archive` guarda o WAL e bases físicas verificadas e permite voltar a um instante ([ADR 0020](adr/0020-arquivamento-de-wal-e-pitr-no-dev.md)). O prod não tem o componente, e o `kubectl kustomize k8s/overlays/prod` ficou idêntico (776 linhas, mesmo sha256) antes e depois da mudança.
+O `pg_dump` diário deixa até 24 h de perda: um `DELETE` errado às 20h só volta ao dump da noite anterior. No `tasks-dev`, o componente `k8s/components/wal-archive` guarda o WAL e bases físicas verificadas e permite voltar a um instante ([ADR 0020](adr/0020-arquivamento-de-wal-e-pitr-no-dev.md)). O prod não tem o componente, e o `kubectl kustomize k8s/overlays/prod` ficou idêntico (802 linhas, mesmo sha256) antes e depois da mudança.
 
 | Peça | O que faz |
 | --- | --- |

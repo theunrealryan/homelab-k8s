@@ -8,7 +8,7 @@ Data: 2026-12-21
 
 O backup é um `pg_dump` por dia, às 21h ([ADR 0011](0011-backup-agendado-com-restore-verificado.md)), então o RPO é de 24 h. Um `DELETE` errado às 20h perde o dia inteiro: o dump mais novo é o da noite anterior. O Postgres consegue voltar a um instante qualquer se guardar o WAL e uma cópia física de partida (PITR).
 
-A mudança entra só no dev. O prod passa pelo dev antes ([ADR 0003](0003-dev-e-prod-no-mesmo-cluster.md)), e `k8s/base` e o overlay do prod não mudam: o `kubectl kustomize k8s/overlays/prod` rendeu 776 linhas com o mesmo sha256 (`ad724a24…`) na `origin/main` e na branch.
+A mudança entra só no dev. O prod passa pelo dev antes ([ADR 0003](0003-dev-e-prod-no-mesmo-cluster.md)), e `k8s/base` e o overlay do prod não mudam: o `kubectl kustomize k8s/overlays/prod` rendeu 802 linhas com o mesmo sha256 (`971e30a8…`) na `origin/main` e na branch.
 
 ## Decisão
 
