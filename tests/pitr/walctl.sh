@@ -11,13 +11,15 @@ fails=0
 mkdir -p "$work/bin"
 cat >"$work/bin/pg_isready" <<'EOS'
 #!/bin/sh
+echo pg_isready >>"${CALLS:-/dev/null}"
 exit 0
 EOS
 cat >"$work/bin/psql" <<'EOS'
 #!/bin/sh
+echo psql >>"${CALLS:-/dev/null}"
 case "$*" in
-  *system_identifier*) echo 111 ;;
-  *pg_stat_archiver*) echo f ;;
+  *last_failed_time*) echo "${STUB_SYSID:-111}|f" ;;
+  *system_identifier*) echo "${STUB_SYSID:-111}" ;;
 esac
 EOS
 cat >"$work/bin/pg_basebackup" <<'EOS'
@@ -71,7 +73,7 @@ mk_base "$root/111/base" "$(stamp '1 hour')" 1024
 mkdir -p "$root/999/wal"
 head -c $((6 * 1024 * 1024)) /dev/zero >"$root/999/wal/000000010000000000000009.gz"
 touch -d '30 days ago' "$root/999/wal/000000010000000000000009.gz" "$root/999/wal" "$root/999"
-out=$(run_tick ARCHIVE_BUDGET_MB=3 ARCHIVE_CAPACITY_MB=100)
+out=$(run_tick ARCHIVE_CAPACITY_MB=3)
 echo "$out"
 check "o arquivo de outro identificador sem escrita há 30 dias continua lá" '[ -f "$root/999/wal/000000010000000000000009.gz" ]'
 check "o arquivo de outro identificador não conta no orçamento do atual: as 2 bases ficam" '[ "$(ls "$root/111/base" | wc -l)" -eq 2 ]'
@@ -79,7 +81,7 @@ check "o arquivo de outro identificador não conta no orçamento do atual: as 2 
 new_root verify-fails
 mk_base "$root/111/base" "$(stamp '3 days')" 1024
 mk_base "$root/111/base" "$(stamp '2 days')" 1024
-out=$(run_tick ARCHIVE_BUDGET_MB=2 ARCHIVE_CAPACITY_MB=100 STUB_VERIFY=fail)
+out=$(run_tick ARCHIVE_CAPACITY_MB=100 STUB_VERIFY=fail)
 echo "$out"
 check "base nova recusada pelo pg_verifybackup não custa nenhuma base antiga quando cabe no PVC" '[ "$(ls "$root/111/base" | wc -l)" -eq 2 ]'
 check "a base recusada não sobra no arquivo" '[ -z "$(ls -A "$root/111/base" | grep "^\.partial")" ]'
@@ -87,7 +89,7 @@ check "a base recusada não sobra no arquivo" '[ -z "$(ls -A "$root/111/base" | 
 new_root no-room
 mk_base "$root/111/base" "$(stamp '3 days')" 1024
 mk_base "$root/111/base" "$(stamp '2 days')" 1024
-out=$(run_tick ARCHIVE_BUDGET_MB=2 ARCHIVE_CAPACITY_MB=2 STUB_VERIFY=fail)
+out=$(run_tick ARCHIVE_CAPACITY_MB=2 STUB_VERIFY=fail)
 echo "$out"
 check "sem espaço para duas bases, descarta a mais antiga" '[ "$(ls "$root/111/base" | wc -l)" -eq 1 ]'
 check "a base nova que falha com uma só restando registra ERRO" 'grep -q "ERRO.*só resta uma base" <<<"$out"'
@@ -96,8 +98,27 @@ new_root happy
 oldest=$(stamp '3 days')
 mk_base "$root/111/base" "$oldest" 1024
 mk_base "$root/111/base" "$(stamp '2 days')" 1024
-out=$(run_tick ARCHIVE_BUDGET_MB=100 ARCHIVE_CAPACITY_MB=200)
+out=$(run_tick ARCHIVE_CAPACITY_MB=200)
 echo "$out"
 check "base verificada entra e a mais antiga sai" '[ "$(ls "$root/111/base" | wc -l)" -eq 2 ] && [ ! -d "$root/111/base/$oldest" ]'
+
+new_root idle
+mk_base "$root/111/base" "$(stamp '1 hour')" 1024
+out=$(run_tick ARCHIVE_CAPACITY_MB=100 CALLS="$work/calls-first")
+check "a primeira rodada consulta o banco" 'grep -q psql "$work/calls-first"'
+out=$(run_tick ARCHIVE_CAPACITY_MB=100 WALCTL_ROUND=1 CALLS="$work/calls-idle")
+check "rodada sem base devida nem manutenção não executa nenhum cliente do Postgres" '[ ! -s "$work/calls-idle" ]'
+out=$(run_tick ARCHIVE_CAPACITY_MB=100 WALCTL_ROUND=10 CALLS="$work/calls-full")
+check "a cada 10 rodadas consulta o banco de novo" 'grep -q psql "$work/calls-full"'
+
+new_root renewed
+mk_base "$root/111/base" "$(stamp '1 hour')" 1024
+echo 222 >"$work/state.sysid"
+out=$(run_tick ARCHIVE_CAPACITY_MB=100 WALCTL_ROUND=10)
+check "identificador novo na consulta periódica troca o cache" '[ "$(cat "$work/state.sysid")" = 111 ]'
+echo 222 >"$work/state.sysid"
+touch -d '3 days ago' "$root/111/base/$(ls "$root/111/base")"
+out=$(run_tick ARCHIVE_CAPACITY_MB=100 WALCTL_ROUND=1 STUB_SYSID=333)
+check "base devida com identificador diferente do cache não é gravada no diretório antigo" '[ "$(ls "$root/111/base" | wc -l)" -eq 1 ] && [ ! -e "$work/state.sysid" ]'
 
 exit "$fails"
