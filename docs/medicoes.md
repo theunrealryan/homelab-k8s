@@ -49,13 +49,14 @@ As rodadas desta seção e da seguinte foram por HTTP na porta 8080, antes do TL
 
 `tests/resilience/` roda no job `e2e` do CI, depois do smoke, contra o dev com 1 réplica. O k6 (`traffic.js`) faz 20 iterações por segundo de `POST`, `GET`, `PUT` e `DELETE` em `/tasks` pelo Traefik. Conta como falha qualquer resposta fora de 2xx, qualquer timeout e qualquer iteração descartada; na queda do banco, o 503 deixa de contar como falha.
 
-Upgrade (`rollout.sh`): o dev sobe com o digest do overlay (`sha256:3a5c538d...`, o mesmo do prod), o k6 liga, e aos 10 s o script troca a imagem pela do build com `kubectl apply -k`. O rollout usa `maxSurge: 1` e `maxUnavailable: 0`, o dev não tem PDB e o pod a mais coube na quota. Em todas as rodadas o rollout terminou 4 a 5 s depois do `apply` e o pod antigo saiu aos 28 ou 29 s, depois do `preStop` de 10 s. A partir da rodada 50947777064 a imagem promovida convive com a migration 0002, que o pod novo aplica no `initContainer` enquanto o antigo atende.
+Upgrade (`rollout.sh`): o dev sobe com o digest do overlay (`sha256:3a5c538d...`, o mesmo do prod), o k6 liga, e aos 10 s o script troca a imagem pela do build com `kubectl apply -k`. O rollout usa `maxSurge: 1` e `maxUnavailable: 0`, o dev não tem PDB e o pod a mais coube na quota. Em todas as rodadas com `preStop` o rollout terminou 4 a 5 s depois do `apply` e o pod antigo saiu aos 28 ou 29 s, depois do `preStop` de 10 s. Na run 50947777064 a imagem promovida (`sha-19cccf4`) tinha só a migration 0001 e o build tem a 0002, que o `initContainer` do pod novo aplica enquanto o antigo atende. Na run 50948645207 o overlay já apontava para uma imagem com a 0002 (`sha-dbd5712`) e o `initContainer` registrou `schema up to date`.
 
 | Run | Configuração | Requisições | Fora de 2xx |
 | --- | --- | --- | --- |
 | 50944992599 | Com `preStop`, carga de 90 s | 7.204 | 0 |
 | 50946259560 | Com `preStop`, carga de 50 s | 4.004 | 0 |
-| 50947777064 | Com `preStop`, carga de 50 s, com a migration 0002 | 4.004 | 0 |
+| 50947777064 | Com `preStop`, carga de 50 s, promovida sem a migration 0002 e build com ela | 4.004 | 0 |
+| 50948645207 | Com `preStop`, carga de 50 s, promovida e build com a 0002 | 4.004 | 0 |
 | 50947089309 | Sem `preStop` (controle negativo) | 3.976 | 37: 11 respostas 502 e 26 timeouts de 5 s |
 
 No controle, o passo do upgrade ficou vermelho (`failed_requests` em 37 e 7 iterações descartadas) e o da queda do banco nem rodou. O commit que tirou o `preStop` foi revertido em seguida.
@@ -67,10 +68,11 @@ Queda do banco (`postgres-outage.sh`): com 5 iterações por segundo, o script c
 | 50944992599 | 2 s depois | 7,2 s | 0 (30 timeouts de 5 s) | 0 | não medida |
 | 50946259560 | 2 s depois | 14,8 s | 8 de 488 | 0 | 7,65 s / 12,83 s |
 | 50947777064 | 2 s depois | 14,2 s | 8 de 488 | 0 | 7,32 s / 12,62 s |
+| 50948645207 | 2 s depois | 13,8 s | 8 de 496 | 0 | 6,62 s / 11,93 s |
 
-Os tempos contam a partir do `kubectl delete pod`. O limite de 45 s é 3 vezes o pior tempo medido. Na primeira rodada o timeout do cliente era de 5 s e 30 de 4.498 requisições estouraram sem resposta; nas outras o timeout é de 15 s e todas as requisições tiveram resposta. A API devolve o 503 só depois de o pool esperar até 5 s por uma conexão, e com 4 threads do gunicorn presas nessa espera as requisições seguintes ficam na fila, por isso a latência chega a 12 s. Nenhuma resposta foi 500 em nenhuma rodada.
+Os tempos contam a partir do `kubectl delete pod`. O limite de 45 s é 3 vezes o pior tempo medido (14,8 s). Na primeira rodada o timeout do cliente era de 5 s e 30 de 4.498 requisições estouraram sem resposta; nas outras o timeout é de 15 s e todas as requisições tiveram resposta. A API devolve o 503 só depois de o pool esperar até 5 s por uma conexão, e com 4 threads do gunicorn presas nessa espera as requisições seguintes ficam na fila, por isso a latência chega a 12 s. Nenhuma resposta foi 500 em nenhuma rodada.
 
-O acréscimo no job `e2e` foi de 81 s: 3 min 17 s na run 50947777064 contra 1 min 56 s na `main` (run 50945931456), com 52 s do upgrade e 31 s da queda.
+O acréscimo no job `e2e` foi de 81 s: 3 min 17 s na run 50947777064 contra 1 min 56 s na `main` (run 50945931456), com 52 s do upgrade e 31 s da queda. Os dois testes não olham o caminho nem o valor das probes: usam o `/ready` pelo Traefik e o `restartCount` dos pods.
 
 ## HPA sob carga
 
