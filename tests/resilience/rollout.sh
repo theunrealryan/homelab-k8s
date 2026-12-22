@@ -7,7 +7,7 @@ base="${3:?uso: rollout.sh <namespace> <overlay> <url-base> <host> [contexto]}"
 host="${4:?uso: rollout.sh <namespace> <overlay> <url-base> <host> [contexto]}"
 ctx="${5:-k3d-homelab}"
 rate="${RATE:-20}"
-duration="${DURATION:-50}"
+max_duration="${MAX_DURATION:-120}"
 warmup="${WARMUP:-10}"
 settle="${SETTLE:-5}"
 new_name="${NEW_NAME:-tasks-api}"
@@ -19,11 +19,15 @@ selector="app.kubernetes.io/name=tasks-api"
 
 tmp="$(mktemp -d)"
 k6pid=""
+followers=()
 cleanup() {
   if [ -n "$k6pid" ]; then
     kill "$k6pid" 2>/dev/null || true
     wait "$k6pid" 2>/dev/null || true
   fi
+  for pid in "${followers[@]}"; do
+    kill "$pid" 2>/dev/null || true
+  done
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -49,8 +53,13 @@ curl -fsS --max-time 5 -H "Host: $host" "$base/ready" >/dev/null
 start=$(date +%s)
 elapsed() { echo $(($(date +%s) - start)); }
 
-k6 run --quiet -e "BASE=$base" -e "HOST=$host" -e "RATE=$rate" -e "DURATION=${duration}s" -e "PREFIX=rollout" "$here/traffic.js" >"$tmp/k6.log" 2>&1 &
+k6_address="127.0.0.1:6565"
+k6 run --quiet --address "$k6_address" -e "BASE=$base" -e "HOST=$host" -e "RATE=$rate" -e "DURATION=${max_duration}s" -e "PREFIX=rollout" -e "SUMMARY_FILE=$tmp/summary.json" "$here/rollout-traffic.js" >"$tmp/k6.log" 2>&1 &
 k6pid=$!
+for pod in $old_pods; do
+  kubectl logs -f "$pod" -n "$ns" -c api --context "$ctx" >"$tmp/old-$pod.log" 2>&1 &
+  followers+=("$!")
+done
 sleep "$warmup"
 
 yq -i '.images = [{"name": "tasks-api", "newName": "'"$new_name"'", "newTag": "'"$new_tag"'"}]' "$kustomization"
@@ -64,7 +73,7 @@ kubectl rollout status deployment/tasks-api -n "$ns" --context "$ctx" --timeout=
 echo "t=$(elapsed)s: rollout concluído"
 
 for pod in $old_pods; do
-  for _ in $(seq 1 120); do
+  for _ in $(seq 1 90); do
     kubectl get pod "$pod" -n "$ns" --context "$ctx" >/dev/null 2>&1 || break
     sleep 1
   done
@@ -78,16 +87,24 @@ echo "t=${gone}s: pod(s) antigo(s) encerrado(s)"
 
 kubectl logs -n "$ns" -l "$selector" -c migrate --context "$ctx" --tail=3
 
-sleep "$settle"
-rc=0
-wait "$k6pid" || rc=$?
-k6pid=""
-cat "$tmp/k6.log"
+sleep 1
+for pod in $old_pods; do
+  echo "log do pod antigo $pod, sem os acessos:"
+  grep -vE 'Grafana k6|kube-probe' "$tmp/old-$pod.log" | tail -n 15 || true
+done
 
-if [ $((gone + settle)) -ge "$duration" ]; then
-  echo "a carga de ${duration}s acabou antes do fim do rollout (${gone}s + ${settle}s): aumente DURATION" >&2
+sleep "$settle"
+if ! kill -0 "$k6pid" 2>/dev/null; then
+  cat "$tmp/k6.log"
+  echo "a carga acabou antes do fim do rollout (teto de ${max_duration}s, rollout até ${gone}s): aumente MAX_DURATION" >&2
   exit 1
 fi
+curl -fsS --max-time 5 -X PATCH "http://$k6_address/v1/status" -H 'Content-Type: application/json' \
+  -d '{"data":{"type":"status","id":"default","attributes":{"stopped":true}}}' >/dev/null
+wait "$k6pid" || true
+k6pid=""
+echo "t=$(elapsed)s: carga encerrada"
+cat "$tmp/k6.log"
 
 after=$(pods)
 if ! jq -e --arg img "$new_name:$new_tag" '[.items[].spec.containers[] | select(.name == "api") | .image | endswith($img)] | all' <<<"$after" >/dev/null; then
@@ -95,8 +112,10 @@ if ! jq -e --arg img "$new_name:$new_tag" '[.items[].spec.containers[] | select(
   exit 1
 fi
 
-if [ "$rc" -ne 0 ]; then
-  echo "k6 terminou com $rc: houve resposta fora de 2xx durante o rollout" >&2
-  exit "$rc"
+[ -s "$tmp/summary.json" ] || { echo "o k6 não gravou o resumo" >&2; exit 1; }
+cat "$tmp/summary.json"; echo
+if ! jq -e '.failed | length == 0' "$tmp/summary.json" >/dev/null; then
+  echo "houve resposta fora de 2xx ou iteração descartada durante o rollout" >&2
+  exit 1
 fi
 echo "rollout de $digest para $new_name:$new_tag sem nenhuma requisição com falha"
