@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-keep="${KEEP:-7}"
+keep="${KEEP:-30}"
 out="/backups/tasks-$(date -u +%Y%m%dT%H%M%SZ).dump"
 partial_stale_min=16
 PGDATA=""
@@ -43,16 +43,16 @@ run() {
   fi
 }
 
-tries=0
+wait_limit="${WAIT_SECONDS:-600}"
+wait_start=$(date +%s)
 until pg_isready --quiet; do
-  tries=$((tries + 1))
-  if [ "$tries" -ge 30 ]; then
-    echo "postgres não respondeu após 30 tentativas" >&2
+  if [ "$(($(date +%s) - wait_start))" -ge "$wait_limit" ]; then
+    echo "postgres não respondeu em ${wait_limit} s" >&2
     exit 1
   fi
   sleep 1
 done
-echo "postgres pronto após $tries tentativas"
+echo "postgres pronto após $(($(date +%s) - wait_start)) s"
 
 rm -f /tmp/snap.in /tmp/snap.out
 mkfifo /tmp/snap.in

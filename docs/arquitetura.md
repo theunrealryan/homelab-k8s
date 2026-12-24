@@ -8,7 +8,7 @@ O projeto mostra cada capacidade uma vez, na forma que ela teria num ambiente de
 
 - Os três nós do k3d são containers no mesmo host e no mesmo disco. Topology spread, PDB e réplicas mostram a configuração; uma falha do notebook derruba tudo.
 - Postgres, Alertmanager, Prometheus e o Traefik (o padrão do K3s) têm uma réplica cada. O Prometheus guarda 3 dias.
-- O `local-path` do K3s não impõe o tamanho do PVC: o kubelet reporta a capacidade do disco do host (cerca de 1 TB em `kubelet_volume_stats_capacity_bytes`, nos PVCs do Postgres, do Loki e do Prometheus). Os 1, 2 e 5 GiB do diagrama são só declarativos, e o `KubePersistentVolumeFillingUp` não dispara pelo crescimento do volume.
+- O `local-path` do K3s não impõe o tamanho do PVC: o kubelet reporta a capacidade do disco virtual do Docker (cerca de 1 TB em `kubelet_volume_stats_capacity_bytes`, nos PVCs do Postgres, do Loki e do Prometheus). Os 1, 2 e 5 GiB do diagrama são só declarativos, e o `KubePersistentVolumeFillingUp` não dispara pelo crescimento do volume. O disco virtual é maior que o do notebook, então os alertas de disco do node-exporter também não veem o disco real enchendo.
 - Os alertas vão para um receiver que grava em log dentro do cluster. Ninguém recebe mensagem.
 - Os Secrets do K3s são cifrados no datastore com uma chave que fica no mesmo nó. Isso protege uma cópia vazada do arquivo do datastore, não o nó.
 - O repositório tem um mantenedor. Os PRs passam pelos checks obrigatórios e por commits assinados, e quem aprova o merge é o mesmo autor.
