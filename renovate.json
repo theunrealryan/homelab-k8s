@@ -38,8 +38,9 @@
   ],
   "packageRules": [
     {
-      "description": "k3d, k6, kubeconform and the ServiceMonitor CRD of prometheus-operator are checked against a SHA256 next to the version. The update PR fails in CI until that hash is replaced.",
+      "description": "age, k3d, k6, kubeconform and the ServiceMonitor CRD of prometheus-operator are checked against a SHA256 next to the version. The update PR fails in CI until that hash is replaced.",
       "matchDepNames": [
+        "FiloSottile/age",
         "k3d-io/k3d",
         "grafana/k6",
         "yannh/kubeconform",

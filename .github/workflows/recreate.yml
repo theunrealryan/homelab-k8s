@@ -1,0 +1,88 @@
+name: recreate
+
+on:
+  workflow_dispatch:
+    inputs:
+      fault:
+        description: Break the recovery on purpose; the run must fail
+        type: choice
+        options: [none, skip-restore, swapped-dumps]
+        default: none
+      old_state:
+        description: What happens to the old Terraform state before the new cluster
+        type: choice
+        options: [moved, kept]
+        default: moved
+  pull_request:
+    paths:
+      - .github/workflows/recreate.yml
+      - tests/recreate/**
+      - cluster/k3d.yaml
+      - scripts/bootstrap.sh
+      - scripts/restore.sh
+      - scripts/offsite-backup.sh
+      - scripts/app-role.sh
+      - scripts/backup-role.sh
+      - k8s/base/postgres-*
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recreate-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OLD_K3S_IMAGE: rancher/k3s:v1.35.5-k3s1@sha256:2074403abe1bded11ef3dde09d457e13be8e0b64c218b1c4f8269b4565cfbc65
+  # renovate: datasource=github-releases depName=k3d-io/k3d
+  K3D_VERSION: v5.9.0
+  K3D_SHA256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
+  # renovate: datasource=github-releases depName=hashicorp/terraform
+  TERRAFORM_VERSION: 1.17.3
+  # renovate: datasource=github-releases depName=FiloSottile/age
+  AGE_VERSION: v1.4.0
+  AGE_SHA256: 63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { fault: none, old_state: moved }
+          - { fault: none, old_state: kept }
+          - { fault: skip-restore, old_state: moved }
+          - { fault: swapped-dumps, old_state: moved }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - name: Install k3d and age
+        run: |
+          dir="$(mktemp -d)"
+          curl -fsSL -o "$dir/k3d" "https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}/k3d-linux-amd64"
+          echo "${K3D_SHA256}  $dir/k3d" | sha256sum -c -
+          curl -fsSL -o "$dir/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"
+          echo "${AGE_SHA256}  $dir/age.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/age.tar.gz" -C "$dir" age/age age/age-keygen
+          sudo install -m 0755 "$dir/k3d" "$dir/age/age" "$dir/age/age-keygen" /usr/local/bin/
+      - name: Recreate the cluster on the new K3s and bring the dev and prod data back
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          FAULT: ${{ matrix.fault }}
+          OLD_STATE: ${{ matrix.old_state }}
+        run: bash tests/recreate/run.sh
+      - name: Cluster state on failure
+        if: failure()
+        run: |
+          kubectl get pods -A --context k3d-homelab -o wide || true
+          kubectl get application tasks-prod -n argocd --context k3d-homelab -o yaml | tail -60 || true
+          kubectl get events -A --context k3d-homelab --sort-by=.lastTimestamp | tail -40 || true
