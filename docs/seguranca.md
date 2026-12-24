@@ -93,7 +93,7 @@ Em 15/12/2026, o gitleaks 8.30.1 varreu as branches do repositório, 217 commits
 
 ### Imagem
 
-No `tasks-prod`, a API e o Postgres só entram com a proveniência do CI deste repositório ([Verificação de imagem](entrega.md#verificação-de-imagem)). O `tests/controls/run.sh` confere isso no webhook do cluster, com `--dry-run=server`: a imagem da API que roda no prod é admitida, e a `sha-9484d6d`, sem atestado, é negada pelo policy-controller. O `tests/controls/offline.sh` repete as duas com o cluster sem internet, e ambas são negadas; com a internet de volta, a primeira é admitida e a segunda é negada pela política.
+No `tasks-prod`, a API e o Postgres só entram com a proveniência do CI deste repositório ([Verificação de imagem](entrega.md#verificação-de-imagem)). O `tests/controls/run.sh` confere isso no webhook do cluster, com `--dry-run=server`: a imagem da API que roda no prod é admitida, e a `sha-9484d6d`, sem atestado, é negada pelo policy-controller como container e pela `deny-image-volumes` como volume. O `tests/controls/offline.sh` repete as duas com o cluster sem internet, e ambas são negadas; com a internet de volta, a primeira é admitida e a segunda é negada pela política.
 
 Fora dos namespaces da API, as 25 imagens da plataforma vêm pela versão de cada chart, que aponta para uma tag, e o Renovate proporia as atualizações, se o app estivesse instalado (hoje elas mudam à mão); uma tag reescrita no registry só entraria na próxima troca de pod, e a política de admissão não vale nesses namespaces. A imagem do nó, que roda todo o resto, é fixada por digest no `cluster/k3d.yaml`.
 
