@@ -125,6 +125,10 @@ verdict "REPLICAS inválido não escala nada" 0 "$(scale_calls)"
 run_restore 0 0
 verdict "REPLICAS=0 aborta" 1 "$rc"
 
+cluster_keep=$(grep -A1 'name: KEEP$' "$repo/k8s/base/postgres-backup.yaml" | sed -n 's/.*value: "\([0-9]*\)"$/\1/p')
+offsite_keep=$(sed -n 's/^keep="${KEEP:-\([0-9]*\)}"$/\1/p' "$repo/scripts/offsite-backup.sh")
+verdict "a cópia externa guarda pelo menos os dumps do cluster (${cluster_keep:-?} e ${offsite_keep:-?})" 1 "$([ "${offsite_keep:-0}" -ge "${cluster_keep:-9999}" ] && echo 1 || echo 0)"
+
 state="$work/infra/terraform/terraform.tfstate"
 
 namespaces=tasks-dev

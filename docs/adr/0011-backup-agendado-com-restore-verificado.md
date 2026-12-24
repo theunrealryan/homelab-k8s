@@ -12,6 +12,8 @@ Data: 2026-12-14
 
 > Atualizada depois (24/12/2026): o `startingDeadlineSeconds` passou de 3600 para 82800, e o job espera o Postgres por até 600 s em vez de 30 tentativas. Em 23/12 o notebook foi desligado às 14h44 e só voltou no dia seguinte, às 11h03: a rodada das 21h se perdeu nos dois ambientes, e o alerta de 26 h avisou. Com 23 h de prazo, o CronJob cria a rodada perdida mais recente quando o cluster volta, até as 20h do dia seguinte. A última hora fica de fora para a recuperação não cair em cima da rodada das 21h. A espera cresceu porque, num boot, o job sobe junto com o banco e o DNS: naquele dia o CoreDNS ficou pronto 89 s depois do início do nó, e as duas tentativas do job, de uns 30 s cada, podiam acabar antes disso. Ao aplicar a mudança no dev, o CronJob criou a rodada perdida em 2 s, e ela terminou em 5 s com o restore conferido.
 
+> Atualizada depois (24/12/2026): a retenção no cluster passou de 7 para 30 dumps. Se o banco perdesse dados sem ninguém notar, 7 rodadas bastavam para trocar todos os dumps bons por dumps do banco vazio, e cada backup manual antes de um sync encurtava esse prazo: em 24/12, os 7 dumps do prod iam só até 20/12. O espaço não limita, porque cada dump do prod tem uns 5 KB. No overlay do prod, o CronJob passou para a wave 3 do Argo CD: com a última rodada falhada ele fica `Degraded`, e na wave 0 isso barraria o sync antes do StatefulSet, mesmo que a correção do banco estivesse nele (lido na regra de saúde do Argo CD 3.6.6, não reproduzido).
+
 ## Contexto
 
 O backup era manual (`scripts/backup.sh`), e o restore só tinha sido testado uma vez. Um dump que nunca foi restaurado não prova nada. O cluster roda num notebook que nem sempre está ligado, e não há armazenamento fora do cluster por enquanto.
@@ -20,7 +22,7 @@ O backup era manual (`scripts/backup.sh`), e o restore só tinha sido testado um
 
 - CronJob por ambiente, às 21h de `America/Belem`, com `concurrencyPolicy: Forbid`, `startingDeadlineSeconds: 82800`, `activeDeadlineSeconds: 900` e `backoffLimit: 1`.
 - Mesma imagem do Postgres, fixada pelo mesmo digest, porque ela já tem `pg_dump`, `pg_restore` e `initdb`, e no prod já é admitida pela política de imagem. Não há imagem só para o job.
-- O job grava o dump como `.partial` no PVC `postgres-backups`, sobe um Postgres efêmero no `/tmp` do pod, restaura o `.partial` e conta as linhas. Só um dump restaurado recebe o nome final, e restore com erro faz o job falhar. Ficam os 7 dumps mais recentes.
+- O job grava o dump como `.partial` no PVC `postgres-backups`, sobe um Postgres efêmero no `/tmp` do pod, restaura o `.partial` e conta as linhas. Só um dump restaurado recebe o nome final, e restore com erro faz o job falhar. Ficam os 30 dumps mais recentes.
 - Papel `backup` com `pg_read_all_data`, criado por `scripts/backup-role.sh` (idempotente, como superuser, com a senha lida por stdin). A senha fica num Secret próprio do Terraform, porque mudar o `data_wo` do Secret `postgres` gera senhas novas para todas as chaves.
 - NetworkPolicy própria para o pod do backup, só com saída para o Postgres e o DNS, e entrada no Postgres liberada para ele.
 - Alertas de último sucesso há mais de 26 h, de CronJob criado há mais de 26 h sem nenhum sucesso e de job falhado nas últimas 26 h.
