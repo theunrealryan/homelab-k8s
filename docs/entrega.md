@@ -45,8 +45,10 @@ git fetch origin && sha=$(git rev-parse origin/main)
 kubectl patch application tasks-prod -n argocd --context k3d-homelab --type merge \
   -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"'"$sha"'","dryRun":true,"prune":true,"syncOptions":["ServerSideApply=true"]}}}'
 kubectl get application tasks-prod -n argocd --context k3d-homelab \
-  -o jsonpath='{.status.operationState.phase} {.status.operationState.message}{"\n"}'
+  -o jsonpath='{.status.operationState.phase} rev={.status.operationState.operation.sync.revision} dryRun={.status.operationState.operation.sync.dryRun} início={.status.operationState.startedAt}{"\n"}{.status.operationState.message}{"\n"}'
 ```
+
+O `operationState` guarda a última operação, mesmo de outro dia, e logo depois do `patch` ainda mostra a anterior. O resultado só vale se `rev` for igual a `$sha`; no dry-run, `dryRun` também precisa ser `true`, e no sync real ele vem vazio. Em 24/12/2026, antes de qualquer `patch`, a conferência antiga respondia `Succeeded` para a sync de 22/12, que era de outro commit.
 
 Antes do sync, `kubectl diff -k k8s/overlays/prod --context k3d-homelab` mostra o que vai mudar. Se o prod passar a usar um tipo de CRD instalado depois que o controller subiu, reinicie o `argocd-application-controller` antes: o *server-side diff* não conhece o schema e a sync falha com `unable to resolve parseableType`. Para o sync real, o mesmo `patch` sem `"dryRun":true`, com o mesmo SHA. O sync vai pelo SHA do merge, não por `main`, para que o dry-run, o sync real e o registro em `status.operationState.syncResult.revision` apontem para o mesmo commit mesmo que outro PR entre no meio.
 

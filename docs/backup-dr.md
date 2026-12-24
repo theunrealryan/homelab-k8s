@@ -65,7 +65,7 @@ kubectl create job backup-manual -n tasks-dev --from=cronjob/postgres-backup --c
 kubectl logs job/backup-manual -n tasks-dev --context k3d-homelab
 ```
 
-Alertas: último sucesso há mais de 26 h, CronJob há 26 h sem nenhum sucesso, e job do CronJob falhado nas últimas 26 h. O CronJob não roda com o notebook desligado. Se o cluster voltar até 1 h depois das 21h, o `startingDeadlineSeconds` ainda dispara a rodada; depois disso ela é descartada e o alerta de 26 h avisa. Um job criado com `--from=cronjob` pertence ao CronJob e, quando termina, atualiza o `lastSuccessfulTime` dele: no dev, um job manual que terminou às 15:52:14 mudou o campo para 15:52:14. Então uma rodada manual com sucesso limpa os dois alertas de 26 h. O alerta de job falhado vale para qualquer job do CronJob, agendado ou manual, e some quando um job iniciado depois termina com sucesso.
+Alertas: último sucesso há mais de 26 h, CronJob há 26 h sem nenhum sucesso, e job do CronJob falhado nas últimas 26 h. O CronJob não roda com o notebook desligado. Quando o cluster volta, o `startingDeadlineSeconds` de 23 h dispara a rodada perdida mais recente, desde que ainda não sejam 20h do dia seguinte; as anteriores a ela não voltam ([ADR 0011](adr/0011-backup-agendado-com-restore-verificado.md)). Se nenhuma rodada terminar com sucesso, o alerta de 26 h avisa. Um job criado com `--from=cronjob` pertence ao CronJob e, quando termina, atualiza o `lastSuccessfulTime` dele: no dev, um job manual que terminou às 15:52:14 mudou o campo para 15:52:14. Então uma rodada manual com sucesso limpa os dois alertas de 26 h. O alerta de job falhado vale para qualquer job do CronJob, agendado ou manual, e some quando um job iniciado depois termina com sucesso.
 
 O PVC `postgres-backups` usa o local-path, que só cria o volume quando um pod o monta (`WaitForFirstConsumer`). Até o primeiro job, ele fica `Pending`. A saúde padrão do Argo CD trata isso como `Progressing` e prendia o sync; um health check em Lua no `argocd-cm` conta como saudável o PVC do `local-path` em `Pending` que ainda não tem nó escolhido ([Ensaio de recuperação do zero](#ensaio-de-recuperação-do-zero)). O `tests/argocd-health/run.sh` cobre os quatro casos (Bound, Lost, Pending antes e depois da escolha do nó) com a mesma imagem do Argo CD do cluster.
 
@@ -85,7 +85,7 @@ No `tasks-dev`, o dump mais recente do PVC, copiado assim, voltou com as 6 taref
 
 Medido:
 
-- No dev, os dois primeiros jobs falharam com `Connection refused`. A NetworkPolicy libera o pod do backup, mas o kube-router ainda não tinha o IP do pod novo quando a primeira conexão saiu. O script agora tenta o `pg_isready` até 30 vezes, com 1 s entre as tentativas; no job seguinte, bastou 1 nova tentativa.
+- No dev, os dois primeiros jobs falharam com `Connection refused`. A NetworkPolicy libera o pod do backup, mas o kube-router ainda não tinha o IP do pod novo quando a primeira conexão saiu. O script passou a esperar o `pg_isready`, com 1 s entre as tentativas; no job seguinte, bastou 1 nova tentativa. O limite da espera é de 600 s, para cobrir também a subida depois de um boot.
 - Com o papel `backup`, `SELECT` funciona, `INSERT` dá `permission denied for table tasks` e `CREATE TABLE` dá `permission denied for schema public`.
 - Num Postgres 18 com 500 mil linhas (63 MB), o script gerou um dump de 14,6 MB e verificou o restore em 4 s, nas duas rodadas.
 

@@ -17,7 +17,7 @@ kubectl logs job/<JOB> -n <NS> --context k3d-homelab
 
 | Mensagem no log | Causa | O que fazer |
 | --- | --- | --- |
-| `postgres não respondeu após 30 tentativas` | Postgres fora, ou a NetworkPolicy `postgres-backup` sem efeito para o pod novo | `kubectl get pod postgres-0 -n <NS>`; rodar um job manual |
+| `postgres não respondeu em 600 s` | Postgres fora, ou a NetworkPolicy `postgres-backup` sem efeito para o pod novo | `kubectl get pod postgres-0 -n <NS>`; rodar um job manual |
 | `restore com N tarefas, o snapshot do dump tem M` | O dump não reproduz a origem | Não apagar dumps antigos; abrir o dump com `pg_restore --list` e comparar |
 | `password authentication failed for user "backup"` | Papel `backup` ausente ou senha trocada no Secret | `bash scripts/backup-role.sh <NS>` |
 
@@ -29,11 +29,12 @@ kubectl create job --from=cronjob/postgres-backup backup-manual-<N> -n <NS> --co
 
 ## PostgresBackupTooOld
 
-O último job com sucesso tem mais de 26 h. Ou o CronJob não rodou (cluster desligado às 21h, `suspend: true`) ou os jobs estão falhando; veja o runbook acima. Com o notebook desligado no horário, o primeiro job manual resolve: o job criado com `--from=cronjob` pertence ao CronJob e atualiza o `lastSuccessfulTime` quando termina com sucesso. O CronJob mostra se está suspenso, quando rodou por último e quando teve sucesso:
+O último job com sucesso tem mais de 26 h. Ou o CronJob não criou a rodada (cluster desligado, `suspend: true`, criação negada) ou os jobs estão falhando; veja o runbook acima. Se o notebook estava desligado às 21h, a rodada perdida roda sozinha quando o cluster volta, até as 20h do dia seguinte. No `tasks-prod`, criar o job também passa pelo policy-controller: com o webhook fora do ar a criação é negada, o CronJob registra o evento `FailedCreate` e tenta de novo sozinho. Fora desses casos, um job manual resolve: o job criado com `--from=cronjob` pertence ao CronJob e atualiza o `lastSuccessfulTime` quando termina com sucesso. Os comandos mostram se o CronJob está suspenso, quando rodou por último, quando teve sucesso e os eventos dele:
 
 ```bash
 kubectl get cronjob postgres-backup -n <NS> --context k3d-homelab \
   -o jsonpath='{.spec.suspend} {.status.lastScheduleTime} {.status.lastSuccessfulTime}{"\n"}'
+kubectl get events -n <NS> --context k3d-homelab --field-selector involvedObject.name=postgres-backup
 ```
 
 ## PostgresBackupNeverSucceeded
@@ -42,7 +43,7 @@ O CronJob existe há mais de 26 h e nunca teve sucesso. Num ambiente novo, o PVC
 
 ## OffsiteBackupTooOld
 
-O dump mais novo de `source_namespace` na pasta de destino tem mais de 26 h. Ao fim de cada rodada sem falhas, o `scripts/offsite-backup.sh` grava, por namespace, o horário do dump mais novo que está no destino, lido do nome do arquivo. Com o CronJob às 21h e a tarefa às 21h30, o normal fica abaixo de 24 h 30 min. O alerta vem de uma de duas causas: a tarefa não terminou uma rodada sem falhas, ou terminou sem um dump novo no PVC para copiar. Se o notebook ficou desligado no horário de mais de uma rodada, o alerta dispara uns 10 min depois de ligar e fica até a próxima rodada sem falhas; rodar a tarefa à mão resolve. Com `OFFSITE_DIR` apontando para a pasta de destino:
+O dump mais novo de `source_namespace` na pasta de destino tem mais de 26 h. Ao fim de cada rodada sem falhas, o `scripts/offsite-backup.sh` grava, por namespace, o horário do dump mais novo que está no destino, lido do nome do arquivo. Com o CronJob às 21h e a tarefa às 21h30, o normal fica abaixo de 24 h 30 min. O alerta vem de uma de duas causas: a tarefa não terminou uma rodada sem falhas, ou terminou sem um dump novo no PVC para copiar. Se o notebook ficou desligado no horário de uma rodada, o alerta dispara uns 10 min depois de ligar no dia seguinte e fica até a próxima rodada sem falhas, mesmo com o dump recuperado no PVC. Rodar a tarefa à mão depois que o job recuperado terminar resolve. Com `OFFSITE_DIR` apontando para a pasta de destino:
 
 ```bash
 MSYS_NO_PATHCONV=1 schtasks /Query /TN homelab-offsite-backup /V /FO LIST
