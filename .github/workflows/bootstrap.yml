@@ -43,7 +43,7 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if printf '%s\n' "$files" | grep -qE '^(\.github/workflows/bootstrap\.yml|scripts/|tests/signals/|tests/rotation/|tests/pitr/|cluster/k3d\.yaml|infra/terraform/|k8s/)'; then
+          if printf '%s\n' "$files" | grep -qE '^(\.github/workflows/bootstrap\.yml|scripts/|tests/controls/|tests/signals/|tests/rotation/|tests/pitr/|cluster/k3d\.yaml|infra/terraform/|k8s/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -74,6 +74,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SYNC_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
         run: bash scripts/bootstrap.sh
+      - name: Network policies and prod image admission block on the live cluster
+        run: bash tests/controls/run.sh
       - name: Rules and dashboards only select series that exist in the live Prometheus and Loki
         run: bash tests/signals/run.sh
       - name: Rotate the API role password in dev under load
