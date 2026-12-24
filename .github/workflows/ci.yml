@@ -394,6 +394,10 @@ jobs:
           fi
       - name: Smoke test through Traefik
         run: bash scripts/smoke.sh http://127.0.0.1:8080 tasks.dev.localhost
+      - name: Versions of the nodes and of the packaged K3s components
+        run: |
+          kubectl get nodes -o wide
+          kubectl get deployments -n kube-system -o wide
       - name: Install k6
         run: |
           base="https://github.com/grafana/k6/releases/download/${K6_VERSION}"
