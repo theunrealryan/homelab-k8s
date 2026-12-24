@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-keep="${KEEP:-7}"
+keep="${KEEP:-30}"
 out="/backups/tasks-$(date -u +%Y%m%dT%H%M%SZ).dump"
 partial_stale_min=16
 PGDATA=""

@@ -4,7 +4,7 @@ set -euo pipefail
 dest="${OFFSITE_DIR:?defina OFFSITE_DIR com a pasta de destino}"
 recipients="${AGE_RECIPIENTS_FILE:-$HOME/.config/homelab-k8s/age-recipient.txt}"
 age_bin="${AGE:-age}"
-keep="${KEEP:-14}"
+keep="${KEEP:-90}"
 wait_minutes="${WAIT_MINUTES:-60}"
 cmd_timeout="${CMD_TIMEOUT:-30}"
 copy_timeout="${COPY_TIMEOUT:-600}"
