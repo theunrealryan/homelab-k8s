@@ -6,6 +6,8 @@ Data: 2026-12-14
 
 > Atualizada depois: o script passou a gravar o horário do último sucesso numa métrica lida pelo coletor textfile do node-exporter, e o Prometheus alerta quando ela passa de 26 h ou some por 1 h ([runbook](../runbooks/backup.md#offsitebackuptooold)). Uma rodada perdida continua possível, como diz a primeira consequência abaixo, mas passa a gerar alerta. Depois, o alerta passou a olhar a idade do dump mais novo de cada namespace no destino, lida do nome do arquivo, porque o horário da rodada ficava em dia mesmo quando a tarefa rodava sem dump novo para copiar.
 
+> Atualizada depois (24/12/2026): o script copia o que já existe e depois espera até 60 min (`WAIT_MINUTES`) pelo cluster e pelo dump do dia de cada namespace, sem que um segure o outro. O dump do dia é o que veio depois das 21h de Belém mais recentes, que são 0h em UTC. Antes, a tarefa que começasse junto com o Docker falhava na hora. Isso acontece quando ela é iniciada à mão logo depois do boot, ou pelo próprio Windows se `StartWhenAvailable` estiver ligado. Cada chamada ao `kubectl` e ao `docker` tem limite de tempo, para uma trava não prender a tarefa. Um dump que não copia passou a ser registrado e pulado; antes, ele impedia a cópia de todos os mais novos.
+
 ## Contexto
 
 O CronJob da [ADR 0011](0011-backup-agendado-com-restore-verificado.md) grava os dumps num PVC do local-path, no mesmo disco do banco. O `terraform.tfstate` existe só no notebook. Perder o notebook leva tudo junto. Não há conta de nuvem configurada para o cluster, e o notebook já sincroniza uma pasta do OneDrive.

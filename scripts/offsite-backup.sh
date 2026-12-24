@@ -5,6 +5,9 @@ dest="${OFFSITE_DIR:?defina OFFSITE_DIR com a pasta de destino}"
 recipients="${AGE_RECIPIENTS_FILE:-$HOME/.config/homelab-k8s/age-recipient.txt}"
 age_bin="${AGE:-age}"
 keep="${KEEP:-14}"
+wait_minutes="${WAIT_MINUTES:-60}"
+cmd_timeout="${CMD_TIMEOUT:-30}"
+copy_timeout="${COPY_TIMEOUT:-600}"
 ctx="${CONTEXT:-k3d-homelab}"
 state="${TF_STATE-$(dirname "$0")/../infra/terraform/terraform.tfstate}"
 metrics_node="${METRICS_NODE:-k3d-homelab-server-0}"
@@ -14,6 +17,7 @@ if [ "$#" -eq 0 ]; then set -- tasks-dev tasks-prod; fi
 
 [ -d "$dest" ] || { echo "OFFSITE_DIR não existe: $dest (crie a pasta dentro da área sincronizada)" >&2; exit 1; }
 [[ $keep =~ ^[1-9][0-9]*$ ]] || { echo "KEEP deve ser um inteiro maior que zero: $keep" >&2; exit 1; }
+[[ $wait_minutes =~ ^(0|[1-9][0-9]{0,3})$ ]] || { echo "WAIT_MINUTES deve ser um inteiro de 0 a 9999: $wait_minutes" >&2; exit 1; }
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*" | tee -a "$dest/offsite-backup.log"; }
 trap 'log "erro na linha $LINENO"' ERR
 
@@ -32,7 +36,11 @@ encrypt() {
 }
 
 prune() {
-  find "$1" -maxdepth 1 -type f -name "$2" | sort -r | tail -n +"$((keep + 1))" | while IFS= read -r old; do rm -f -- "$old"; done
+  find "$1" -maxdepth 1 -type f -name "$2" | sort -r | tail -n +"$((keep + 1))" | {
+    rc=0
+    while IFS= read -r old; do rm -f -- "$old" || rc=1; done
+    exit "$rc"
+  }
 }
 
 copied=0
@@ -62,33 +70,85 @@ if ! backup_state; then
   failed=$((failed + 1))
 fi
 
-backup_namespace() {
-  local ns=$1 pv node dir list f target
-  pv=$(kubectl get pvc postgres-backups -n "$ns" --context "$ctx" -o jsonpath='{.spec.volumeName}') || return 1
-  node=$(kubectl get pv "$pv" --context "$ctx" -o jsonpath='{.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0]}') || return 1
-  dir=$(kubectl get pv "$pv" --context "$ctx" -o jsonpath='{.spec.local.path}') || return 1
-  [ -n "$node" ] && [ -n "$dir" ] || return 1
-  list=$(MSYS_NO_PATHCONV=1 docker exec "$node" ls -1 "$dir") || return 1
-  mkdir -p "$dest/$ns"
+dump_time() {
+  local name=${1#tasks-}
+  date -u -d "${name:0:4}-${name:4:2}-${name:6:2}T${name:9:2}:${name:11:2}:${name:13:2}Z" +%s
+}
 
-  for f in $(printf '%s\n' "$list" | grep -E "$dump_re\$" || true); do
+find_dumps() {
+  local ns=$1 pv list
+  dumps=""
+  pv=$(timeout -k 5 "$cmd_timeout" kubectl get pvc postgres-backups -n "$ns" --context "$ctx" -o jsonpath='{.spec.volumeName}') || return 1
+  node=$(timeout -k 5 "$cmd_timeout" kubectl get pv "$pv" --context "$ctx" -o jsonpath='{.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0]}') || return 1
+  dir=$(timeout -k 5 "$cmd_timeout" kubectl get pv "$pv" --context "$ctx" -o jsonpath='{.spec.local.path}') || return 1
+  [ -n "$node" ] && [ -n "$dir" ] || return 1
+  list=$(MSYS_NO_PATHCONV=1 timeout -k 5 "$cmd_timeout" docker exec "$node" ls -1 "$dir") || return 1
+  dumps=$(printf '%s\n' "$list" | grep -E "$dump_re\$" | sort || true)
+}
+
+has_todays_dump() {
+  [ -n "$dumps" ] && [ "$(dump_time "$(tail -n 1 <<<"$dumps")")" -ge "$last_scheduled_run" ]
+}
+
+copy_dump() {
+  MSYS_NO_PATHCONV=1 timeout -k 5 "$copy_timeout" docker cp "$node:$dir/$1" "$(hostpath "$tmp")" || return 1
+  test -s "$tmp/$1" || return 1
+  encrypt "$tmp/$1" "$2" || return 1
+  rm -f "$tmp/$1"
+}
+
+copy_namespace() {
+  local ns=$1 f target bad=0
+  mkdir -p "$dest/$ns" || return 1
+
+  for f in $dumps; do
     target="$dest/$ns/$f.age"
     [ -e "$target" ] && continue
-    MSYS_NO_PATHCONV=1 docker cp "$node:$dir/$f" "$(hostpath "$tmp")" || return 1
-    test -s "$tmp/$f" || return 1
-    encrypt "$tmp/$f" "$target" || return 1
-    rm -f "$tmp/$f"
+    if ! copy_dump "$f" "$target"; then
+      log "falha ao copiar $ns/$f"
+      bad=1
+      continue
+    fi
     copied=$((copied + 1))
     echo "$ns/$f.age"
   done
-  prune "$dest/$ns" 'tasks-*.dump.age'
+  prune "$dest/$ns" 'tasks-*.dump.age' || { log "falha ao apagar cópias antigas de $ns"; bad=1; }
+  [ "$bad" -eq 0 ]
 }
 
-for ns in "$@"; do
-  if ! backup_namespace "$ns"; then
-    log "falha em $ns"
-    failed=$((failed + 1))
-  fi
+start=$(date +%s)
+last_scheduled_run=$((start - start % 86400))
+wait_end=$((start + wait_minutes * 60))
+pending=("$@")
+first_pass=1
+declare -A tried=()
+while [ "${#pending[@]}" -gt 0 ]; do
+  waiting=()
+  time_is_up=0
+  if [ "$(date +%s)" -ge "$wait_end" ]; then time_is_up=1; fi
+  for ns in "${pending[@]}"; do
+    ok=1
+    settled=$time_is_up
+    find_dumps "$ns" || ok=0
+    if has_todays_dump; then settled=1; fi
+    if [ "$ok" -eq 1 ] && { [ "$settled" -eq 1 ] || [ -z "${tried[$ns]:-}" ]; }; then
+      tried[$ns]=1
+      copy_namespace "$ns" || ok=0
+    fi
+    if [ "$settled" -eq 0 ]; then
+      waiting+=("$ns")
+      if [ "$first_pass" -eq 1 ]; then log "esperando o dump do dia em $ns, por até $wait_minutes min"; fi
+      continue
+    fi
+    if ! has_todays_dump; then log "sem o dump do dia em $ns"; fi
+    if [ "$ok" -eq 0 ]; then
+      log "falha em $ns"
+      failed=$((failed + 1))
+    fi
+  done
+  pending=("${waiting[@]}")
+  first_pass=0
+  if [ "${#pending[@]}" -gt 0 ]; then sleep 15; fi
 done
 
 newest_dump_time() {
@@ -98,8 +158,7 @@ newest_dump_time() {
     echo 0
     return
   fi
-  name=${name#tasks-}
-  date -u -d "${name:0:4}-${name:4:2}-${name:6:2}T${name:9:2}:${name:11:2}:${name:13:2}Z" +%s
+  dump_time "$name"
 }
 
 log "copied=$copied failed=$failed namespaces=$*"
@@ -116,7 +175,7 @@ for ns in "$@"; do
   metrics+=$'\n'"homelab_offsite_backup_newest_dump_timestamp_seconds{source_namespace=\"$ns\"} $newest"
 done
 printf '%s\n' "$metrics" |
-  MSYS_NO_PATHCONV=1 docker exec -i "$metrics_node" sh -c \
+  MSYS_NO_PATHCONV=1 timeout -k 5 "$cmd_timeout" docker exec -i "$metrics_node" sh -c \
     "mkdir -p $textfile_dir && cat >$textfile_dir/offsite_backup.prom.tmp && mv $textfile_dir/offsite_backup.prom.tmp $textfile_dir/offsite_backup.prom" ||
   { log "cópia concluída, mas a métrica não foi gravada em $metrics_node"; exit 1; }
 date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ >"$dest/last-success"

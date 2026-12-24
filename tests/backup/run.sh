@@ -14,15 +14,17 @@ printf '#!/usr/bin/env bash\nexit 0\n' >"$work/scripts/app-role.sh"
 cat >"$work/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 echo "kubectl $*" >>"$STUB_LOG"
+if [ "${STUB_HANG:-}" = kubectl ]; then exec "$REAL_SLEEP" 600; fi
+if [ "$(grep -c '^kubectl ' "$STUB_LOG")" -le "${STUB_API_DOWN:-0}" ]; then exit 1; fi
 case "$*" in
   *"pg_restore --list"*) cat >/dev/null ;;
   *"pg_restore -U postgres"*) cat >/dev/null ;;
   *psql*) echo 3 ;;
   *"get deploy tasks-api"*) printf '%s' "$STUB_REPLICAS" ;;
   *"get secret postgres-api"*) echo secret/postgres-api ;;
-  *"get pvc"*) echo pv-1 ;;
+  *"get pvc"*) echo "pv-$5" ;;
   *nodeSelectorTerms*) echo node-1 ;;
-  *spec.local.path*) echo /data ;;
+  *spec.local.path*) echo "/data/$3" ;;
 esac
 exit 0
 EOF
@@ -30,13 +32,18 @@ EOF
 cat >"$work/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 echo "docker $*" >>"$STUB_LOG"
+if [ "${STUB_HANG:-}" = docker ] || [ "${STUB_HANG:-}" = "docker-$1" ]; then exec "$REAL_SLEEP" 600; fi
 case "$1" in
   exec)
-    if [ "$2" = "-i" ]; then cat >/dev/null; else echo tasks-20260101T000000Z.dump; fi
+    if [ "$2" = "-i" ]; then cat >/dev/null; exit 0; fi
+    echo tasks-20260101T000000Z.dump
+    if [ -n "${STUB_RECENT:-}" ] && [ "$5" != "/data/pv-${STUB_LATE_NS:-}" ] && [ "$(grep -c '^docker exec node-1 ls' "$STUB_LOG")" -gt "${STUB_RECENT_AFTER:-0}" ]; then
+      echo "$STUB_RECENT"
+    fi
     ;;
   cp)
     f="${2##*/}"
-    echo dump >"${@: -1}/$f"
+    if [ "$f" = "${STUB_EMPTY:-}" ]; then : >"${@: -1}/$f"; else echo dump >"${@: -1}/$f"; fi
     ;;
 esac
 exit 0
@@ -53,7 +60,25 @@ while [ "$#" -gt 1 ]; do
 done
 cp "$1" "$out"
 EOF
-chmod +x "$work/bin/kubectl" "$work/bin/docker" "$work/bin/age"
+printf '#!/usr/bin/env bash\necho "sleep $*" >>"$STUB_LOG"\n' >"$work/bin/sleep"
+cat >"$work/bin/date" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  +%s | "-u +%s") echo "$((STUB_NOW + $(grep -c '^sleep ' "$STUB_LOG") * ${STUB_STEP:-15}))" ;;
+  *) exec "$REAL_DATE" "$@" ;;
+esac
+EOF
+cat >"$work/bin/rm" <<'EOF'
+#!/usr/bin/env bash
+if [ -n "${STUB_RM_FAILS:-}" ] && [[ "$*" == *"$STUB_RM_FAILS"* ]]; then exit 1; fi
+exec "$REAL_RM" "$@"
+EOF
+REAL_SLEEP=$(command -v sleep)
+REAL_DATE=$(command -v date)
+REAL_RM=$(command -v rm)
+STUB_NOW=$(date -u -d 2026-12-25T00:30:00Z +%s)
+export REAL_SLEEP REAL_DATE REAL_RM STUB_NOW
+chmod +x "$work/bin/"*
 printf 'age1stub\n' >"$work/recipient.txt"
 echo dump >"$work/restore.dump"
 
@@ -102,15 +127,16 @@ verdict "REPLICAS=0 aborta" 1 "$rc"
 
 state="$work/infra/terraform/terraform.tfstate"
 
+namespaces=tasks-dev
 run_offsite() {
   : >"$log"
   rc=0
   dest="$work/off"
   rm -rf "$dest"
   mkdir -p "$dest"
-  env -u TF_STATE "$@" PATH="$work/bin:$PATH" OFFSITE_DIR="$dest" AGE="$work/bin/age" \
+  env -u TF_STATE WAIT_MINUTES=0 "$@" PATH="$work/bin:$PATH" OFFSITE_DIR="$dest" AGE="$work/bin/age" \
     AGE_RECIPIENTS_FILE="$work/recipient.txt" STUB_REPLICAS=1 \
-    bash "$work/scripts/offsite-backup.sh" tasks-dev >"$work/out.txt" 2>&1 || rc=$?
+    bash "$work/scripts/offsite-backup.sh" $namespaces >"$work/out.txt" 2>&1 || rc=$?
 }
 
 metric_writes() { grep -c 'docker exec -i' "$log" || true; }
@@ -150,6 +176,72 @@ rm -f "$state"
 run_offsite TF_STATE="$other"
 verdict "TF_STATE aponta para outro arquivo e copia" 1 "$(state_copies)"
 verdict "TF_STATE aponta para outro arquivo e termina com 0" 0 "$rc"
+
+recent=tasks-20261225T000005Z.dump
+late_yesterday=tasks-20261224T013000Z.dump
+has_copy() { test -e "$dest/tasks-dev/$1.age" && echo 1 || echo 0; }
+sleeps() { grep -c '^sleep ' "$log" || true; }
+
+run_offsite TF_STATE= WAIT_MINUTES=1 STUB_API_DOWN=2 STUB_RECENT="$recent" STUB_RECENT_AFTER=2
+verdict "cluster ainda subindo: espera e termina com 0" 0 "$rc"
+verdict "cluster ainda subindo: copia o dump que apareceu depois" 1 "$(has_copy "$recent")"
+verdict "cluster ainda subindo: esperou 4 vezes" 4 "$(sleeps)"
+verdict "cluster ainda subindo: registra a espera uma vez" 1 "$(grep -c 'esperando o dump do dia em tasks-dev' "$dest/offsite-backup.log" || true)"
+
+run_offsite TF_STATE= WAIT_MINUTES=1 STUB_RECENT="$recent"
+verdict "com dump recente não espera" 0 "$(sleeps)"
+
+run_offsite TF_STATE= STUB_API_DOWN=1000
+verdict "cluster fora até o fim da espera falha" 1 "$rc"
+verdict "cluster fora até o fim da espera não atualiza a métrica" 0 "$(metric_writes)"
+
+run_offsite TF_STATE=
+verdict "sem dump recente até o fim da espera copia o que há" 1 "$(has_copy tasks-20260101T000000Z.dump)"
+verdict "sem dump recente até o fim da espera termina com 0" 0 "$rc"
+
+run_offsite TF_STATE= STUB_RECENT="$recent" STUB_EMPTY=tasks-20260101T000000Z.dump
+verdict "dump vazio falha a rodada" 1 "$rc"
+verdict "dump vazio não é copiado" 0 "$(has_copy tasks-20260101T000000Z.dump)"
+verdict "dump vazio não impede a cópia do seguinte" 1 "$(has_copy "$recent")"
+verdict "dump vazio aparece no log" 1 "$(grep -c 'falha ao copiar tasks-dev/tasks-20260101T000000Z.dump' "$dest/offsite-backup.log" || true)"
+verdict "dump vazio não atualiza a métrica" 0 "$(metric_writes)"
+
+run_offsite TF_STATE= WAIT_MINUTES=1 STUB_RECENT="$late_yesterday"
+verdict "dump atrasado de ontem, com 23 h, não conta como o do dia" 4 "$(sleeps)"
+verdict "sem o dump do dia o log diz isso" 1 "$(grep -c 'sem o dump do dia em tasks-dev' "$dest/offsite-backup.log" || true)"
+
+run_offsite TF_STATE= WAIT_MINUTES= STUB_STEP=600 STUB_API_DOWN=1000
+verdict "a espera padrão é de 60 min" 6 "$(sleeps)"
+
+run_offsite TF_STATE= WAIT_MINUTES=1 STUB_API_DOWN=1
+first_cp=$(grep -n '^docker cp ' "$log" | head -n 1 | cut -d: -f1)
+last_sleep=$(grep -n '^sleep ' "$log" | tail -n 1 | cut -d: -f1)
+verdict "cluster que volta sem o dump do dia: copia o que há sem esperar o prazo" 1 "$([ "${first_cp:-9999}" -lt "${last_sleep:-0}" ] && echo 1 || echo 0)"
+
+namespaces="tasks-dev tasks-prod"
+run_offsite TF_STATE= WAIT_MINUTES=1 STUB_RECENT="$recent" STUB_LATE_NS=tasks-dev
+prod_cp=$(grep -n '^docker cp .*tasks-prod/'"$recent" "$log" | head -n 1 | cut -d: -f1)
+first_sleep=$(grep -n '^sleep ' "$log" | head -n 1 | cut -d: -f1)
+verdict "dev sem o dump do dia não segura a cópia do prod" 1 "$([ "${prod_cp:-9999}" -lt "${first_sleep:-0}" ] && echo 1 || echo 0)"
+verdict "dump que já existia no dev é copiado antes da espera" 1 "$([ "$(grep -n '^docker cp .*tasks-dev/' "$log" | head -n 1 | cut -d: -f1)" -lt "${first_sleep:-0}" ] && echo 1 || echo 0)"
+verdict "só o namespace atrasado aparece esperando" 1 "$(grep -c 'esperando o dump do dia' "$dest/offsite-backup.log" || true)"
+namespaces=tasks-dev
+
+for tool in kubectl docker docker-cp; do
+  start=$SECONDS
+  run_offsite TF_STATE= CMD_TIMEOUT=1 COPY_TIMEOUT=1 STUB_HANG="$tool"
+  verdict "$tool travado falha a rodada" 1 "$rc"
+  verdict "$tool travado não prende o script" 1 "$([ $((SECONDS - start)) -lt 60 ] && echo 1 || echo 0)"
+done
+
+run_offsite TF_STATE= KEEP=1 STUB_RECENT="$recent" STUB_RM_FAILS=20260101T000000Z.dump.age
+verdict "falha ao apagar cópia antiga falha a rodada" 1 "$rc"
+verdict "falha ao apagar cópia antiga não atualiza a métrica" 0 "$(metric_writes)"
+
+for value in abc 08 -1 12345678901234567890; do
+  run_offsite TF_STATE= WAIT_MINUTES="$value"
+  verdict "WAIT_MINUTES=$value é recusado com a mensagem" 1 "$(grep -c 'WAIT_MINUTES deve ser' "$work/out.txt" || true)"
+done
 
 if [ "$fails" -ne 0 ]; then
   echo "$fails verificação(ões) falharam" >&2
