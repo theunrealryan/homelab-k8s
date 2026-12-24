@@ -30,6 +30,13 @@ patches:
         annotations:
           argocd.argoproj.io/sync-wave: "2"
   - patch: |-
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata:
+        name: postgres-backup
+        annotations:
+          argocd.argoproj.io/sync-wave: "3"
+  - patch: |-
       apiVersion: networking.k8s.io/v1
       kind: Ingress
       metadata:
