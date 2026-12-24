@@ -10,6 +10,8 @@ Data: 2026-12-14
 
 > Atualizada depois (20/12/2026): a imagem do job passou a ser a do Postgres construída neste repositório e atestada pelo CI, a mesma do StatefulSet ([ADR 0016](0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)). A imagem não tem o `gosu`, e o job já rodava como UID 999.
 
+> Atualizada depois (24/12/2026): o `startingDeadlineSeconds` passou de 3600 para 82800, e o job espera o Postgres por até 600 s em vez de 30 tentativas. Em 23/12 o notebook foi desligado às 14h44 e só voltou no dia seguinte, às 11h03: a rodada das 21h se perdeu nos dois ambientes, e o alerta de 26 h avisou. Com 23 h de prazo, o CronJob cria a rodada perdida mais recente quando o cluster volta, até as 20h do dia seguinte. A última hora fica de fora para a recuperação não cair em cima da rodada das 21h. A espera cresceu porque, num boot, o job sobe junto com o banco e o DNS: naquele dia o CoreDNS ficou pronto 89 s depois do início do nó, e as duas tentativas do job, de uns 30 s cada, podiam acabar antes disso. Ao aplicar a mudança no dev, o CronJob criou a rodada perdida em 2 s, e ela terminou em 5 s com o restore conferido.
+
 ## Contexto
 
 O backup era manual (`scripts/backup.sh`), e o restore só tinha sido testado uma vez. Um dump que nunca foi restaurado não prova nada. O cluster roda num notebook que nem sempre está ligado, e não há armazenamento fora do cluster por enquanto.

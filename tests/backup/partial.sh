@@ -11,9 +11,25 @@ fails=0
 mkdir -p "$work/bin" "$work/tmp" "$work/backups"
 sed "s|/backups|@BACKUPS@|g; s|/tmp|@TMP@|g; s|@BACKUPS@|$work/backups|g; s|@TMP@|$work/tmp|g" "$repo/k8s/base/postgres-backup.sh" >"$work/backup.sh"
 
-for name in pg_isready initdb createdb pg_ctl pg_restore; do
+for name in initdb createdb pg_ctl pg_restore; do
   printf '#!/bin/sh\nexit 0\n' >"$work/bin/$name"
 done
+
+cat >"$work/bin/pg_isready" <<'EOF'
+#!/bin/sh
+[ -n "${STUB_DOWN:-}" ] || exit 0
+echo x >>"$STUB_CALLS"
+[ "$(wc -l <"$STUB_CALLS")" -gt "$STUB_DOWN" ]
+EOF
+
+mkdir "$work/fast"
+cat >"$work/fast/sleep" <<'EOF'
+#!/bin/sh
+if [ "$1" = 1 ]; then exit 0; fi
+exec "$REAL_SLEEP" "$@"
+EOF
+REAL_SLEEP=$(command -v sleep)
+export REAL_SLEEP
 
 cat >"$work/bin/psql" <<'EOF'
 #!/bin/sh
@@ -36,7 +52,7 @@ if [ -n "${STUB_HANG:-}" ]; then
   exec sleep 600
 fi
 EOF
-chmod +x "$work/bin/"*
+chmod +x "$work/bin/"* "$work/fast/sleep"
 
 verdict() {
   if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1: esperado $2, obtido $3"; fails=$((fails + 1)); fi
@@ -77,6 +93,19 @@ if kill -0 "$job" 2>/dev/null; then alive=1; else alive=0; fi
 verdict "TERM encerra o script com o pg_dump ainda rodando" 0 "$alive"
 verdict "TERM apaga o .partial" 0 "$(find "$work/backups" -maxdepth 1 -name '*.partial' | wc -l | tr -d ' ')"
 if [ "$alive" -eq 1 ]; then kill -KILL "$job" 2>/dev/null || true; fi
+
+rm -f "$work"/backups/*
+rc=0
+env PATH="$work/fast:$work/bin:$PATH" STUB_DOWN=120 STUB_CALLS="$work/calls.late" sh "$work/backup.sh" >"$work/out.txt" 2>&1 || rc=$?
+verdict "Postgres que só responde na tentativa 121 ainda é copiado" 0 "$rc"
+verdict "o dump do Postgres atrasado existe" 1 "$(find "$work/backups" -maxdepth 1 -name 'tasks-*.dump' | wc -l | tr -d ' ')"
+
+rm -f "$work"/backups/*
+rc=0
+env PATH="$work/fast:$work/bin:$PATH" WAIT_SECONDS=0 STUB_DOWN=1000000 STUB_CALLS="$work/calls.never" sh "$work/backup.sh" >"$work/out.txt" 2>&1 || rc=$?
+verdict "Postgres que não responde no prazo falha o job" 1 "$rc"
+verdict "a falha diz que o Postgres não respondeu no prazo" 1 "$(grep -c 'postgres não respondeu em 0 s' "$work/out.txt" || true)"
+verdict "sem Postgres não sobra dump" 0 "$(find "$work/backups" -maxdepth 1 -name 'tasks-*' | wc -l | tr -d ' ')"
 
 if [ "$fails" -ne 0 ]; then
   echo "$fails verificação(ões) falharam" >&2

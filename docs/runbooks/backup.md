@@ -17,7 +17,7 @@ kubectl logs job/<JOB> -n <NS> --context k3d-homelab
 
 | Mensagem no log | Causa | O que fazer |
 | --- | --- | --- |
-| `postgres não respondeu após 30 tentativas` | Postgres fora, ou a NetworkPolicy `postgres-backup` sem efeito para o pod novo | `kubectl get pod postgres-0 -n <NS>`; rodar um job manual |
+| `postgres não respondeu em 600 s` | Postgres fora, ou a NetworkPolicy `postgres-backup` sem efeito para o pod novo | `kubectl get pod postgres-0 -n <NS>`; rodar um job manual |
 | `restore com N tarefas, o snapshot do dump tem M` | O dump não reproduz a origem | Não apagar dumps antigos; abrir o dump com `pg_restore --list` e comparar |
 | `password authentication failed for user "backup"` | Papel `backup` ausente ou senha trocada no Secret | `bash scripts/backup-role.sh <NS>` |
 
@@ -29,11 +29,12 @@ kubectl create job --from=cronjob/postgres-backup backup-manual-<N> -n <NS> --co
 
 ## PostgresBackupTooOld
 
-O último job com sucesso tem mais de 26 h. Ou o CronJob não rodou (cluster desligado às 21h, `suspend: true`) ou os jobs estão falhando; veja o runbook acima. Com o notebook desligado no horário, o primeiro job manual resolve: o job criado com `--from=cronjob` pertence ao CronJob e atualiza o `lastSuccessfulTime` quando termina com sucesso. O CronJob mostra se está suspenso, quando rodou por último e quando teve sucesso:
+O último job com sucesso tem mais de 26 h. Ou o CronJob não criou a rodada (cluster desligado, `suspend: true`, criação negada) ou os jobs estão falhando; veja o runbook acima. Se o notebook estava desligado às 21h, a rodada perdida roda sozinha quando o cluster volta, até as 20h do dia seguinte. No `tasks-prod`, criar o job também passa pelo policy-controller: com o webhook fora do ar a criação é negada, o CronJob registra o evento `FailedCreate` e tenta de novo sozinho. Fora desses casos, um job manual resolve: o job criado com `--from=cronjob` pertence ao CronJob e atualiza o `lastSuccessfulTime` quando termina com sucesso. Os comandos mostram se o CronJob está suspenso, quando rodou por último, quando teve sucesso e os eventos dele:
 
 ```bash
 kubectl get cronjob postgres-backup -n <NS> --context k3d-homelab \
   -o jsonpath='{.spec.suspend} {.status.lastScheduleTime} {.status.lastSuccessfulTime}{"\n"}'
+kubectl get events -n <NS> --context k3d-homelab --field-selector involvedObject.name=postgres-backup
 ```
 
 ## PostgresBackupNeverSucceeded
