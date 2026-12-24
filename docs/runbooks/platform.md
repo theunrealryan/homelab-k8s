@@ -16,7 +16,7 @@ bash scripts/post-reboot.sh
 
 O script lista os pods nesse estado, inclusive por init container, mostra o evento e imprime o `kubectl delete pod` de cada um. Depois de apagar o pod, o controlador dono cria outro com nome novo.
 
-Ele sai com 1 se há pod preso, com 2 e a lista do que falta se algo ainda está subindo, e com 0 quando tudo está pronto: os nós respondem, os pods estão `Ready` e nenhum Deployment, StatefulSet ou DaemonSet tem pod a menos. O `Ready` da API só conta se o container que ela mostra é o que o kubelet está rodando. Logo depois do boot a API ainda guarda o status de antes do desligamento, e no `tasks-prod` ele só é atualizado depois que o `policy-controller-webhook` tem réplica disponível.
+Ele sai com 1 se há pod preso, com 2 e a lista do que falta se algo ainda está subindo, e com 0 quando tudo está pronto: os nós respondem, os pods estão `Ready` e nenhum Deployment, StatefulSet ou DaemonSet tem pod a menos ou, no caso do Deployment, pod da versão anterior. O `Ready` da API só conta se o container que ela mostra é o que o kubelet está rodando. Logo depois do boot a API ainda guarda o status de antes do desligamento, e no `tasks-prod` ele só é atualizado depois que o `policy-controller-webhook` tem réplica disponível.
 
 Sem internet, o webhook do policy-controller nega até a imagem que já roda ([ADR 0010](../adr/0010-verificacao-de-imagem-no-prod.md), Consequências). Apagar um pod preso do `tasks-prod` sem rede deixa o pod novo negado. A quebra de vidro é tirar o label antes de recriar, e devolvê-lo depois ([Quebra de vidro](../entrega.md#quebra-de-vidro)):
 

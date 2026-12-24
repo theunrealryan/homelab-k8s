@@ -13,7 +13,7 @@ nodes=$(kubectl get nodes --context "$ctx" --no-headers \
 pods=$(kubectl get pods -A --context "$ctx" --no-headers \
   -o custom-columns='NS:.metadata.namespace,POD:.metadata.name,PHASE:.status.phase,WAITING:.status.containerStatuses[*].state.waiting.reason,INIT:.status.initContainerStatuses[*].state.waiting.reason,READY:.status.conditions[?(@.type=="Ready")].status,CONTAINER:.status.containerStatuses[0].name,STARTED:.status.containerStatuses[0].state.running.startedAt,ENDED:.status.containerStatuses[*].state.terminated.reason') || no_answer
 workloads=$(kubectl get deployments,statefulsets,daemonsets -A --context "$ctx" --no-headers \
-  -o custom-columns='KIND:.kind,NS:.metadata.namespace,NAME:.metadata.name,WANT:.spec.replicas,HAVE:.status.replicas,AVAILABLE:.status.availableReplicas,DS_WANT:.status.desiredNumberScheduled,DS_HAVE:.status.currentNumberScheduled') || no_answer
+  -o custom-columns='KIND:.kind,NS:.metadata.namespace,NAME:.metadata.name,WANT:.spec.replicas,HAVE:.status.replicas,AVAILABLE:.status.availableReplicas,DS_WANT:.status.desiredNumberScheduled,DS_HAVE:.status.currentNumberScheduled,UPDATED:.status.updatedReplicas,GEN:.metadata.generation,SEEN:.status.observedGeneration') || no_answer
 if [ -z "$nodes" ] || [ -z "$pods" ] || [ -z "$workloads" ]; then no_answer; fi
 
 missing=""
@@ -32,7 +32,8 @@ missing+=$(TZ=UTC LC_ALL=C awk '
   !NF || $3 == "Succeeded" || $3 == "Failed" || $4 $5 ~ /CreateContainerError/ { next }
   $6 != "True" {
     r = $4 " " $5 " " $9; gsub(/<none>|,/, " ", r); gsub(/^ +| +$/, "", r); gsub(/ +/, " ", r)
-    print $1 "/" $2 ": " $3 ", ainda não pronto" (r == "" ? "" : " (" r ")")
+    advice = r ~ /CreateContainerConfigError|ImagePull|InvalidImage/ ? ", esperar pode não resolver: ver os eventos do pod" : ""
+    print $1 "/" $2 ": " $3 ", ainda não pronto" (r == "" ? "" : " (" r ")") advice
     next
   }
   {
@@ -44,6 +45,8 @@ missing+=$(TZ=UTC LC_ALL=C awk '
 missing+=$(awk '
   { want = $1 == "DaemonSet" ? $7 : $4; have = $1 == "DaemonSet" ? $8 : $5 }
   have + 0 < want + 0 { printf "%s %s/%s: %d de %d pods criados\n", $1, $2, $3, have, want }
+  $1 == "Deployment" && $9 + 0 < want + 0 { printf "%s %s/%s: %d de %d pods na versão atual\n", $1, $2, $3, $9, want }
+  $11 + 0 < $10 + 0 { printf "%s %s/%s: última mudança ainda não processada\n", $1, $2, $3 }
   $2 "/" $3 == "cosign-system/policy-controller-webhook" && $6 + 0 == 0 {
     print "tasks-prod: o status pode estar velho, porque a API recusa atualizá-lo sem réplica disponível do policy-controller-webhook"
   }' <<<"$workloads")

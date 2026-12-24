@@ -19,8 +19,8 @@ reply() {
   cat "$STUB/$1"
 }
 case "$*" in
-  "get nodes "*) reply nodes ;;
-  "get pods "*) reply pods ;;
+  "get nodes "*'READY:.status.conditions[?(@.type=="Ready")].status'*) reply nodes ;;
+  "get pods "*'READY:.status.conditions[?(@.type=="Ready")].status'*) reply pods ;;
   "get deployments,statefulsets,daemonsets "*) reply workloads ;;
   "get --raw /api/v1/nodes/"*"/proxy/metrics/resource "*) node="${3#/api/v1/nodes/}"; reply "kubelet-${node%%/*}" ;;
   "get events "*) echo 'Error: failed to reserve container name "postgres_postgres-0_tasks-prod": name is reserved' ;;
@@ -83,12 +83,12 @@ tasks-prod postgres-backup-1 Succeeded <none> <none> False backup <none> Complet
 tasks-dev postgres-backup-2 Failed <none> <none> False backup <none> Error
 EOF
   cat >"$state/workloads" <<'EOF'
-Deployment kube-system coredns 1 1 1 <none> <none>
-Deployment argocd argocd-applicationset-controller 0 <none> <none> <none> <none>
-Deployment cosign-system policy-controller-webhook 2 2 2 <none> <none>
-StatefulSet monitoring grafana 1 1 1 <none> <none>
-StatefulSet tasks-prod postgres 1 1 1 <none> <none>
-DaemonSet node-exporter node-exporter <none> <none> <none> 2 2
+Deployment kube-system coredns 1 1 1 <none> <none> 1 1 1
+Deployment argocd argocd-applicationset-controller 0 <none> <none> <none> <none> <none> 1 1
+Deployment cosign-system policy-controller-webhook 2 2 2 <none> <none> 2 1 1
+StatefulSet monitoring grafana 1 1 1 <none> <none> 1 1 1
+StatefulSet tasks-prod postgres 1 1 1 <none> <none> 1 1 1
+DaemonSet node-exporter node-exporter <none> <none> <none> 2 2 <none> 1 1
 EOF
   cat >"$state/kubelet-server-0" <<'EOF'
 # TYPE container_start_time_seconds gauge
@@ -141,18 +141,18 @@ verdict "nó fora de Ready sai com 2" 2 "$rc"
 
 cluster_up
 drop pods "tasks-prod postgres-0"
-row workloads "StatefulSet tasks-prod postgres" "1 0 0 <none> <none>"
+row workloads "StatefulSet tasks-prod postgres" "1 0 0 <none> <none> <none> 1 1"
 post_reboot
 verdict "StatefulSet sem o pod criado sai com 2" 2 "$rc"
 verdict "StatefulSet sem o pod criado aparece na lista" 1 "$(says 'tasks-prod/postgres: 0 de 1')"
 
 cluster_up
-row workloads "DaemonSet node-exporter node-exporter" "<none> <none> <none> 2 1"
+row workloads "DaemonSet node-exporter node-exporter" "<none> <none> <none> 2 1 <none> 1 1"
 post_reboot
 verdict "DaemonSet com um pod a menos sai com 2" 2 "$rc"
 
 cluster_up
-row workloads "Deployment cosign-system policy-controller-webhook" "2 2 <none> <none> <none>"
+row workloads "Deployment cosign-system policy-controller-webhook" "2 2 <none> <none> <none> 2 1 1"
 post_reboot
 verdict "policy-controller-webhook sem réplica disponível sai com 2 com todos os pods Ready" 2 "$rc"
 verdict "policy-controller-webhook sem réplica disponível avisa do status do tasks-prod" 1 "$(says 'tasks-prod: o status pode estar velho')"
@@ -172,9 +172,28 @@ post_reboot
 verdict "init container preso sai com 1" 1 "$rc"
 
 cluster_up
-rm "$state/nodes" "$state/pods" "$state/workloads"
+row workloads "Deployment kube-system coredns" "1 1 1 <none> <none> 0 2 2"
 post_reboot
-verdict "API do cluster sem resposta sai com 2" 2 "$rc"
+verdict "rollout travado com os pods antigos Ready sai com 2" 2 "$rc"
+verdict "rollout travado com os pods antigos Ready aparece na lista" 1 "$(says 'kube-system/coredns: 0 de 1 pods na versão atual')"
+
+cluster_up
+row workloads "Deployment kube-system coredns" "1 1 1 <none> <none> 1 2 1"
+post_reboot
+verdict "mudança que o controlador ainda não processou sai com 2" 2 "$rc"
+
+cluster_up
+row pods "tasks-prod postgres-0" "Pending ImagePullBackOff <none> False postgres <none> <none>"
+post_reboot
+verdict "imagem que não baixa sai com 2" 2 "$rc"
+verdict "imagem que não baixa manda ver os eventos" 1 "$(says 'esperar pode não resolver')"
+
+for missing in nodes pods workloads; do
+  cluster_up
+  rm "$state/$missing"
+  post_reboot
+  verdict "API do cluster sem resposta para $missing sai com 2" 2 "$rc"
+done
 
 cluster_up
 : >"$state/pods"
@@ -229,10 +248,12 @@ slo_gate
 verdict "queima lenta sai com 0" 0 "$rc"
 verdict "queima lenta aparece na saída" 1 "$(says 'severity="warning"')"
 
-slo_measured
-rm "$state/fast"
-slo_gate SLO_GATE_REASON="corrige o pool"
-verdict "consulta ao Prometheus com erro sai com 1" 1 "$rc"
+for missing in up requests fast slow; do
+  slo_measured
+  rm "$state/$missing"
+  slo_gate SLO_GATE_REASON="corrige o pool"
+  verdict "consulta ao Prometheus com erro em $missing sai com 1" 1 "$rc"
+done
 
 image="ghcr.io/example/homelab/postgres"
 digest="sha256:$(printf 'a%.0s' {1..64})"
