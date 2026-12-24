@@ -8,7 +8,7 @@
 | --- | --- |
 | Docker (Desktop ou Engine) | 29.1 |
 | k3d | 5.9.0 |
-| kubectl | 1.34.1 (com Kustomize 5.7.1 embutido); o K3s do `cluster/k3d.yaml` é o v1.35.5, uma minor acima, dentro da diferença que o kubectl aceita |
+| kubectl | 1.34.1 (com Kustomize 5.7.1 embutido); o K3s do `cluster/k3d.yaml` é o v1.35.12, uma minor acima, dentro da diferença que o kubectl aceita ([Versão do K3s](#versão-do-k3s)) |
 | Terraform | 1.17 |
 | curl e jq | para o `smoke.sh` |
 | GitHub CLI (`gh`) | 2.105, autenticado, para o `gh attestation verify` do `prod-preflight.sh` |
@@ -67,3 +67,32 @@ Se instalou a CA local no sistema (`homelab local CA`), remova-a:
 - macOS: `sudo security remove-trusted-cert -d homelab-ca.crt && sudo security delete-certificate -c "homelab local CA" -t /Library/Keychains/System.keychain`
 
 A instalação e a remoção no Chrome do Linux estão em [TLS](entrega.md#tls).
+
+## Versão do K3s
+
+A imagem do `cluster/k3d.yaml` só vale na criação do cluster. Mudar a tag não atualiza um cluster que já existe: ele segue na versão em que nasceu até ser apagado e recriado com o `bootstrap.sh`, e `k3d cluster delete` apaga também os volumes ([Backup, restore e recuperação do zero](backup-dr.md)). Para ver a versão em uso:
+
+```bash
+kubectl get nodes --context k3d-homelab
+```
+
+Em 24/12/2026 o arquivo passou da v1.35.5 para a v1.35.12, e os três nós do cluster `homelab` do host continuavam na v1.35.5+k3s1. O motivo da troca são duas falhas do Kubernetes corrigidas na 1.35.12, que valem para esse cluster enquanto ele não for recriado:
+
+| CVE | Componente | CVSS | O que o atacante precisa ter |
+| --- | --- | --- | --- |
+| [CVE-2026-126533](https://github.com/kubernetes/kubernetes/issues/144790) | `kube-controller-manager`: um `ownerReference` forjado pode entregar o token do garbage collector, que lê Secrets de todos os namespaces | 8.8 | Usuário autenticado que cria recursos e controla Services, Pods ou Nodes |
+| [CVE-2026-124275](https://github.com/kubernetes/kubernetes/issues/144789) | `kube-apiserver`: condição de corrida que pode executar código no processo da API ou derrubá-lo | 8.0 | Usuário autenticado que cria ou altera CRDs e lê os recursos delas |
+
+O K3s embute os dois componentes no próprio binário, então a correção vem com a imagem do nó. Os componentes empacotados mudam junto, segundo as notas da [v1.35.5](https://github.com/k3s-io/k3s/releases/tag/v1.35.5%2Bk3s1) e da [v1.35.12](https://github.com/k3s-io/k3s/releases/tag/v1.35.12%2Bk3s1) e o `go.mod` de cada uma (kube-router):
+
+| Componente | v1.35.5+k3s1 | v1.35.12+k3s1 |
+| --- | --- | --- |
+| Traefik | 3.6.13 (chart 39.0.7) | 3.8.1 (chart 40.1.0) |
+| CoreDNS | 1.14.3 | 1.15.0 |
+| metrics-server | 0.8.1 | 0.9.1 |
+| kube-router (NetworkPolicy) | 2.6.3 | 2.12.1 |
+| local-path-provisioner | 0.0.36 | 0.0.38 |
+| containerd | 2.2.3 | 2.2.10 |
+| runc | 1.4.2 | 1.6.0 |
+
+O workflow `rescan` avisa toda semana quando sai um patch novo do mesmo minor ([Job rescan](seguranca.md#job-rescan)).

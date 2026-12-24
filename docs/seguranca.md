@@ -129,19 +129,20 @@ O Trivy escaneia o digest depois do push; com vulnerabilidade HIGH ou CRITICAL q
 | `sbom` | Gera o SBOM SPDX do digest publicado com o `anchore/sbom-action`, só com `packages: read`. Fica fora do `attest`, porque a identidade OIDC desse job é a que o policy-controller aceita |
 | `postgres-check` | Constrói `images/postgres` e reprova se o Trivy achar HIGH ou CRITICAL com correção, ou segredo, na imagem. Sobe o container, confere que roda como UID 999, que aceita conexão e que não tem `gosu` nem a chave do `ssl-cert-snakeoil` |
 | `postgres-image`, `postgres-sbom`, `postgres-attest` | Mesmo desenho dos jobs `image`, `sbom` e `attest`, para `ghcr.io/<OWNER>/homelab-k8s/postgres` (contexto `images/postgres`): só na `main`, mesmas permissões, mesmo BuildKit, sem cache do Actions, scan do digest publicado e atestado de proveniência e de SBOM com a identidade de `ci.yml@refs/heads/main`. O SBOM viaja no artefato `postgres-sbom` |
-| `rescan` (workflow separado) | Sob demanda e pelo cron de segunda-feira às 10h23 UTC: Trivy em cada imagem que o overlay do prod fixa e na do alert sink (`alert_sink_image`, em `infra/terraform/variables.tf`). Achado HIGH ou CRITICAL com correção falha o job se a imagem for deste repositório e vira aviso se for de terceiros. [Detalhes](#job-rescan) |
+| `rescan` (workflow separado) | Sob demanda e pelo cron de segunda-feira às 10h23 UTC: Trivy em cada imagem que o overlay do prod fixa e na do alert sink (`alert_sink_image`, em `infra/terraform/variables.tf`). Achado HIGH ou CRITICAL com correção falha o job se a imagem for deste repositório e vira aviso se for de terceiros. Avisa também quando há patch novo do K3s no minor do `cluster/k3d.yaml`. [Detalhes](#job-rescan) |
 
 Os binários baixados no CI (k3d, k6 e kubeconform) e o CRD do `ServiceMonitor` usado no e2e são conferidos por sha256.
 
 ### Job manifests
 
-Renderiza os dois overlays e valida com kubeconform (inclui o schema do `ServiceMonitor`). Além disso, o job:
+Renderiza os dois overlays e valida com kubeconform (inclui o schema do `ServiceMonitor`), com os schemas do minor do Kubernetes lido da imagem em `cluster/k3d.yaml`; se a leitura falhar ou o minor não tiver schema, o job reprova. Além disso, o job:
 
 - confere o label de verificação de imagem no namespace do prod, que o StatefulSet, o CronJob de backup e o serviço do CI usam a mesma imagem do Postgres do GHCR deste repositório (nenhum `image: postgres:` oficial sobra) e que o template da política tem o glob do Postgres;
 - roda `tests/ops/run.sh`, com `kubectl`, `git` e `gh` simulados: o `post-reboot.sh` só sai com 0 com tudo pronto e sem status velho; o `slo-gate.sh` recusa com queima rápida, sem a coleta do Traefik e sem a série de requisições do prod; o `prod-preflight.sh` recusa a política que não cobre a imagem ou não está em `enforce`, o namespace sem o label, um PV com `Delete` e um atestado recusado;
 - roda `promtool check rules` e os testes de regras de `tests/prometheus/` ([SLOs](observabilidade.md#slos));
 - roda o health check em Lua do PVC no CLI do Argo CD contra os manifestos de `tests/argocd-health/` e compara o status com o prefixo de cada arquivo;
 - roda `tests/backup/partial.sh` (o script do job de backup apaga dumps parciais antigos, limpa ao receber SIGTERM e espera o Postgres por até 600 s, com as ferramentas do Postgres simuladas) e `tests/backup/run.sh` (o `restore.sh` devolve à API a contagem de réplicas que leu e aborta com 0 réplicas sem `REPLICAS`; o `offsite-backup.sh` falha sem o state do Terraform, espera o cluster e o dump do dia sem um namespace segurar o outro, desiste de um comando travado e pula um dump vazio; `kubectl`, `docker` e `age` simulados);
+- roda `tests/k3s-patch/run.sh`, com o `curl` simulado: o `k3s-patch.sh` avisa com uma versão antiga, não avisa com a atual e falha quando a consulta não responde ou volta sem uma versão do minor;
 - roda o shellcheck, fixado por digest, em todos os `.sh` versionados com `--severity=warning`, então só aviso ou erro reprova o job;
 - roda o Trivy, na mesma imagem fixada por digest do scan da imagem, procurando configuração insegura HIGH ou CRITICAL nos dois overlays renderizados, no `infra/terraform`, no Dockerfile da API e no do Postgres (`images/postgres`), e segredos no repositório; qualquer achado reprova o job.
 
@@ -181,6 +182,8 @@ O SBOM chega como artefato do job `sbom` e é atestado aqui. Com `id-token: writ
 ### Job rescan
 
 Sob demanda e pelo cron de segunda-feira às 10h23 UTC: Trivy em cada imagem que o overlay do prod fixa e na do alert sink (`alert_sink_image`, em `infra/terraform/variables.tf`), que roda no `monitoring` e o overlay não lista. Achado HIGH ou CRITICAL com correção falha o job se a imagem for deste repositório; numa imagem de terceiros, vira aviso para trocar o digest quando o upstream reconstruir.
+
+O job `k3s-patch`, no mesmo workflow, roda `scripts/k3s-patch.sh`: lê a versão do K3s em `cluster/k3d.yaml` e compara com a do canal do mesmo minor em `https://update.k3s.io/v1-release/channels`, a lista de versões estáveis que o K3s publica. Versão mais nova no canal vira aviso na execução, como a imagem de terceiros, e o job passa. Se a consulta falhar, ou se a resposta não trouxer uma versão daquele minor, o job reprova em vez de dizer que está em dia. Ele olha o arquivo, não o cluster que está no ar ([Versão do K3s](bootstrap.md#versão-do-k3s)).
 
 Na primeira rodada local, a API saiu limpa e o `postgres:18.7` oficial teve 12 HIGH corrigidos no Debian (glibc, OpenSSL, zstd) em 15/12/2026, e 14 em 20/12/2026 (Trivy 0.77.0). Com o Postgres construído aqui, o job falha por ele também ([ADR 0016](adr/0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)).
 
