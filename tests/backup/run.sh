@@ -14,6 +14,7 @@ printf '#!/usr/bin/env bash\nexit 0\n' >"$work/scripts/app-role.sh"
 cat >"$work/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 echo "kubectl $*" >>"$STUB_LOG"
+if [ "$(grep -c '^kubectl ' "$STUB_LOG")" -le "${STUB_API_DOWN:-0}" ]; then exit 1; fi
 case "$*" in
   *"pg_restore --list"*) cat >/dev/null ;;
   *"pg_restore -U postgres"*) cat >/dev/null ;;
@@ -32,11 +33,15 @@ cat >"$work/bin/docker" <<'EOF'
 echo "docker $*" >>"$STUB_LOG"
 case "$1" in
   exec)
-    if [ "$2" = "-i" ]; then cat >/dev/null; else echo tasks-20260101T000000Z.dump; fi
+    if [ "$2" = "-i" ]; then cat >/dev/null; exit 0; fi
+    echo tasks-20260101T000000Z.dump
+    if [ -n "${STUB_RECENT:-}" ] && [ "$(grep -c '^docker exec node-1 ls' "$STUB_LOG")" -gt "${STUB_RECENT_AFTER:-0}" ]; then
+      echo "$STUB_RECENT"
+    fi
     ;;
   cp)
     f="${2##*/}"
-    echo dump >"${@: -1}/$f"
+    if [ "$f" = "${STUB_EMPTY:-}" ]; then : >"${@: -1}/$f"; else echo dump >"${@: -1}/$f"; fi
     ;;
 esac
 exit 0
@@ -53,7 +58,8 @@ while [ "$#" -gt 1 ]; do
 done
 cp "$1" "$out"
 EOF
-chmod +x "$work/bin/kubectl" "$work/bin/docker" "$work/bin/age"
+printf '#!/usr/bin/env bash\necho "sleep $*" >>"$STUB_LOG"\n' >"$work/bin/sleep"
+chmod +x "$work/bin/kubectl" "$work/bin/docker" "$work/bin/age" "$work/bin/sleep"
 printf 'age1stub\n' >"$work/recipient.txt"
 echo dump >"$work/restore.dump"
 
@@ -108,7 +114,7 @@ run_offsite() {
   dest="$work/off"
   rm -rf "$dest"
   mkdir -p "$dest"
-  env -u TF_STATE "$@" PATH="$work/bin:$PATH" OFFSITE_DIR="$dest" AGE="$work/bin/age" \
+  env -u TF_STATE WAIT_MINUTES=0 "$@" PATH="$work/bin:$PATH" OFFSITE_DIR="$dest" AGE="$work/bin/age" \
     AGE_RECIPIENTS_FILE="$work/recipient.txt" STUB_REPLICAS=1 \
     bash "$work/scripts/offsite-backup.sh" tasks-dev >"$work/out.txt" 2>&1 || rc=$?
 }
@@ -150,6 +156,37 @@ rm -f "$state"
 run_offsite TF_STATE="$other"
 verdict "TF_STATE aponta para outro arquivo e copia" 1 "$(state_copies)"
 verdict "TF_STATE aponta para outro arquivo e termina com 0" 0 "$rc"
+
+recent="tasks-$(date -u +%Y%m%dT%H%M%SZ).dump"
+has_copy() { test -e "$dest/tasks-dev/$1.age" && echo 1 || echo 0; }
+sleeps() { grep -c '^sleep ' "$log" || true; }
+
+run_offsite TF_STATE= WAIT_MINUTES=1 STUB_API_DOWN=2 STUB_RECENT="$recent" STUB_RECENT_AFTER=2
+verdict "cluster ainda subindo: espera e termina com 0" 0 "$rc"
+verdict "cluster ainda subindo: copia o dump que apareceu depois" 1 "$(has_copy "$recent")"
+verdict "cluster ainda subindo: esperou 4 vezes" 4 "$(sleeps)"
+verdict "cluster ainda subindo: registra a espera uma vez" 1 "$(grep -c 'esperando o cluster e um dump' "$dest/offsite-backup.log" || true)"
+
+run_offsite TF_STATE= WAIT_MINUTES=1 STUB_RECENT="$recent"
+verdict "com dump recente não espera" 0 "$(sleeps)"
+
+run_offsite TF_STATE= STUB_API_DOWN=1000
+verdict "cluster fora até o fim da espera falha" 1 "$rc"
+verdict "cluster fora até o fim da espera não atualiza a métrica" 0 "$(metric_writes)"
+
+run_offsite TF_STATE=
+verdict "sem dump recente até o fim da espera copia o que há" 1 "$(has_copy tasks-20260101T000000Z.dump)"
+verdict "sem dump recente até o fim da espera termina com 0" 0 "$rc"
+
+run_offsite TF_STATE= STUB_RECENT="$recent" STUB_EMPTY=tasks-20260101T000000Z.dump
+verdict "dump vazio falha a rodada" 1 "$rc"
+verdict "dump vazio não é copiado" 0 "$(has_copy tasks-20260101T000000Z.dump)"
+verdict "dump vazio não impede a cópia do seguinte" 1 "$(has_copy "$recent")"
+verdict "dump vazio aparece no log" 1 "$(grep -c 'falha ao copiar tasks-dev/tasks-20260101T000000Z.dump' "$dest/offsite-backup.log" || true)"
+verdict "dump vazio não atualiza a métrica" 0 "$(metric_writes)"
+
+run_offsite TF_STATE= WAIT_MINUTES=abc
+verdict "WAIT_MINUTES inválido aborta" 1 "$rc"
 
 if [ "$fails" -ne 0 ]; then
   echo "$fails verificação(ões) falharam" >&2
