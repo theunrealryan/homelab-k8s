@@ -88,6 +88,11 @@ run "admission_webhook_fails_closed_and_stays_available" {
     condition     = yamldecode(helm_release.policy_controller.values[0]).webhook.replicaCount >= 2
     error_message = "The webhook needs at least 2 replicas: with failurePolicy Fail and one replica, a node drain blocks every new prod pod (ADR 0010)."
   }
+
+  assert {
+    condition     = try(yamldecode(helm_release.policy_controller.values[0]).webhook.extraArgs["disable-tuf"], false) == true
+    error_message = "webhook.extraArgs.disable-tuf must be true: without it the webhook panics at startup when the TUF mirror is unreachable, and failurePolicy Fail then rejects every status update in prod (ADR 0010)."
+  }
 }
 
 run "platform_namespaces_enforce_restricted_pod_security" {

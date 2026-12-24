@@ -76,6 +76,8 @@ jobs:
         run: bash scripts/bootstrap.sh
       - name: Network policies and prod image admission block on the live cluster
         run: bash tests/controls/run.sh
+      - name: Without internet the webhook starts, prod status moves and no image gets in
+        run: bash tests/controls/offline.sh
       - name: Rules and dashboards only select series that exist in the live Prometheus and Loki
         run: bash tests/signals/run.sh
       - name: Rotate the API role password in dev under load
