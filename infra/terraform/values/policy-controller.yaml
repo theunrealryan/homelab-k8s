@@ -1,4 +1,9 @@
 webhook:
+  namespaceSelector:
+    matchExpressions:
+      - key: policy.sigstore.dev/include
+        operator: In
+        values: ["enabled"]
   replicaCount: 2
   image:
     # renovate: datasource=docker depName=ghcr.io/sigstore/policy-controller/policy-controller

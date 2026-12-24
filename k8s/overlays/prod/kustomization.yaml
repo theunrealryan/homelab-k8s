@@ -15,6 +15,18 @@ images:
     digest: sha256:feaddf4b769261df4c5415a65fdc709d440f882c61171a50db7d432e0a3f4855
 patches:
   - patch: |-
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: default-deny
+  - patch: |-
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: postgres
+  - patch: |-
       apiVersion: apps/v1
       kind: StatefulSet
       metadata:
