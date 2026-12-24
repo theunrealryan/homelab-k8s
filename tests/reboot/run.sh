@@ -32,7 +32,7 @@ outbound_rule() {
 }
 
 internet() {
-  docker exec k3d-homelab-agent-0 wget -q -T 5 -O /dev/null http://example.com
+  docker exec k3d-homelab-agent-0 sh -c 'wget -q -T 5 -O /dev/null http://example.com'
 }
 
 cleanup() {
