@@ -2,7 +2,7 @@
 
 [Voltar ao README](../README.md)
 
-Um segundo cluster, com o mesmo overlay dev (K3s v1.35.5 no k3d, kubeadm 1.35.12 aqui), em duas VMs do VirtualBox instaladas com kubeadm: `kcp` (control plane) e `kw1` (worker), com Calico, local-path e Traefik. Ele não substitui o k3d, que segue como o cluster do repositório. A decisão e as medições estão na [ADR 0015](adr/0015-cluster-kubeadm-em-vms.md).
+Um segundo cluster, com o mesmo overlay dev (K3s no k3d, kubeadm 1.35.12 aqui), em duas VMs do VirtualBox instaladas com kubeadm: `kcp` (control plane) e `kw1` (worker), com Calico, local-path e Traefik. Ele não substitui o k3d, que segue como o cluster do repositório. A decisão e as medições estão na [ADR 0015](adr/0015-cluster-kubeadm-em-vms.md).
 
 Pré-requisitos:
 
