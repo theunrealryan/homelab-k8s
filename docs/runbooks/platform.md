@@ -26,6 +26,12 @@ Sem internet, o webhook do policy-controller nega até a imagem que já roda ([A
 kubectl label namespace tasks-prod policy.sigstore.dev/include- --context k3d-homelab
 ```
 
+### Reinício sem internet
+
+O jeito de parar decide se o prod volta. Com `docker stop` ou `k3d cluster stop`, os pods do `k3d-homelab-server-0` que não são de DaemonSet são recriados na subida; com `docker kill`, os mesmos pods voltam. Foi assim no K3s 1.35.5 e no 1.35.12 ([run 51659359877](https://github.com/theunrealryan/homelab-k8s/actions/runs/51659359877)). Sem internet, o webhook nega o pod recriado: no [run 51656832277](https://github.com/theunrealryan/homelab-k8s/actions/runs/51656832277), depois de uma parada ordenada, o `postgres-0` do `tasks-prod` não foi criado e o `/ready` do prod seguia em 503 aos 243 s, com o dev em 200.
+
+Antes de parar o cluster de propósito, confira se haverá internet na volta. Se o prod já está assim, religue a rede, e o StatefulSet cria o pod na próxima tentativa, ou use a quebra de vidro acima.
+
 ## NamespaceAdmissionLabelMissing
 
 Há 30 min o `tasks-prod` está sem `pod-security.kubernetes.io/enforce=restricted` ou `policy.sigstore.dev/include=true`, ou o `tasks-dev` está sem o primeiro. Pods que já rodam continuam, mas os novos entram sem o Pod Security ou sem a verificação de imagem. O caso esperado é o break-glass do policy-controller ([Verificação de imagem](../entrega.md#verificação-de-imagem)) sem a volta do label. Se não há incidente aberto, devolva os labels pelo manifesto:
