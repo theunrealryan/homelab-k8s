@@ -204,7 +204,7 @@ O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubern
 │  └─ overlays/{dev,prod}   # Namespace, imagem, HPA e PDB (prod), WAL e quota (dev)
 ├─ loadtest/                # Scripts do k6
 ├─ scripts/                 # bootstrap.sh (sobe tudo do zero), smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, pitr-restore.sh, app-role.sh, backup-role.sh, offsite-backup.sh, post-reboot.sh, slo-gate.sh e prod-preflight.sh
-├─ tests/                   # argocd-health, backup, controls, ingress, ops, pitr, postgres, prometheus, resilience, rotation e signals: health check em Lua do Argo CD, scripts de backup e restore, bloqueios de rede e de imagem, conexões do load balancer, scripts de pós-boot e promoção, recuperação a um instante, privilégios padrão, regras do Prometheus, upgrade e queda do banco sob carga, rotação de senha e seletores de regras e dashboards
+├─ tests/                   # argocd-health, backup, controls, ingress, ops, pitr, postgres, prometheus, reboot, resilience, rotation e signals: health check em Lua do Argo CD, scripts de backup e restore, bloqueios de rede e de imagem, conexões do load balancer, scripts de pós-boot e promoção, recuperação a um instante, privilégios padrão, regras do Prometheus, reinício dos nós em outra ordem, upgrade e queda do banco sob carga, rotação de senha e seletores de regras e dashboards
 └─ .github/                 # CI e Dependabot (Renovate em renovate.json)
 ```
 

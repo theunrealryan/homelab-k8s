@@ -10,6 +10,8 @@ kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab --tail=20
 
 Um container, comum ou init, está em `CreateContainerError` há 10 min. O caso visto neste cluster é o reinício do host ou do k3d: o containerd guarda o nome do container antigo e o novo falha com "failed to reserve container name".
 
+Num cluster sem IP fixo, cada container recebe o IP pela ordem em que sobe. O agent que volta com outro IP reinicia o k3s até o nó ser atualizado (`failed to find interface with specified node ip`), e é nesses reinícios que o nome fica preso. No boot de 24/12/2026, o k3s do `k3d-homelab-agent-1` subiu 5 vezes. O `bootstrap.sh` fixa os IPs na criação do cluster ([IP fixo dos nós](../bootstrap.md#ip-fixo-dos-nós)); o cluster `homelab` do host é de 07/12/2026, anterior a isso, e segue com IP dinâmico até ser recriado. O `k3d node edit` recria o container do load balancer e perde o IP fixo dele.
+
 ```bash
 bash scripts/post-reboot.sh
 ```
