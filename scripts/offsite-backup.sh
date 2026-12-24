@@ -121,6 +121,7 @@ last_scheduled_run=$((start - start % 86400))
 wait_end=$((start + wait_minutes * 60))
 pending=("$@")
 first_pass=1
+declare -A tried=()
 while [ "${#pending[@]}" -gt 0 ]; do
   waiting=()
   time_is_up=0
@@ -130,7 +131,8 @@ while [ "${#pending[@]}" -gt 0 ]; do
     settled=$time_is_up
     find_dumps "$ns" || ok=0
     if has_todays_dump; then settled=1; fi
-    if [ "$ok" -eq 1 ] && [ $((first_pass + settled)) -gt 0 ]; then
+    if [ "$ok" -eq 1 ] && { [ "$settled" -eq 1 ] || [ -z "${tried[$ns]:-}" ]; }; then
+      tried[$ns]=1
       copy_namespace "$ns" || ok=0
     fi
     if [ "$settled" -eq 0 ]; then

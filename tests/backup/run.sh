@@ -32,7 +32,7 @@ EOF
 cat >"$work/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 echo "docker $*" >>"$STUB_LOG"
-if [ "${STUB_HANG:-}" = docker ]; then exec "$REAL_SLEEP" 600; fi
+if [ "${STUB_HANG:-}" = docker ] || [ "${STUB_HANG:-}" = "docker-$1" ]; then exec "$REAL_SLEEP" 600; fi
 case "$1" in
   exec)
     if [ "$2" = "-i" ]; then cat >/dev/null; exit 0; fi
@@ -213,6 +213,11 @@ verdict "sem o dump do dia o log diz isso" 1 "$(grep -c 'sem o dump do dia em ta
 run_offsite TF_STATE= WAIT_MINUTES= STUB_STEP=600 STUB_API_DOWN=1000
 verdict "a espera padrão é de 60 min" 6 "$(sleeps)"
 
+run_offsite TF_STATE= WAIT_MINUTES=1 STUB_API_DOWN=1
+first_cp=$(grep -n '^docker cp ' "$log" | head -n 1 | cut -d: -f1)
+last_sleep=$(grep -n '^sleep ' "$log" | tail -n 1 | cut -d: -f1)
+verdict "cluster que volta sem o dump do dia: copia o que há sem esperar o prazo" 1 "$([ "${first_cp:-9999}" -lt "${last_sleep:-0}" ] && echo 1 || echo 0)"
+
 namespaces="tasks-dev tasks-prod"
 run_offsite TF_STATE= WAIT_MINUTES=1 STUB_RECENT="$recent" STUB_LATE_NS=tasks-dev
 prod_cp=$(grep -n '^docker cp .*tasks-prod/'"$recent" "$log" | head -n 1 | cut -d: -f1)
@@ -222,7 +227,7 @@ verdict "dump que já existia no dev é copiado antes da espera" 1 "$([ "$(grep 
 verdict "só o namespace atrasado aparece esperando" 1 "$(grep -c 'esperando o dump do dia' "$dest/offsite-backup.log" || true)"
 namespaces=tasks-dev
 
-for tool in kubectl docker; do
+for tool in kubectl docker docker-cp; do
   start=$SECONDS
   run_offsite TF_STATE= CMD_TIMEOUT=1 COPY_TIMEOUT=1 STUB_HANG="$tool"
   verdict "$tool travado falha a rodada" 1 "$rc"
