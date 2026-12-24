@@ -178,6 +178,8 @@ jobs:
           yq -e '.images[0].digest | test("^sha256:[0-9a-f]{64}$")' k8s/overlays/dev/kustomization.yaml
       - name: Prod namespace opts into image verification
         run: yq -e '.metadata.labels."policy.sigstore.dev/include" == "true"' k8s/overlays/prod/namespace.yaml
+      - name: Post-reboot check, SLO gate and prod preflight refuse stale, missing or untrusted data
+        run: bash tests/ops/run.sh
       - name: Backup job removes stale partial dumps and cleans up on SIGTERM
         run: bash tests/backup/partial.sh
       - name: Prometheus rules pass promtool check and unit tests
@@ -188,12 +190,20 @@ jobs:
         run: bash tests/backup/run.sh
       - name: The WAL archiver keeps other clusters' archives, counts only its own against the budget and never drops a base before the new one is verified
         run: bash tests/pitr/walctl.sh
+      - name: The weekly K3s check warns on a newer patch and fails when it cannot read the release channel
+        run: bash tests/k3s-patch/run.sh
       - name: Render and validate overlays
         run: |
           set -o pipefail
+          minor=$(sed -nE 's/^image: rancher\/k3s:v([0-9]+\.[0-9]+)\.[0-9]+-k3s[0-9]+@sha256:[0-9a-f]{64}$/\1/p' cluster/k3d.yaml)
+          if ! [[ $minor =~ ^[0-9]+\.[0-9]+$ ]]; then
+            echo "cannot read a single Kubernetes minor from the image in cluster/k3d.yaml" >&2
+            exit 1
+          fi
+          echo "schemas of Kubernetes $minor"
           for env in dev prod; do
             kubectl kustomize "k8s/overlays/$env" | kubeconform -strict -summary \
-              -kubernetes-version 1.35.0 \
+              -kubernetes-version "$minor.0" \
               -schema-location "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/${K8S_SCHEMAS_REF}/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json" \
               -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/${CRDS_CATALOG_REF}/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
           done
@@ -386,6 +396,10 @@ jobs:
           fi
       - name: Smoke test through Traefik
         run: bash scripts/smoke.sh http://127.0.0.1:8080 tasks.dev.localhost
+      - name: Versions of the nodes and of the packaged K3s components
+        run: |
+          kubectl get nodes -o wide
+          kubectl get deployments -n kube-system -o wide
       - name: Install k6
         run: |
           base="https://github.com/grafana/k6/releases/download/${K6_VERSION}"

@@ -32,6 +32,8 @@ kubectl -n tasks-dev rollout status deployment/tasks-api --context "$ctx" --time
 bash scripts/backup-role.sh tasks-dev
 kubectl get secret homelab-ca -n cert-manager --context "$ctx" -o jsonpath='{.data.ca\.crt}' | base64 -d >"$work/ca.crt"
 bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost "$work/ca.crt"
+kubectl get nodes -o wide --context "$ctx"
+kubectl get deployments -n kube-system -o wide --context "$ctx"
 
 step "backup e restore no dev"
 psql_dev() { kubectl exec -n tasks-dev postgres-0 --context "$ctx" -- psql -U postgres -d tasks -tAqc "$1"; }

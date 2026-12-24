@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/rescan.yml
+      - scripts/k3s-patch.sh
 
 permissions:
   contents: read
@@ -20,6 +21,15 @@ env:
   TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 
 jobs:
+  k3s-patch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Warn when the K3s release channel has a newer patch than cluster/k3d.yaml
+        run: bash scripts/k3s-patch.sh
   prod-images:
     runs-on: ubuntu-latest
     timeout-minutes: 15

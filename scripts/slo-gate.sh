@@ -3,15 +3,29 @@ set -euo pipefail
 
 ctx="${1:-k3d-homelab}"
 
-firing() {
+query() {
   kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context "$ctx" -- \
-    promtool query instant http://localhost:9090 \
-    "ALERTS{alertstate=\"firing\",namespace=\"tasks-prod\",slo=~\".+\",severity=\"$1\"}"
+    promtool query instant http://localhost:9090 "$1"
 }
 
-if ! fast=$(firing critical) || ! slow=$(firing warning); then
+firing() { query "ALERTS{alertstate=\"firing\",namespace=\"tasks-prod\",slo=~\".+\",severity=\"$1\"}"; }
+
+no_data() {
+  echo "$1; sem esse dado nenhum alerta de SLO dispara, e a promoção espera. SLO_GATE_REASON não vale aqui: ele libera a correção de uma queima vista, e sem dado não dá para ver se há queima" >&2
+  exit 1
+}
+
+if ! scraped=$(query 'up{job="monitoring/traefik"} == 1') || ! measured=$(query 'tasks_api:requests:rate5m{namespace="tasks-prod"}') ||
+  ! fast=$(firing critical) || ! slow=$(firing warning); then
   echo "a consulta ao Prometheus falhou; a promoção espera o gate responder" >&2
   exit 1
+fi
+
+if [ -z "$scraped" ]; then
+  no_data "o Prometheus não está coletando o Traefik (job monitoring/traefik), a fonte dos SLOs (runbook TraefikMetricsDown em docs/runbooks/tasks-api.md)"
+fi
+if [ -z "$measured" ]; then
+  no_data "o Traefik é coletado, mas não há tasks_api:requests:rate5m do tasks-prod: ou o prod não recebeu requisição desde que o Traefik subiu (faça uma, espere 1 min e rode de novo), ou a série mudou de nome"
 fi
 
 if [ -n "$fast" ]; then
@@ -32,4 +46,4 @@ if [ -n "$slow" ]; then
   exit 0
 fi
 
-echo "nenhum alerta de SLO disparado no tasks-prod"
+echo "nenhum alerta de SLO disparado no tasks-prod, com o Traefik sendo coletado"
