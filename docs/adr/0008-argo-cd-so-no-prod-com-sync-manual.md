@@ -14,7 +14,7 @@ O prod era aplicado com `kubectl apply -k` a partir da máquina de quem promovia
 
 ## Decisão
 
-Argo CD instalado pelo Terraform (chart `argo-cd` 10.20.9, Argo CD v3.6.6, e `argocd-apps` 2.0.10), com um único Application, `tasks-prod`, que lê `k8s/overlays/prod` da `main`. O dev fica fora do Argo.
+Argo CD instalado pelo Terraform (chart `argo-cd` 10.20.13, Argo CD v3.6.7, e `argocd-apps` 2.0.10), com um único Application, `tasks-prod`, que lê `k8s/overlays/prod` da `main`. O dev fica fora do Argo.
 
 - Sync só manual: sem `automated`, sem prune e sem finalizer de cascata no Application. `ServerSideApply=true` e `ServerSideDiff=true`.
 - StatefulSet do prod com `Prune=false,Delete=false`. Sync waves: StatefulSet (1), Deployment (2).
@@ -43,7 +43,7 @@ Argo CD instalado pelo Terraform (chart `argo-cd` 10.20.9, Argo CD v3.6.6, e `ar
 ## Consequências
 
 - O servidor do Argo cria o AppProject `default` ao subir. O release `argocd-apps` precisou de `take_ownership` para adotá-lo, e o chart omite listas vazias em `projects`, então o merge do Helm manteve os `*`. O `default` passou a ser declarado por `itemTemplates`, que renderiza `sourceRepos: []`, `destinations: []` e `clusterResourceWhitelist: []`, e o projeto ficou vazio.
-- `applicationSet.enabled` não existe no chart 10.20.9. O controller de ApplicationSet fica com `replicas: 0`.
+- `applicationSet.enabled` não existe no chart 10.20.13. O controller de ApplicationSet fica com `replicas: 0`.
 - O servidor acrescenta `tls.crt` e `tls.key` ao `argocd-secret`. O `terraform plan` seguinte não mostrou diferença.
 - Pela API, uma requisição sem token voltou 401 e o login do `admin` com a senha do Secret funcionou.
 - Os pods do Argo usaram cerca de 200 MiB logo depois de subir: controller 126 MiB, server 43, repo-server 27, redis 5.
