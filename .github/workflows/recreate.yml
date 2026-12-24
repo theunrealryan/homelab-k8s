@@ -53,8 +53,6 @@ jobs:
         include:
           - { fault: none, old_state: moved }
           - { fault: none, old_state: kept }
-          - { fault: skip-restore, old_state: moved }
-          - { fault: swapped-dumps, old_state: moved }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

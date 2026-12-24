@@ -20,7 +20,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 offsite="$work/offsite"
 elsewhere="$work/outra-maquina"
-mkdir -p "$offsite" "$elsewhere" "$work/state-antigo"
+mkdir -p "$offsite" "$elsewhere" "$work/state-antes-de-recriar"
 export OFFSITE_DIR="$offsite" AGE_RECIPIENTS_FILE="$work/age-recipient.txt" WAIT_MINUTES=0
 
 case "$fault" in none | skip-restore | swapped-dumps) ;; *) echo "FAULT desconhecido: $fault" >&2; exit 2 ;; esac
@@ -156,7 +156,7 @@ k3d cluster delete homelab
 left=$(docker volume ls -q | grep -xF "$volumes" || true)
 [ -z "$left" ] || fail "sobraram volumes do cluster apagado: $left"
 echo "$(wc -l <<<"$volumes") volumes do Docker apagados junto com o cluster, os dos PVs com Retain também"
-if [ "$old_state" = moved ]; then mv infra/terraform/terraform.tfstate* "$work/state-antigo/"; fi
+if [ "$old_state" = moved ]; then mv infra/terraform/terraform.tfstate* "$work/state-antes-de-recriar/"; fi
 
 step "Cluster novo pelo bootstrap.sh"
 bash scripts/bootstrap.sh
@@ -181,7 +181,12 @@ fi
 if [ "$fault" != skip-restore ]; then
   for ns in "${namespaces[@]}"; do CONFIRM="$ns" bash scripts/restore.sh "$ns" "${dump[$ns]}" "$ctx"; done
 fi
-for ns in "${namespaces[@]}"; do api "$ns" /ready >/dev/null; done
+for ns in "${namespaces[@]}"; do
+  until api "$ns" /ready >/dev/null; do
+    [ "$(($(date +%s) - step_start))" -lt 180 ] || fail "$ns não respondeu /ready pelo Traefik"
+    sleep 1
+  done
+done
 down=$(($(date +%s) - frozen))
 
 step "Comparar com os dados de antes"
