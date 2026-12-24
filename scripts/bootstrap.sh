@@ -38,7 +38,7 @@ psql_dev() { kubectl exec -n tasks-dev postgres-0 --context "$ctx" -- psql -U po
 backup_job() {
   local ns="$1" name="$2" state=""
   kubectl create job "$name" --from=cronjob/postgres-backup -n "$ns" --context "$ctx"
-  for _ in $(seq 1 60); do
+  for _ in $(seq 1 190); do
     state=$(kubectl get job "$name" -n "$ns" --context "$ctx" -o jsonpath='{.status.conditions[?(@.status=="True")].type}')
     case "$state" in *Complete* | *Failed*) break ;; esac
     sleep 5
@@ -127,7 +127,7 @@ bash scripts/backup-role.sh tasks-prod
 step "prod backup e retain dos volumes"
 kubectl create job bootstrap-backup --from=cronjob/postgres-backup -n tasks-prod --context "$ctx"
 state=""
-for _ in $(seq 1 60); do
+for _ in $(seq 1 190); do
   state=$(kubectl get job bootstrap-backup -n tasks-prod --context "$ctx" -o jsonpath='{.status.conditions[?(@.status=="True")].type}')
   case "$state" in *Complete* | *Failed*) break ;; esac
   sleep 5

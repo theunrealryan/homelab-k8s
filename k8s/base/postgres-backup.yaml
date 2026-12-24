@@ -23,7 +23,7 @@ spec:
   schedule: "0 21 * * *"
   timeZone: America/Belem
   concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 3600
+  startingDeadlineSeconds: 82800
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
   jobTemplate:

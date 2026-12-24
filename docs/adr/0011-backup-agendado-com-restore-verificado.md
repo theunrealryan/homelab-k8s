@@ -10,13 +10,15 @@ Data: 2026-12-14
 
 > Atualizada depois (20/12/2026): a imagem do job passou a ser a do Postgres construída neste repositório e atestada pelo CI, a mesma do StatefulSet ([ADR 0016](0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)). A imagem não tem o `gosu`, e o job já rodava como UID 999.
 
+> Atualizada depois (24/12/2026): o `startingDeadlineSeconds` passou de 3600 para 82800, e o job espera o Postgres por até 600 s em vez de 30 tentativas. Em 23/12 o notebook foi desligado às 14h44 e só voltou no dia seguinte, às 11h03: a rodada das 21h se perdeu nos dois ambientes, e o alerta de 26 h avisou. Com 23 h de prazo, o CronJob cria a rodada perdida mais recente quando o cluster volta, até as 20h do dia seguinte. A última hora fica de fora para a recuperação não cair em cima da rodada das 21h. A espera cresceu porque, num boot, o job sobe junto com o banco e o DNS: naquele dia o CoreDNS ficou pronto 89 s depois do início do nó, e as duas tentativas do job, de uns 30 s cada, podiam acabar antes disso. Ao aplicar a mudança no dev, o CronJob criou a rodada perdida em 2 s, e ela terminou em 5 s com o restore conferido.
+
 ## Contexto
 
 O backup era manual (`scripts/backup.sh`), e o restore só tinha sido testado uma vez. Um dump que nunca foi restaurado não prova nada. O cluster roda num notebook que nem sempre está ligado, e não há armazenamento fora do cluster por enquanto.
 
 ## Decisão
 
-- CronJob por ambiente, às 21h de `America/Belem`, com `concurrencyPolicy: Forbid`, `startingDeadlineSeconds: 3600`, `activeDeadlineSeconds: 900` e `backoffLimit: 1`.
+- CronJob por ambiente, às 21h de `America/Belem`, com `concurrencyPolicy: Forbid`, `startingDeadlineSeconds: 82800`, `activeDeadlineSeconds: 900` e `backoffLimit: 1`.
 - Mesma imagem do Postgres, fixada pelo mesmo digest, porque ela já tem `pg_dump`, `pg_restore` e `initdb`, e no prod já é admitida pela política de imagem. Não há imagem só para o job.
 - O job grava o dump como `.partial` no PVC `postgres-backups`, sobe um Postgres efêmero no `/tmp` do pod, restaura o `.partial` e conta as linhas. Só um dump restaurado recebe o nome final, e restore com erro faz o job falhar. Ficam os 7 dumps mais recentes.
 - Papel `backup` com `pg_read_all_data`, criado por `scripts/backup-role.sh` (idempotente, como superuser, com a senha lida por stdin). A senha fica num Secret próprio do Terraform, porque mudar o `data_wo` do Secret `postgres` gera senhas novas para todas as chaves.
@@ -36,6 +38,6 @@ O backup era manual (`scripts/backup.sh`), e o restore só tinha sido testado um
 - 500 mil linhas: dump de 14,6 MB e restore verificado em 4 s.
 - O Postgres efêmero do restore roda num `emptyDir` de 512 MiB, com limite de memória de 512 MiB no container. O banco restaurado precisa caber nesse volume, que é menor que o PVC de 2 GiB do prod; quando o banco crescer perto disso, o `sizeLimit` sobe junto.
 - O dump fica no mesmo cluster e no mesmo disco do banco. O backup protege contra erro lógico e contra perder o volume do Postgres, mas não contra perder o notebook. A cópia externa ficou para quando houvesse destino fora dele e foi feita na [ADR 0012](0012-copia-do-backup-fora-do-cluster-com-age.md).
-- Com o notebook desligado às 21h, a rodada do dia se perde, e o alerta de 26 h avisa.
+- Com o notebook desligado às 21h, a rodada do dia roda quando o cluster volta, até as 20h do dia seguinte. Depois disso ela se perde, e o alerta de 26 h avisa.
 
 Reversão: remover `postgres-backup.yaml` da `k8s/base/kustomization.yaml` e voltar a rodar `scripts/backup.sh` à mão.
