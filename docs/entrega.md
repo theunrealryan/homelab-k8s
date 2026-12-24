@@ -115,14 +115,16 @@ Medido com pods em `--dry-run=server`, que passam pela admissão sem criar nada:
 
 ### Quebra de vidro
 
-O webhook tem `failurePolicy: Fail`. Sem ele, nenhum pod novo sobe no prod. Os pods que já rodam continuam, mas HPA, troca de nó e rollout ficam travados.
+O webhook tem `failurePolicy: Fail`. Sem ele, nenhum pod novo sobe no prod. Os pods que já rodam continuam, mas HPA, troca de nó e rollout ficam travados, e o status dos pods, Jobs e Deployments do prod para de ser atualizado na API do Kubernetes.
 
 | Situação | O que acontece | Medido |
 | --- | --- | --- |
-| Webhook fora (0 réplicas) | Criação de pod no prod falha com `no endpoints available for service "webhook"` | sim |
+| Webhook fora (0 réplicas) | Criação de pod no prod falha com `no endpoints available for service "webhook"`. A API continua mostrando o último status: um container reiniciado ainda aparecia com o ID antigo 60 s depois | sim, o status no [run 51650069173](https://github.com/theunrealryan/homelab-k8s/actions/runs/51650069173) |
 | Rollback para imagem sem bundle no registry | Negado, como no teste com `sha-9484d6d` | sim |
 | Verificação acima do timeout | Com o SBOM assinado também no GHCR, o webhook levou 6,5 s por imagem, contra 3,4 s só com a proveniência. O Deployment tem duas referências à imagem (`api` e o init container `migrate`) e passou dos 10 s padrão: `failed calling webhook "policy.sigstore.dev" ... context deadline exceeded`. O mesmo erro já tinha aparecido no runner do workflow do zero. O timeout dos dois webhooks foi para 25 s (`cosign.webhookTimeoutSeconds`) e o atestado do SBOM fica só no armazenamento de atestados do GitHub | sim, com dry-run da promoção antes e depois |
-| Sem internet | O webhook sobe, mas a verificação falha com `Get "https://ghcr.io/v2/": ... connection refused`, inclusive para a imagem que já roda. Conexões abertas antes da queda seguem funcionando até fecharem | sim, com NetworkPolicy de saída no `cosign-system` e restart do webhook |
+| Sem internet | O webhook sobe e o status do prod continua sendo atualizado, mas nenhuma imagem é admitida, nem a que já roda. Num webhook que ainda não verificou nada, o erro é `failed to fetch trusted root`; se a raiz já está em memória, é `Get "https://ghcr.io/v2/": ... connection refused`. Conexões abertas antes da queda seguem funcionando até fecharem. Quando a internet volta, a verificação volta sem reiniciar o webhook | sim, a cada `from-scratch`, com `tests/controls/offline.sh` ([run 51652458539](https://github.com/theunrealryan/homelab-k8s/actions/runs/51652458539)); as conexões abertas e o erro do GHCR, com NetworkPolicy de saída no `cosign-system` |
+
+O webhook sobe sem internet porque roda com `disable-tuf` ligado (`webhook.extraArgs` em `infra/terraform/values/policy-controller.yaml`), que adia o download da raiz TUF do início para a primeira verificação ([ADR 0010](adr/0010-verificacao-de-imagem-no-prod.md)).
 
 Se o release do policy-controller for recriado, as políticas somem junto com as CRDs; rode `terraform -chdir=infra/terraform apply -replace=helm_release.image_policies`. Para liberar o prod, tire o label do namespace. Depois do incidente, devolva o label com `kubectl apply -f`:
 
