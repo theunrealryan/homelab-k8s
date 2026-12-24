@@ -17,8 +17,8 @@ STUB
 chmod +x "$work/bin/curl"
 
 channel() {
-  jq -cn --arg id "$1" --arg latest "$2" \
-    '{data: [{id: "stable", latest: "v1.37.4+k3s1"}, {id: "v1.3", latest: "v1.3.99+k3s1"}, {id: $id, latest: $latest}]}'
+  jq -cn --arg id "$1" --arg latest "$2" --arg newest "${3-v1.37.4+k3s1}" \
+    '{data: [{id: "stable", latest: "v1.36.8+k3s1"}, {id: "latest", latest: $newest}, {id: "v1.3", latest: "v1.3.99+k3s1"}, {id: $id, latest: $latest}]}'
 }
 
 pin() { printf 'servers: 1\nimage: rancher/k3s:%s@sha256:%s\n' "$1" "$digest" >"$work/k3d.yaml"; }
@@ -52,6 +52,22 @@ check "patch 10 é mais novo que o 9" aviso "K3s v1.35.10+k3s1 saiu"
 STUB_BODY=$(channel v1.35 v1.35.12+k3s2)
 pin v1.35.12-k3s1
 check "revisão nova do mesmo patch avisa" aviso "K3s v1.35.12+k3s2 saiu"
+
+STUB_BODY=$(channel v1.34 v1.34.13+k3s1)
+pin v1.34.13-k3s1
+check "minor três atrás avisa mesmo com o patch atual" aviso "o K3s já está no v1.37"
+pin v1.34.3-k3s1
+check "minor três atrás com patch antigo avisa do patch" aviso "K3s v1.34.13+k3s1 saiu"
+check "minor três atrás com patch antigo avisa do minor" aviso "o K3s já está no v1.37"
+STUB_BODY=$(channel v1.35 v1.35.12+k3s1 v1.38.0+k3s1)
+pin v1.35.12-k3s1
+check "minor passa a avisar quando sai o terceiro depois dele" aviso "o K3s já está no v1.38"
+for newest in "" v1.38 v2.0.0+k3s1 $'v1.37.4+k3s1\n::notice::x'; do
+  STUB_BODY=$(channel v1.35 v1.35.12+k3s1 "$newest")
+  check "canal latest inválido (${newest%%$'\n'*}) falha" falha "o canal latest de"
+done
+STUB_BODY='{"data": [{"id": "v1.35", "latest": "v1.35.12+k3s1"}]}'
+check "resposta sem o canal latest falha" falha "o canal latest de"
 
 for rc in 6 22 28; do
   STUB_CURL_RC=$rc

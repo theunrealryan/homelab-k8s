@@ -190,7 +190,7 @@ jobs:
         run: bash tests/backup/run.sh
       - name: The WAL archiver keeps other clusters' archives, counts only its own against the budget and never drops a base before the new one is verified
         run: bash tests/pitr/walctl.sh
-      - name: The weekly K3s check warns on a newer patch and fails when it cannot read the release channel
+      - name: The weekly K3s check warns on a newer patch or a minor at the end of its support and fails when it cannot read the release channel
         run: bash tests/k3s-patch/run.sh
       - name: Render and validate overlays
         run: |
