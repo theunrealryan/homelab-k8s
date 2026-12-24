@@ -18,7 +18,7 @@ O backup era manual (`scripts/backup.sh`), e o restore só tinha sido testado um
 
 ## Decisão
 
-- CronJob por ambiente, às 21h de `America/Belem`, com `concurrencyPolicy: Forbid`, `startingDeadlineSeconds: 3600`, `activeDeadlineSeconds: 900` e `backoffLimit: 1`.
+- CronJob por ambiente, às 21h de `America/Belem`, com `concurrencyPolicy: Forbid`, `startingDeadlineSeconds: 82800`, `activeDeadlineSeconds: 900` e `backoffLimit: 1`.
 - Mesma imagem do Postgres, fixada pelo mesmo digest, porque ela já tem `pg_dump`, `pg_restore` e `initdb`, e no prod já é admitida pela política de imagem. Não há imagem só para o job.
 - O job grava o dump como `.partial` no PVC `postgres-backups`, sobe um Postgres efêmero no `/tmp` do pod, restaura o `.partial` e conta as linhas. Só um dump restaurado recebe o nome final, e restore com erro faz o job falhar. Ficam os 7 dumps mais recentes.
 - Papel `backup` com `pg_read_all_data`, criado por `scripts/backup-role.sh` (idempotente, como superuser, com a senha lida por stdin). A senha fica num Secret próprio do Terraform, porque mudar o `data_wo` do Secret `postgres` gera senhas novas para todas as chaves.
@@ -38,6 +38,6 @@ O backup era manual (`scripts/backup.sh`), e o restore só tinha sido testado um
 - 500 mil linhas: dump de 14,6 MB e restore verificado em 4 s.
 - O Postgres efêmero do restore roda num `emptyDir` de 512 MiB, com limite de memória de 512 MiB no container. O banco restaurado precisa caber nesse volume, que é menor que o PVC de 2 GiB do prod; quando o banco crescer perto disso, o `sizeLimit` sobe junto.
 - O dump fica no mesmo cluster e no mesmo disco do banco. O backup protege contra erro lógico e contra perder o volume do Postgres, mas não contra perder o notebook. A cópia externa ficou para quando houvesse destino fora dele e foi feita na [ADR 0012](0012-copia-do-backup-fora-do-cluster-com-age.md).
-- Com o notebook desligado às 21h, a rodada do dia se perde, e o alerta de 26 h avisa.
+- Com o notebook desligado às 21h, a rodada do dia roda quando o cluster volta, até as 20h do dia seguinte. Depois disso ela se perde, e o alerta de 26 h avisa.
 
 Reversão: remover `postgres-backup.yaml` da `k8s/base/kustomization.yaml` e voltar a rodar `scripts/backup.sh` à mão.

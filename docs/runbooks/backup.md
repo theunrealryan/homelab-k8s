@@ -43,7 +43,7 @@ O CronJob existe há mais de 26 h e nunca teve sucesso. Num ambiente novo, o PVC
 
 ## OffsiteBackupTooOld
 
-O dump mais novo de `source_namespace` na pasta de destino tem mais de 26 h. Ao fim de cada rodada sem falhas, o `scripts/offsite-backup.sh` grava, por namespace, o horário do dump mais novo que está no destino, lido do nome do arquivo. Com o CronJob às 21h e a tarefa às 21h30, o normal fica abaixo de 24 h 30 min. O alerta vem de uma de duas causas: a tarefa não terminou uma rodada sem falhas, ou terminou sem um dump novo no PVC para copiar. Se o notebook ficou desligado no horário de mais de uma rodada, o alerta dispara uns 10 min depois de ligar e fica até a próxima rodada sem falhas; rodar a tarefa à mão resolve. Com `OFFSITE_DIR` apontando para a pasta de destino:
+O dump mais novo de `source_namespace` na pasta de destino tem mais de 26 h. Ao fim de cada rodada sem falhas, o `scripts/offsite-backup.sh` grava, por namespace, o horário do dump mais novo que está no destino, lido do nome do arquivo. Com o CronJob às 21h e a tarefa às 21h30, o normal fica abaixo de 24 h 30 min. O alerta vem de uma de duas causas: a tarefa não terminou uma rodada sem falhas, ou terminou sem um dump novo no PVC para copiar. Se o notebook ficou desligado no horário de uma rodada, o alerta dispara uns 10 min depois de ligar no dia seguinte e fica até a próxima rodada sem falhas, mesmo com o dump recuperado no PVC. Rodar a tarefa à mão depois que o job recuperado terminar resolve. Com `OFFSITE_DIR` apontando para a pasta de destino:
 
 ```bash
 MSYS_NO_PATHCONV=1 schtasks /Query /TN homelab-offsite-backup /V /FO LIST
