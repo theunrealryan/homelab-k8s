@@ -88,26 +88,30 @@ check "o arquivo de outro identificador não conta no orçamento do atual: as 2 
 new_root verify-fails
 mk_base "$root/111/base" "$(stamp '3 days')" 1024
 mk_base "$root/111/base" "$(stamp '2 days')" 1024
+before=$(ls "$root/111/base")
 out=$(run_tick ARCHIVE_CAPACITY_MB=100 STUB_VERIFY=fail)
 echo "$out"
-check "base nova recusada pelo pg_verifybackup não custa nenhuma base antiga quando cabe no PVC" '[ "$(ls "$root/111/base" | wc -l)" -eq 2 ]'
+check "base nova recusada pelo pg_verifybackup não entra nem custa nenhuma base antiga quando cabe no PVC" '[ "$(ls "$root/111/base")" = "'"$before"'" ]'
 check "a base recusada não sobra no arquivo" '[ -z "$(ls -A "$root/111/base" | grep "^\.partial")" ]'
 
 new_root no-room
 mk_base "$root/111/base" "$(stamp '3 days')" 1024
-mk_base "$root/111/base" "$(stamp '2 days')" 1024
+kept=$(stamp '2 days')
+mk_base "$root/111/base" "$kept" 1024
 out=$(run_tick ARCHIVE_CAPACITY_MB=2 STUB_VERIFY=fail)
 echo "$out"
-check "sem espaço para duas bases, descarta a mais antiga" '[ "$(ls "$root/111/base" | wc -l)" -eq 1 ]'
-check "a base nova que falha com uma só restando registra ERRO" 'grep -q "ERRO.*só resta uma base" <<<"$out"'
+check "sem espaço para duas bases, descarta a mais antiga" '[ "$(ls "$root/111/base")" = "$kept" ]'
+check "a base nova que falha com uma só restando registra ERRO" 'grep -q "ERRO base nova falhou" <<<"$out"'
 
 new_root happy
 oldest=$(stamp '3 days')
 mk_base "$root/111/base" "$oldest" 1024
 mk_base "$root/111/base" "$(stamp '2 days')" 1024
+touch "$root/111/wal/000000010000000000000002.gz"
 out=$(run_tick ARCHIVE_CAPACITY_MB=200 RM_CALLS="$work/calls-rm")
 echo "$out"
 check "base verificada entra e a mais antiga sai" '[ "$(ls "$root/111/base" | wc -l)" -eq 2 ] && [ ! -d "$root/111/base/$oldest" ]'
+check "do WAL sai só o segmento anterior ao início da base mais antiga que fica" '[ "$(ls "$root/111/wal" | tr "\n" " ")" = "000000010000000000000003.gz 000000010000000000000004.gz " ]'
 check "a base mais antiga perde o nome final antes de ser apagada" 'grep -q "^\.partial-.*$oldest" "$work/calls-rm" && ! grep -qx "$oldest" "$work/calls-rm"'
 
 new_root idle

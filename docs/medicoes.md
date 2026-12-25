@@ -46,7 +46,7 @@ A medição por container contra requests e limites, numa janela de 72 horas, es
 
 ## Rollout sob carga
 
-`loadtest/rollout.js`: k6 rodando nativo no host (fora do Docker), 50 req/s constantes em `GET /tasks` por 75 s, com um `kubectl rollout restart` no meio de cada rodada, 1 réplica no dev.
+k6 rodando nativo no host (fora do Docker), 50 req/s constantes em `GET /tasks` por 75 s, com um `kubectl rollout restart` no meio de cada rodada, 1 réplica no dev. O script dessas rodadas saiu do repositório: hoje o `tests/resilience/rollout.sh` troca a imagem sob carga em todo e2e e falha com qualquer resposta fora de 2xx ([Upgrade e queda do banco no e2e](#upgrade-e-queda-do-banco-no-e2e)).
 
 | Configuração da API | Rodadas | Requisições | Respostas fora de 2xx |
 | --- | --- | --- | --- |
@@ -57,11 +57,11 @@ O k6 não descartou nenhuma iteração em nenhuma rodada. As rodadas foram regis
 
 O total de 11.252 é o mesmo nas duas configurações e fica 2 acima de 3 × 50 × 75 = 11.250. O executor `constant-arrival-rate` conta `taxa × duração + 1`: três rodadas de 75 s contra o dev, sem restart, deram 3.751 cada em 20/12, ou 11.253 no total, uma a mais que as 11.252 de 07/12. Sem a saída bruta de 07/12, não há como saber qual rodada teve 3.750.
 
-As rodadas desta seção e as de [HPA sob carga](#hpa-sob-carga) foram por HTTP na porta 8080, antes do TLS. Hoje os scripts vão por padrão para `https://<host>:8443`, com o host apontado para `127.0.0.1` pelo próprio k6 e sem verificar o certificado da CA local; `BASE` e `HOST` mudam o destino. Conferido com 10 s de cada um: `rollout.js` no dev, 500 de 500 respostas 2xx; `hpa.js` no prod, 3.301 requisições, nenhuma fora de 2xx.
+As rodadas desta seção e as de [HPA sob carga](#hpa-sob-carga) foram por HTTP na porta 8080, antes do TLS. Hoje o `loadtest/hpa.js` vai por padrão para `https://<host>:8443`, com o host apontado para `127.0.0.1` pelo próprio k6 e sem verificar o certificado da CA local; `BASE` e `HOST` mudam o destino. Conferido com 10 s no prod: 3.301 requisições, nenhuma fora de 2xx.
 
 ## Upgrade e queda do banco no e2e
 
-`tests/resilience/` roda no job `e2e` do CI, depois do smoke, contra o dev com 1 réplica. O k6 (`traffic.js`) faz 20 iterações por segundo de `POST`, `GET`, `PUT` e `DELETE` em `/tasks` pelo Traefik. Conta como falha qualquer resposta fora de 2xx, qualquer timeout e qualquer iteração descartada; na queda do banco, o 503 deixa de contar como falha.
+`tests/resilience/` roda no job `e2e` do CI, depois do smoke, contra o dev com 1 réplica. O k6 (`traffic.js`) faz 20 iterações por segundo de `POST`, `GET`, `PUT` e `DELETE` em `/tasks` pelo Traefik. Conta como falha qualquer resposta fora de 2xx, qualquer timeout e qualquer iteração descartada; na queda do banco, o 503 e a iteração descartada deixam de contar.
 
 Upgrade (`rollout.sh`): o dev sobe com o digest do overlay (`sha256:3a5c538d...`, o mesmo do prod), o k6 liga, e aos 10 s o script troca a imagem pela do build com `kubectl apply -k`. O rollout usa `maxSurge: 1` e `maxUnavailable: 0`, o dev não tem PDB e o pod a mais coube na quota. Em todas as rodadas com `preStop` o rollout terminou 4 a 5 s depois do `apply` e o pod antigo saiu aos 28 ou 29 s, depois do `preStop` de 10 s. Na run 50947777064 a imagem promovida (`sha-19cccf4`) tinha só a migration 0001 e o build tem a 0002, que o `initContainer` do pod novo aplica enquanto o antigo atende. Na run 50948645207 o overlay já apontava para uma imagem com a 0002 (`sha-dbd5712`) e o `initContainer` registrou `schema up to date`.
 
