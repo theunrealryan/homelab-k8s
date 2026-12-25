@@ -25,7 +25,7 @@ wait_for() {
   exit 1
 }
 pg_ready() { docker exec "$name-pg" pg_isready -q -h 127.0.0.1 -U postgres; }
-base_running() { docker top "$name-wal" | grep -q pg_basebackup; }
+base_running() { grep -q pg_basebackup <<<"$(docker top "$name-wal")"; }
 
 docker volume create "$name-run" >/dev/null
 docker volume create "$name-archive" >/dev/null
@@ -50,7 +50,7 @@ exec 3< <(stop_one pg) 4< <(stop_one wal)
 read -r pg_ms pg_code <&3
 read -r wal_ms wal_code <&4
 
-if docker logs "$name-wal" 2>&1 | grep -q '^20.* base .* verificada'; then
+if grep -q '^20.* base .* verificada' <<<"$(docker logs "$name-wal" 2>&1)"; then
   echo "aviso: o base backup terminou antes de o contêiner parar"
 fi
 echo "parada durante o primeiro base backup: postgres em $pg_ms ms (saída $pg_code), wal-archiver em $wal_ms ms (saída $wal_code), limite $limit s"
