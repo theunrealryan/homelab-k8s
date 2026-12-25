@@ -448,6 +448,8 @@ jobs:
         run: bash tests/resilience/rollout.sh tasks-dev k8s/overlays/dev http://127.0.0.1:8080 tasks.dev.localhost
       - name: Postgres outage under load returns 503, keeps the API running and keeps the data
         run: bash tests/resilience/postgres-outage.sh tasks-dev http://127.0.0.1:8080 tasks.dev.localhost
+      - name: Incomplete request bodies do not hold the API threads
+        run: bash tests/ingress/slow-bodies.sh tasks-dev http://127.0.0.1:8080 tasks.dev.localhost
       - name: Load balancer serves the smoke test and kubectl with more idle connections than the default worker limit
         run: bash tests/ingress/worker-connections.sh http://127.0.0.1:8080 tasks.dev.localhost k3d-homelab k3d-homelab-serverlb
       - name: Load test through Traefik

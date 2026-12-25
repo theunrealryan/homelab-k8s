@@ -83,6 +83,26 @@ expect_admission() {
   echo "ok: $label no tasks-prod: $got: $out"
 }
 
+expect_secret_access() {
+  local want="$1" ns="$2" workload="$3" account target verb got tries=0
+  account=$(kubectl get "$workload" -n "$ns" --context "$ctx" -o jsonpath='{.spec.template.spec.serviceAccountName}')
+  if [ -z "$account" ]; then
+    echo "FALHOU: $workload do $ns sem ServiceAccount própria" >&2
+    return 1
+  fi
+  for target in tasks-prod cert-manager argocd monitoring; do
+    for verb in get list; do
+      got=$(kubectl auth can-i "$verb" secrets -n "$target" --as "system:serviceaccount:$ns:$account" --context "$ctx" 2>/dev/null) || true
+      if [ "$got" != "$want" ]; then
+        echo "FALHOU: $ns/$account, $verb secrets no $target: esperado $want, veio ${got:-nada}" >&2
+        return 1
+      fi
+      tries=$((tries + 1))
+    done
+  done
+  echo "ok: $ns/$account lê Secrets: $want ($tries consultas)"
+}
+
 trap 'kubectl delete pod "$pod" -n default --ignore-not-found --now --context "$ctx" || true' EXIT
 
 prod_image=$(kubectl get deployment tasks-api -n tasks-prod --context "$ctx" -o jsonpath='{.spec.template.spec.containers[0].image}')
@@ -109,5 +129,21 @@ expect_admission admitida "$prod_image" || failed=1
 expect_admission negada "$unattested" || failed=1
 expect_admission negada "$prod_image" "$unattested" || failed=1
 
+echo "== Secrets: o Traefik lê, os quatro componentes de observabilidade não"
+expect_secret_access yes kube-system deployment/traefik || failed=1
+expect_secret_access no monitoring deployment/alloy || failed=1
+expect_secret_access no monitoring deployment/kube-prometheus-stack-grafana || failed=1
+expect_secret_access no monitoring deployment/kube-prometheus-stack-kube-state-metrics || failed=1
+expect_secret_access no monitoring statefulset/loki || failed=1
+
+server=$(kubectl get nodes -l node-role.kubernetes.io/control-plane --context "$ctx" -o jsonpath='{.items[0].metadata.name}')
+encryption=$(docker exec "$server" k3s secrets-encrypt status 2>/dev/null | grep '^Encryption Status:' || true)
+if [ "$encryption" = "Encryption Status: Enabled" ]; then
+  echo "ok: Secrets cifrados no datastore do $server"
+else
+  echo "FALHOU: cifra de Secrets no $server: ${encryption:-sem resposta}" >&2
+  failed=1
+fi
+
 [ "$failed" -eq 0 ]
-echo "bloqueios de rede e de imagem conferidos em $SECONDS s"
+echo "bloqueios de rede e de imagem e acesso a Secrets conferidos em $SECONDS s"
