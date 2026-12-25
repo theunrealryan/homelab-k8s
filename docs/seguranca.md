@@ -81,6 +81,8 @@ O rate limit conta requisições, não o tempo que cada uma leva. A API tem 1 wo
 
 Nas outras respostas testadas (criar, ler, 304, `HEAD`, `PUT`, 412, lista com `Link`, 400, 404, 405, `OPTIONS` e `DELETE`), status, headers e corpo são os mesmos. O corpo de até 32 KiB fica em memória, porque o limite é menor que o 1 MiB a partir do qual o Traefik usa disco.
 
+Uma segunda medição de memória, com 32.001 bytes enviados em cada uma das 2.000 conexões, deu 79 a 104 KiB por conexão com buffering. O RSS total do Traefik ficou em 289 MiB (3.6.13) e 266 MiB (3.8.1), contra 394 e 294 MiB sem o `Middleware`. A resposta também passa inteira pela memória do Traefik: com 960 *streams* HTTP/2 que pedem uma lista de 243 KB e não a leem, o RSS foi de 239 para 419 MiB no 3.6.13 e de 207 para 465 MiB no 3.8.1. As portas só escutam em `127.0.0.1`.
+
 O rate limit vem antes do buffering na anotação do Ingress. Com 1.000 corpos incompletos abertos de uma vez, ele recusou 471 (3.6.13) e 537 (3.8.1) sem ler o corpo; na ordem inversa, nenhum. A conexão recusada também fica aberta até o corpo chegar ou o `readTimeout` vencer. Cada corpo que não termina vira 499 no Traefik (504 no 3.6.13 sem buffering) e conta como erro no SLO de disponibilidade.
 
 O `Middleware` tem `sync-wave` `-1` para o Argo CD criá-lo antes de mudar o Ingress: um router que cita um middleware inexistente responde 404.
