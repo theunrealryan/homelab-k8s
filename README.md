@@ -1,7 +1,6 @@
 # homelab-k8s
 
 [![ci](https://github.com/theunrealryan/homelab-k8s/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/theunrealryan/homelab-k8s/actions/workflows/ci.yml)
-[![bootstrap](https://github.com/theunrealryan/homelab-k8s/actions/workflows/bootstrap.yml/badge.svg?branch=main)](https://github.com/theunrealryan/homelab-k8s/actions/workflows/bootstrap.yml?query=branch%3Amain)
 
 Homelab pessoal de Kubernetes. Ele roda a API de tarefas do [devops-api-flask](https://github.com/theunrealryan/devops-api-flask), que antes ficava em Docker Swarm, num cluster K3s criado com k3d. Dev e prod são namespaces do mesmo cluster, com Kustomize, Terraform, Argo CD, Prometheus, Loki e Grafana.
 
@@ -16,7 +15,7 @@ O devops-api-flask foi o sandbox que montei num estágio de DevOps (jun a nov/20
 | K3s em k3d | Cluster com 1 server e 2 agents, em containers Docker, criado pelo `scripts/bootstrap.sh` | `cluster/k3d.yaml` |
 | API e Postgres | API Flask e Postgres 18 em StatefulSet, em `tasks-dev` e `tasks-prod`; a API conecta com um papel só com DML | `app/`, `k8s/base/`, `k8s/overlays/` |
 | Traefik e cert-manager | Ingress `*.localhost` com TLS de uma CA local | `k8s/components/tls/`, `infra/terraform/tls.tf` |
-| Terraform | Age só dentro do cluster: add-ons por Helm, Secrets write-only e Argo CD. Sem `local-exec` nem provisioner, e o state é local | `infra/terraform/` |
+| Terraform | Atua só dentro do cluster: add-ons por Helm, Secrets write-only e Argo CD. Sem `local-exec` nem provisioner, e o state é local | `infra/terraform/` |
 | Argo CD | Entrega o prod com sync manual da `main` | `infra/terraform/argocd.tf` |
 | GitHub Actions e GHCR | Testa, publica a imagem, gera SBOM e atestado SLSA | `.github/workflows/ci.yml`, `images/postgres/` |
 | policy-controller | Webhook de admissão que aplica a verificação de proveniência: no prod, só passa imagem com atestado do CI | `infra/terraform/policy.tf` |
@@ -32,10 +31,11 @@ Helm instala os componentes de terceiros e os charts locais, e Kustomize cuida d
 - Antes do PR, testo a mudança no `tasks-dev` com `docker build` e `k3d image import`.
 - O PR exige commits assinados e os checks `app`, `manifests`, `terraform` e `e2e`.
 - Na `main`, o CI publica a imagem no GHCR, roda o Trivy no digest e gera o SBOM e o atestado de proveniência.
-- A promoção é um PR manual que fixa `tag@digest` nos overlays, testado no dev. Antes do sync, o `slo-gate.sh` e o `prod-preflight.sh` conferem o estado do prod, e o sync no Argo CD é manual, no SHA do merge.
+- A promoção é um PR manual que fixa `tag@digest` nos overlays, testado no dev. Antes do sync, quem promove roda o `slo-gate.sh` e o `prod-preflight.sh`, que conferem o estado do prod, e o sync no Argo CD é manual, no SHA do merge.
+- Para voltar, o `prod-sync.sh` roda com a revisão anterior; no ensaio, levou 88 s ([Voltar uma versão](docs/entrega.md#voltar-uma-versão)).
 - No `tasks-prod`, a verificação de proveniência é aplicada na admissão pelo policy-controller, que nega a imagem sem o atestado do `ci.yml` na `main`.
 
-O job `from-scratch` do workflow `bootstrap` sobe tudo num runner vazio quando a mudança toca o cluster, o Terraform, os manifests, os scripts ou os testes deles, e toda segunda-feira ([runs na `main`](https://github.com/theunrealryan/homelab-k8s/actions/workflows/bootstrap.yml?query=branch%3Amain); os de poucos segundos são de mudanças fora desses caminhos). Ele ainda não é check obrigatório: as regras da `main` exigem `app`, `manifests`, `terraform` e `e2e`. Detalhes em [Entrega](docs/entrega.md).
+O job `from-scratch` do workflow `bootstrap` sobe tudo num runner vazio quando a mudança toca o cluster, o Terraform, os manifests, os scripts ou os testes deles ([runs na `main`](https://github.com/theunrealryan/homelab-k8s/actions/workflows/bootstrap.yml?query=branch%3Amain); os de poucos segundos são de mudanças fora desses caminhos). Há também um cron semanal, ainda sem execução registrada. O `from-scratch` ainda não é check obrigatório: as regras da `main` exigem `app`, `manifests`, `terraform` e `e2e`. Detalhes em [Entrega](docs/entrega.md).
 
 O CI também testa o contrato da API com fuzz (Schemathesis contra o `openapi.yaml`), faz o upgrade da imagem promovida e derruba o Postgres sob carga a cada PR, e confere no `from-scratch` a recuperação do banco do dev a um ponto no tempo, com WAL arquivado. Os jobs estão em [Segurança e CI](docs/seguranca.md#ci).
 
@@ -77,7 +77,7 @@ A instalação e a remoção no Chrome do Linux estão em [TLS](docs/entrega.md#
 - Os três nós do k3d são containers no mesmo host e no mesmo disco. Uma falha do notebook derruba tudo ([Escopo e limites](docs/arquitetura.md#escopo-e-limites)). Em 23/12/2026 ele foi desligado e o prod ficou 20 h 36 min fora: o [postmortem](docs/postmortems/2026-12-24-boot.md) conta a volta e o que ela quebrou.
 - O `local-path` não impõe o tamanho do PVC: o kubelet reporta cerca de 1 TB, então o `KubePersistentVolumeFillingUp` não dispara pelo crescimento do volume ([Escopo e limites](docs/arquitetura.md#escopo-e-limites)).
 - Os alertas caem num receiver que grava em log. Ninguém recebe mensagem ([Roteamento de alertas](docs/observabilidade.md#roteamento-de-alertas)).
-- A cópia cifrada do backup vai para uma pasta sincronizada pelo próprio notebook, e a chave do age só existe nele ([Cópia fora do cluster](docs/backup-dr.md#cópia-fora-do-cluster)).
+- A cópia cifrada do backup vai para uma pasta sincronizada pelo próprio notebook, e a chave do age só existe nele. Se o notebook se perder, a infraestrutura volta e as tarefas não ([Se o notebook se perder](docs/backup-dr.md#se-o-notebook-se-perder)).
 - O repositório tem um mantenedor, e quem aprova o merge é o mesmo autor dos commits ([Escopo e limites](docs/arquitetura.md#escopo-e-limites)).
 
 ## Documentação

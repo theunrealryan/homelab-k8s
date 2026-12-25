@@ -114,18 +114,9 @@ O `TargetDown` do chart (`100 * count(up == 0) / count(up) > 10` por `job`, `nam
 
 ### Recursos dos pods
 
-Pico de memória e p95 de CPU em 3 dias, do Prometheus em 22/12/2026 (UTC), com os pods vivos de 160 a 175 h e 1 reinício cada. O request de memória fica perto do uso típico, e o limite de memória em cerca de 2 vezes o pico. Não há limite de CPU ([ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)).
+Os requests e limites do Grafana, dos dois sidecars dele, do operator, do kube-state-metrics e do Alloy vieram do Prometheus em 22/12/2026 (UTC), com o pico de memória e o p95 de CPU de 3 dias. O request de memória fica perto do uso típico, e o limite em cerca de 2 vezes o pico: os picos foram de 540 MiB no Grafana, 98 e 86 nos sidecars, 48 no operator, 36 no kube-state-metrics e 120 no Alloy. Não há limite de CPU ([ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)).
 
-| Container | Pico de memória | CPU p95 | Request | Limite de memória |
-| --- | --- | --- | --- | --- |
-| `grafana` | 540 MiB | 22 m | 25m, 512 MiB | 1 GiB |
-| `grafana-sc-dashboard` | 98 MiB | 1,5 m | 10m, 96 MiB | 192 MiB |
-| `grafana-sc-datasources` | 86 MiB | 0,2 m | 10m, 96 MiB | 192 MiB |
-| `kube-prometheus-stack` (operator) | 48 MiB | 4,5 m | 10m, 64 MiB | 128 MiB |
-| `kube-state-metrics` | 36 MiB | 1,5 m | 10m, 48 MiB | 128 MiB |
-| `alloy` | 120 MiB | 8,9 m | 25m, 128 MiB | 256 MiB |
-
-Os seis somam 90m de CPU e 944 MiB de request, e 1,9 GiB de limite. Antes, os nós tinham 1.175m de CPU e 1.838 MiB de request alocados (`kubectl describe nodes`), e depois ficam com 1.265m e 2.782 MiB, contra 8 vCPUs e 15,6 GiB por nó no Docker Desktop de 16 GB. No runner `ubuntu-latest` de repositório público, que o job `from-scratch` usa, a [documentação do GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) dá 4 vCPUs e 16 GB. Os três nós do k3d são containers do mesmo host e anunciam a capacidade dele, como no Docker Desktop, então 1.265m de request cabem em 4 CPUs.
+Os valores atuais contra o uso, de todos os containers, estão em [Capacidade](capacidade.md#por-container).
 
 ### Roteamento de alertas
 
