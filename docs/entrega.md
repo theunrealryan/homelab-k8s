@@ -56,7 +56,7 @@ O Prometheus coleta as métricas do controller do Argo. `ArgoAppOutOfSync` avisa
 
 ## TLS
 
-O cert-manager (v1.21.3, instalado pelo Terraform em `tls.tf`) emite os certificados do Ingress a partir de uma CA local ([ADR 0009](adr/0009-tls-com-ca-local-na-porta-8443.md)). A CA raiz é autoassinada, vale 10 anos e mantém a mesma chave na renovação (`rotationPolicy: Never`). Ela tem *name constraints* críticas: só vale para `localhost` e seus subdomínios, `127.0.0.0/8` e `::1`. Cada ambiente tem um Certificate de 90 dias para o próprio host, renovado 30 dias antes do fim.
+O cert-manager (v1.21.4, instalado pelo Terraform em `tls.tf`) emite os certificados do Ingress a partir de uma CA local ([ADR 0009](adr/0009-tls-com-ca-local-na-porta-8443.md)). A CA raiz é autoassinada, vale 10 anos e mantém a mesma chave na renovação (`rotationPolicy: Never`). Ela tem *name constraints* críticas: só vale para `localhost` e seus subdomínios, `127.0.0.0/8` e `::1`. Cada ambiente tem um Certificate de 90 dias para o próprio host, renovado 30 dias antes do fim.
 
 A API responde em HTTPS em `127.0.0.1:8443`. Em HTTP, na `8080`, um `IngressRoute` com o Middleware `redirectScheme` devolve 302 para `https://<host>:8443`, com o mesmo caminho e a mesma query, sem HSTS. O Grafana continua em HTTP. O TLS mora no component `k8s/components/tls`; no dev, o component `k8s/overlays/dev/tls` troca o host, e o e2e do CI tira essa linha do overlay para continuar em HTTP sem cert-manager.
 
