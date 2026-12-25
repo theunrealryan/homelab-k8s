@@ -47,8 +47,9 @@ Não comece se alguma falhar.
 | Backup do dia nos dois namespaces | `kubectl get cronjob postgres-backup -A --context k3d-homelab -o custom-columns=NS:.metadata.namespace,SUCESSO:.status.lastSuccessfulTime` |
 | Cópia externa do dia | `cat "$OFFSITE_DIR/last-success"`, e o cliente da nuvem sem envio pendente |
 | Chave age fora do notebook | `diff <(age-keygen -y "$chave") ~/.config/homelab-k8s/age-recipient.txt` não mostra diferença |
-| State copiado | `sha256sum < infra/terraform/terraform.tfstate` igual a `cat "$OFFSITE_DIR/terraform/last.sha256"` |
+| State copiado | `sha256sum < infra/terraform/terraform.tfstate` igual a `cat "$OFFSITE_DIR/terraform/last.sha256"`. Diferente quer dizer que houve um `apply` depois da última cópia: rode `bash scripts/offsite-backup.sh` antes de começar |
 | GitHub acessível e imagem nova do K3s no disco | `gh auth status` e `docker pull "$(sed -n 's/^image: //p' cluster/k3d.yaml)"` |
+| `kubectl` a no máximo uma minor do K3s novo ([regra do Kubernetes](https://kubernetes.io/releases/version-skew-policy/#kubectl)) | `kubectl version --client` comparado com a imagem do `cluster/k3d.yaml` |
 | Cota de download do Docker Hub com folga | O comando abaixo mostra 50 ou mais em `ratelimit-remaining` |
 | Notebook na tomada, sem suspensão automática, longe das 21h e das 21h30 | O CronJob e a tarefa agendada rodam nesses horários |
 
