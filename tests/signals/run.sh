@@ -5,6 +5,7 @@ ctx="${CONTEXT:-k3d-homelab}"
 ns="${MONITORING_NAMESPACE:-monitoring}"
 prom_port="${SIGNALS_PROMETHEUS_PORT:-29090}"
 loki_port="${SIGNALS_LOKI_PORT:-23100}"
+entry="${SIGNALS_ENTRY:-https://127.0.0.1:8443}"
 here=$(cd "$(dirname "$0")" && pwd)
 python_bin=$(command -v python3 || command -v python)
 pids=()
@@ -23,6 +24,10 @@ wait_ready() {
   echo "sem resposta em $1 depois de 30 s" >&2
   return 1
 }
+
+for host in tasks.localhost tasks.dev.localhost; do
+  curl -fsSk --max-time 5 -o /dev/null -H "Host: $host" "$entry/tasks"
+done
 
 forward kube-prometheus-stack-prometheus 9090 "$prom_port"
 forward loki 3100 "$loki_port"
