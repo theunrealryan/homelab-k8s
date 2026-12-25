@@ -2,6 +2,18 @@
 
 [Voltar ao README](../README.md)
 
+## Conclusões
+
+| Conclusão | Condição em que vale | O que não prova | Seção |
+| --- | --- | --- | --- |
+| Os containers do k3d usam cerca de 5,2 GiB com todo o ambiente no ar | Cluster ocioso em 20/12, dev e prod (2 réplicas da API), Docker Desktop com 8 vCPUs e 16 GB | O consumo sob carga; a memória da VM do WSL2 fica fora da conta | [Consumo medido](#consumo-medido) |
+| Com `preStop` de 10 s e keep-alive maior no gunicorn, o rollout não teve resposta fora de 2xx; sem `preStop`, foram 989 | `GET /tasks` a 50 req/s no dev, 1 réplica, 11.252 requisições em 3 rodadas por configuração | O mesmo com escrita ou por HTTPS: as rodadas são de HTTP, antes do TLS | [Rollout sob carga](#rollout-sob-carga) |
+| A troca de imagem que aplica a migration 0002 passou sob carga sem resposta fora de 2xx | Uma rodada no `e2e` (run 50947777064): dev com 1 réplica, `maxSurge: 1`, `maxUnavailable: 0` e `preStop` | Que outra migration seja compatível com o pod antigo, que atende enquanto ela roda | [Upgrade e queda do banco](#upgrade-e-queda-do-banco-no-e2e) |
+| Apagado o `postgres-0`, o `/ready` volta a 200 de 1,4 a 3,5 s depois de ele ficar Ready, sem resposta 500 nem reinício da API | Dev no `e2e`, 5 iterações por segundo | Queda longa ou com mais carga. Os 503 subiram de 8 para 30 ou 31, porque agora falham em cerca de 1 s | [Falha rápida sem banco](#falha-rápida-sem-banco) |
+| A 300 req/s, com o HPA começando em 2 réplicas, o p99 passou de 300 ms em 3 de 5 rodadas em 14/12 e em 1 de 5 em 20/12 | Prod no k3d do notebook, k6 no mesmo host, 180 s de carga | A capacidade em outro hardware; a diferença entre os dois dias não foi isolada | [HPA sob carga](#hpa-sob-carga) |
+| Com 4 réplicas prontas desde o início, o p99 passou de 300 ms em 1 de 5 rodadas, e a mediana do p99 caiu de 351 ms para 234 ms | Comparado só com a série que começa em 2 réplicas no mesmo período, 14/12 e 15/12 | Que a diferença se repita: são cinco rodadas por série, e as faixas se sobrepõem | [4 réplicas desde o início](#cinco-rodadas-com-4-réplicas-desde-o-início) |
+| Com a liveness em `GET /metrics`, o pod saturado não reiniciou; com `GET /health`, reiniciou nas 3 rodadas | Dev, 1 réplica com limite de 1 CPU, 300 req/s por 300 s via `port-forward` | Que as falhas diminuam (com `/metrics`, de 14.430 a 39.070 entre rodadas) ou que a sonda perceba todas as threads presas | [Liveness na porta de métricas](#liveness-na-porta-de-métricas-em-2112) |
+
 ## Consumo medido
 
 Medido em 20/12/2026 (21:00 UTC) com todos os add-ons, dev e prod rodando, cluster ocioso, no Docker Desktop (WSL2), num notebook com Intel i5-11320H e 32 GB de RAM. O Docker Desktop recebe 8 vCPUs e 16 GB de memória: os 16 GB são o que o Docker recebe, não a RAM do notebook. O prod estava com 2 réplicas da API. Não inclui a memória da própria VM do WSL2.
@@ -29,6 +41,8 @@ Medido em 20/12/2026 (21:00 UTC) com todos os add-ons, dev e prod rodando, clust
 | node-exporter | 54 MiB | 3 pods do DaemonSet, de 17 a 19 cada |
 
 A diferença entre os containers e os pods é do próprio K3s (API server, etcd/kine, kubelet) e do cache de páginas. Os pods do Argo CD somaram cerca de 200 MiB logo depois de subir, em 14/12; em 20/12, ociosos, somavam 277 MiB. O chart não define limite de memória para nenhum deles.
+
+A medição por container contra requests e limites, numa janela de 72 horas, está em [Capacidade](capacidade.md).
 
 ## Rollout sob carga
 

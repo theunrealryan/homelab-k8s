@@ -1,6 +1,7 @@
 # homelab-k8s
 
 [![ci](https://github.com/theunrealryan/homelab-k8s/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/theunrealryan/homelab-k8s/actions/workflows/ci.yml)
+[![bootstrap](https://github.com/theunrealryan/homelab-k8s/actions/workflows/bootstrap.yml/badge.svg?branch=main)](https://github.com/theunrealryan/homelab-k8s/actions/workflows/bootstrap.yml?query=branch%3Amain)
 
 Homelab pessoal de Kubernetes. Ele roda a API de tarefas do [devops-api-flask](https://github.com/theunrealryan/devops-api-flask), que antes ficava em Docker Swarm, num cluster K3s criado com k3d. Dev e prod são namespaces do mesmo cluster, com Kustomize, Terraform, Argo CD, Prometheus, Loki e Grafana.
 
@@ -22,7 +23,7 @@ O devops-api-flask foi o sandbox que montei num estágio de DevOps (jun a nov/20
 | Prometheus, Loki e Grafana | Métricas, SLOs com burn rate, logs e alertas | `infra/terraform/main.tf`, `infra/terraform/alerting.tf` |
 | Backup | CronJob diário que prova o restore, e cópia cifrada com age | `k8s/base/`, `scripts/backup.sh`, `scripts/offsite-backup.sh` |
 
-Helm instala os componentes de terceiros e os charts locais, e Kustomize cuida da aplicação, com overlays de dev e prod sem template ([ADR 0001](docs/adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)). Por que a API, os manifests e o GitOps ficam no mesmo repositório: [ADR 0017](docs/adr/0017-repositorio-unico-para-app-e-gitops.md).
+Helm instala os componentes de terceiros e os charts locais, e Kustomize cuida da aplicação, com overlays de dev e prod sem template ([ADR 0001](docs/adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)). São deste repositório o código da API, a imagem do Postgres, os manifests, o Terraform, os charts da CA local e das políticas de imagem, o dashboard e os alertas próprios, os scripts de operação e os testes. Os outros componentes são ferramentas prontas, com a configuração daqui. Por que a API, os manifests e o GitOps ficam no mesmo repositório: [ADR 0017](docs/adr/0017-repositorio-unico-para-app-e-gitops.md).
 
 ## Fluxo de entrega
 
@@ -34,9 +35,19 @@ Helm instala os componentes de terceiros e os charts locais, e Kustomize cuida d
 - A promoção é um PR manual que fixa `tag@digest` nos overlays, testado no dev. Antes do sync, o `slo-gate.sh` e o `prod-preflight.sh` conferem o estado do prod, e o sync no Argo CD é manual, no SHA do merge.
 - No `tasks-prod`, a verificação de proveniência é aplicada na admissão pelo policy-controller, que nega a imagem sem o atestado do `ci.yml` na `main`.
 
-O job `from-scratch` do workflow `bootstrap` ainda não é check obrigatório: as regras da `main` exigem `app`, `manifests`, `terraform` e `e2e`. Detalhes em [Entrega](docs/entrega.md).
+O job `from-scratch` do workflow `bootstrap` sobe tudo num runner vazio quando a mudança toca o cluster, o Terraform, os manifests, os scripts ou os testes deles, e toda segunda-feira ([runs na `main`](https://github.com/theunrealryan/homelab-k8s/actions/workflows/bootstrap.yml?query=branch%3Amain); os de poucos segundos são de mudanças fora desses caminhos). Ele ainda não é check obrigatório: as regras da `main` exigem `app`, `manifests`, `terraform` e `e2e`. Detalhes em [Entrega](docs/entrega.md).
 
 O CI também testa o contrato da API com fuzz (Schemathesis contra o `openapi.yaml`), faz o upgrade da imagem promovida e derruba o Postgres sob carga a cada PR, e confere no `from-scratch` a recuperação do banco do dev a um ponto no tempo, com WAL arquivado. Os jobs estão em [Segurança e CI](docs/seguranca.md#ci).
+
+## O que quebrou e o que aprendi
+
+Medições feitas num notebook com Intel i5-11320H e 32 GB de RAM; o Docker Desktop recebe 8 vCPUs e 16 GB ([Consumo medido](docs/medicoes.md#consumo-medido)).
+
+- Sem `preStop`, 989 de 11.252 requisições falharam em três `rollout restart`. Com `preStop` e keep-alive do gunicorn ajustado, 0. Veja [Rollout sob carga](docs/medicoes.md#rollout-sob-carga).
+- O liveness de 2 s e 3 falhas matava pod só saturado: em uma de três rodadas a 300 req/s houve 6 restarts e 27% das respostas fora de 2xx. Com 5 s e 6 falhas, nenhuma rodada de 180 s reiniciou pod; uma rodada de 300 s, feita sem controle, teve 1 restart da sonda. Veja [HPA sob carga](docs/medicoes.md#hpa-sob-carga) e [a rodada de 300 s](docs/medicoes.md#uma-rodada-de-300-s-em-2012-sem-controle).
+- O ensaio de recuperação do zero restaurou o backup num segundo cluster em 552 s e achou três problemas de ordem, hoje corrigidos e testados no CI. Veja [Ensaio de recuperação do zero](docs/backup-dr.md#ensaio-de-recuperação-do-zero).
+- Depois de reiniciar o cluster, pods ficaram presos em `CreateContainerError`: em 3 ciclos, só um voltou sozinho (em 5 min 41 s) e os outros dois seguiam presos após 12 min. Veja [Problemas encontrados](docs/medicoes.md#problemas-encontrados).
+- Com a API do prod escalada a zero, o alerta de SLO ficou mudo: a métrica por service do Traefik não registrava o 503. Com a métrica de router, o alerta chegou em 4 min 24 s numa segunda queda. Veja [SLOs](docs/observabilidade.md#slos).
 
 ## Como subir
 
@@ -61,19 +72,9 @@ Se instalou a CA local no sistema (`homelab local CA`), remova-a:
 
 A instalação e a remoção no Chrome do Linux estão em [TLS](docs/entrega.md#tls).
 
-## O que quebrou e o que aprendi
-
-Medições feitas num notebook com Intel i5-11320H e 32 GB de RAM; o Docker Desktop recebe 8 vCPUs e 16 GB ([Consumo medido](docs/medicoes.md#consumo-medido)).
-
-- Sem `preStop`, 989 de 11.252 requisições falharam em três `rollout restart`. Com `preStop` e keep-alive do gunicorn ajustado, 0. Veja [Rollout sob carga](docs/medicoes.md#rollout-sob-carga).
-- O liveness de 2 s e 3 falhas matava pod só saturado: em uma de três rodadas a 300 req/s houve 6 restarts e 27% das respostas fora de 2xx. Com 5 s e 6 falhas, nenhuma rodada de 180 s reiniciou pod; uma rodada de 300 s, feita sem controle, teve 1 restart da sonda. Veja [HPA sob carga](docs/medicoes.md#hpa-sob-carga) e [a rodada de 300 s](docs/medicoes.md#uma-rodada-de-300-s-em-2012-sem-controle).
-- O ensaio de recuperação do zero restaurou o backup num segundo cluster em 552 s e achou três problemas de ordem, hoje corrigidos e testados no CI. Veja [Ensaio de recuperação do zero](docs/backup-dr.md#ensaio-de-recuperação-do-zero).
-- Depois de reiniciar o cluster, pods ficaram presos em `CreateContainerError`: em 3 ciclos, só um voltou sozinho (em 5 min 41 s) e os outros dois seguiam presos após 12 min. Veja [Problemas encontrados](docs/medicoes.md#problemas-encontrados).
-- Com a API do prod escalada a zero, o alerta de SLO ficou mudo: a métrica por service do Traefik não registrava o 503. Com a métrica de router, o alerta chegou em 4 min 24 s numa segunda queda. Veja [SLOs](docs/observabilidade.md#slos).
-
 ## Limites conhecidos
 
-- Os três nós do k3d são containers no mesmo host e no mesmo disco. Uma falha do notebook derruba tudo ([Escopo e limites](docs/arquitetura.md#escopo-e-limites)).
+- Os três nós do k3d são containers no mesmo host e no mesmo disco. Uma falha do notebook derruba tudo ([Escopo e limites](docs/arquitetura.md#escopo-e-limites)). Em 23/12/2026 ele foi desligado e o prod ficou 20 h 36 min fora: o [postmortem](docs/postmortems/2026-12-24-boot.md) conta a volta e o que ela quebrou.
 - O `local-path` não impõe o tamanho do PVC: o kubelet reporta cerca de 1 TB, então o `KubePersistentVolumeFillingUp` não dispara pelo crescimento do volume ([Escopo e limites](docs/arquitetura.md#escopo-e-limites)).
 - Os alertas caem num receiver que grava em log. Ninguém recebe mensagem ([Roteamento de alertas](docs/observabilidade.md#roteamento-de-alertas)).
 - A cópia cifrada do backup vai para uma pasta sincronizada pelo próprio notebook, e a chave do age só existe nele ([Cópia fora do cluster](docs/backup-dr.md#cópia-fora-do-cluster)).
@@ -89,10 +90,12 @@ Medições feitas num notebook com Intel i5-11320H e 32 GB de RAM; o Docker Desk
 | [Observabilidade](docs/observabilidade.md) | Métricas, logs, SLOs com burn rate e roteamento de alertas |
 | [Segurança e CI](docs/seguranca.md) | Controles de segurança e os jobs do CI |
 | [Medições](docs/medicoes.md) | Consumo, rollout e HPA sob carga, diferenças em relação ao Swarm e problemas encontrados |
+| [Capacidade](docs/capacidade.md) | Requests e limites contra uso de CPU e memória, por namespace e container, e o modelo de custo |
 | [API](docs/api.md) | Rotas, métricas e migrations |
 | [Bootstrap](docs/bootstrap.md) | Pré-requisitos com versões, o que o `bootstrap.sh` faz e o workflow `bootstrap` |
 | [Cluster kubeadm](docs/kubeadm.md) | Segundo cluster em duas VMs do VirtualBox, variáveis e manutenção |
 | [Runbooks](docs/runbooks/) | O que fazer em cada alerta: [backup](docs/runbooks/backup.md), [plataforma](docs/runbooks/platform.md) e [API de tarefas](docs/runbooks/tasks-api.md); e os passos para [recriar o cluster com os dados](docs/runbooks/recriar-cluster.md) |
+| [Postmortem de 24/12/2026](docs/postmortems/2026-12-24-boot.md) | O notebook desligado por uma noite: linha do tempo, cinco defeitos que a volta mostrou e a correção de cada um |
 | [ADRs](docs/adr/) | As 20 decisões de arquitetura e o motivo de cada uma |
 | [Diagramas](docs/img/src/README.md) | Como regenerar as duas imagens deste README |
 

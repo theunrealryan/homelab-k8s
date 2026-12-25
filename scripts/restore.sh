@@ -21,11 +21,24 @@ k exec -i postgres-0 -- pg_restore --list <"$file" >/dev/null || { echo "$file n
 
 k get secret postgres-api -o name >/dev/null || { echo "o Secret postgres-api não existe em $ns; sem ele o app-role.sh falharia depois do pg_restore. A API não foi parada" >&2; exit 1; }
 
-replicas="${REPLICAS:-$(k get deploy tasks-api -o jsonpath='{.spec.replicas}')}"
+current=$(k get deploy tasks-api -o jsonpath='{.spec.replicas}')
+replicas="${REPLICAS:-$current}"
 if ! [[ $replicas =~ ^[1-9][0-9]*$ ]]; then
   echo "réplicas da tasks-api em $ns: '$replicas'. Uma execução anterior pode ter morrido sem devolvê-las. Nada foi parado; rode de novo com REPLICAS=<n> (no prod, 2 é o mínimo do HPA)" >&2
   exit 1
 fi
+
+spec=$(k get deploy tasks-api -o jsonpath='{.spec.template.spec}')
+if ! refusal=$(printf '{"apiVersion":"v1","kind":"Pod","metadata":{"generateName":"restore-check-"},"spec":%s}' "$spec" | k create --dry-run=server -f - 2>&1) && [[ $refusal != *"is forbidden: exceeded quota"* ]]; then
+  echo "o cluster recusou um pod igual ao da tasks-api em $ns:" >&2
+  echo "$refusal" >&2
+  if [ "$current" != 0 ]; then
+    echo "ela não voltaria depois do restore. A API não foi parada" >&2
+    exit 1
+  fi
+  echo "a API já estava em zero, então o restore segue; ela só volta quando o cluster aceitar o pod" >&2
+fi
+
 safety="nenhum, por SKIP_SAFETY_DUMP=1"
 before=""
 explain_failure() {

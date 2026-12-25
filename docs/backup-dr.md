@@ -2,6 +2,35 @@
 
 [Voltar ao README](../README.md)
 
+## Se o notebook se perder
+
+Hoje a infraestrutura volta e as tarefas não. A cópia dos dumps está no OneDrive, mas a chave que os abre só existe no notebook. Com uma cópia da chave privada em outro lugar, as tarefas voltam também:
+
+| | Chave só no notebook (hoje) | Chave também fora dele |
+| --- | --- | --- |
+| Cluster, add-ons, manifests e imagens | Voltam com o `bootstrap.sh`, do repositório e dos registries públicos | Igual |
+| Tarefas do dev e do prod | Perdidas: os `.age` do OneDrive não abrem | Voltam do dump mais novo do OneDrive |
+| Dados perdidos | Todos | O que foi gravado depois desse dump: até 24 h 30 min, mais o envio do OneDrive, porque o dump sai às 21h e a cópia às 21h30. Vale igual para o dev: a [recuperação por WAL](#arquivamento-de-wal-e-recuperação-para-um-instante-dev) dele usa um arquivo que fica no mesmo disco |
+| Senhas, CA local, métricas e logs | O Terraform gera senhas e CA novas; o histórico do Prometheus e do Loki se perde | Igual |
+
+O caminho de volta numa máquina nova, com os [pré-requisitos](bootstrap.md#pré-requisitos), o age, a pasta do OneDrive sincronizada e a chave em `<CHAVE>`:
+
+1. Clonar o repositório e rodar `bash scripts/bootstrap.sh`.
+2. Decifrar o dump mais novo de cada namespace e restaurar. No prod o script pede o nome do namespace:
+
+   ```bash
+   age -d -i <CHAVE> -o dev.dump <PASTA_SINCRONIZADA>/tasks-dev/<ARQUIVO>.dump.age
+   age -d -i <CHAVE> -o prod.dump <PASTA_SINCRONIZADA>/tasks-prod/<ARQUIVO>.dump.age
+   bash scripts/restore.sh tasks-dev dev.dump
+   bash scripts/restore.sh tasks-prod prod.dump
+   rm dev.dump prod.dump
+   ```
+
+3. Extrair a CA nova e rodar o smoke nos dois namespaces, como no [passo 8 do runbook de recriação](runbooks/recriar-cluster.md#8-conferir-e-religar).
+4. Gerar a chave pública com `age-keygen -y`, refazer o wrapper local e criar a tarefa agendada ([Cópia fora do cluster](#cópia-fora-do-cluster)).
+
+O ensaio abaixo fez os passos 1 a 3 à mão, no próprio notebook, em 552 s, com as ferramentas, o clone e a chave já no lugar.
+
 ## Ensaio de recuperação do zero
 
 O ensaio veio antes do `bootstrap.sh`: seguiu à mão os passos do "Subir do zero" daquela época, que o script automatizou depois, num segundo cluster (`homelab-dr`, portas 9080, 9443 e 6551) ao lado do principal, a partir de um `git worktree` separado, com state do Terraform vazio e `-var kube_context=k3d-homelab-dr`. O nome, as portas e o contexto mudaram para os dois clusters rodarem juntos. O script fixa o contexto `k3d-homelab` e a porta 8443, e quem o roda sem mudança, num runner vazio, é o workflow `bootstrap`. Depois do prod no ar, os dumps mais recentes do OneDrive foram decifrados e restaurados com o `restore.sh` ([Cópia fora do cluster](#cópia-fora-do-cluster)).
@@ -30,8 +59,8 @@ O Terraform ocupa 347 dos 552 s. O dump do prod tinha 0 tarefas, então o restor
 
 | | Valor |
 | --- | --- |
-| Perda máxima de dados (RPO) | Meta de 24 h, quando as duas rodadas diárias acontecem: o CronJob às 21h e a cópia cifrada às 21h30, que só roda com o usuário logado e o Docker de pé. O cluster alerta quando o último dump tem mais de 26 h ([Backup agendado](#backup-agendado)). Fora do notebook, o alerta olha a idade do dump mais novo de cada namespace na pasta sincronizada e também dispara com 26 h ([Cópia fora do cluster](#cópia-fora-do-cluster)) |
-| Perda máxima no dev para erro lógico ou perda do volume de dados | 61 s (`archive_timeout` de 60 s mais o tempo de gravar o segmento), numa janela de 24 a 48 h ([Arquivamento de WAL](#arquivamento-de-wal-e-recuperação-para-um-instante-dev)). Vale enquanto o arquivo sobrevive: ele fica no mesmo disco do notebook, e a perda da máquina continua com RPO de 24 h |
+| Perda máxima de dados (RPO) | Meta de 24 h, quando as duas rodadas diárias acontecem: o CronJob às 21h e a cópia cifrada às 21h30, que só roda com o usuário logado e o Docker de pé. O cluster alerta quando o último dump tem mais de 26 h ([Backup agendado](#backup-agendado)). Fora do notebook, o alerta olha a idade do dump mais novo de cada namespace na pasta sincronizada e também dispara com 26 h ([Cópia fora do cluster](#cópia-fora-do-cluster)). Se a máquina se perder, a meta só vale com a chave do age guardada fora dela |
+| Perda máxima no dev para erro lógico ou perda do volume de dados | 61 s (`archive_timeout` de 60 s mais o tempo de gravar o segmento), numa janela de 24 a 48 h ([Arquivamento de WAL](#arquivamento-de-wal-e-recuperação-para-um-instante-dev)). Vale enquanto o arquivo sobrevive: ele fica no mesmo disco do notebook, e a perda da máquina cai no caso de [Se o notebook se perder](#se-o-notebook-se-perder) |
 | Tempo medido para reconstruir tudo com restore | 552 s no ensaio manual, com os passos acima. No workflow `bootstrap`, o job `from-scratch` levou de 220 s a 339 s (mediana de 272 s) em 51 runs de PR com sucesso, de 58 em que o job rodou (14/12 a 20/12/2026, corte às 20:55 UTC), com backup e restore no dev em vez dos dumps do OneDrive |
 
 ## Backup e restore
@@ -112,7 +141,7 @@ Crescimento do arquivo no pior caso, com a base de 47 MiB, 22,7 MiB por dia de s
 
 Se o volume de dados se perde, o banco novo tem outro `system_identifier` e o arquivo do antigo continua no PVC do arquivo: o `walctl.sh` não apaga nem conta no orçamento o diretório de outro identificador, e `SYSID=<id> pitr-restore.sh <namespace> latest` recupera dele. No job `from-scratch`, o passo que apaga o volume do dev recuperou do arquivo antigo as mesmas tarefas que o banco tinha antes de o volume ser apagado (resultado e tempo no [ADR 0020](adr/0020-arquivamento-de-wal-e-pitr-no-dev.md)).
 
-O arquivo fica no mesmo disco do notebook. Ele reduz a perda por erro lógico e por perda do volume de dados; a perda da máquina continua coberta só pelo dump diário e pela cópia fora do cluster.
+O arquivo fica no mesmo disco do notebook. Ele reduz a perda por erro lógico e por perda do volume de dados; a perda da máquina depende do dump diário, da cópia fora do cluster e de uma chave do age guardada fora dele ([Se o notebook se perder](#se-o-notebook-se-perder)).
 
 ### Cópia fora do cluster
 
