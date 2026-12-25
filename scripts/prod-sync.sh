@@ -71,7 +71,7 @@ warn_stuck_postgres() {
   fi
   stuck=$((stuck + 1))
   if [ "$stuck" -eq 3 ]; then
-    echo "o postgres-0 quebrado continua na revisão anterior do StatefulSet, e o Kubernetes não o troca sozinho; em outro terminal, rode:"
+    echo "o postgres-0 quebrado ainda é da revisão que falhou, e o StatefulSet não o troca sozinho; em outro terminal, rode:"
     echo "  kubectl delete pod postgres-0 -n tasks-prod --context $ctx"
   fi
 }
