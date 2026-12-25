@@ -22,6 +22,7 @@ log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*" | tee -a "$dest/offsite-backup.
 trap 'log "erro na linha $LINENO"' ERR
 
 test -s "$recipients"
+fingerprint=$(tr -d '\r' <"$recipients" | grep -Ev '^(#|$)' | sort | sha256sum | cut -d' ' -f1)
 
 hostpath() {
   if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi
@@ -43,25 +44,58 @@ prune() {
   }
 }
 
+check_recipient() {
+  local file="$dest/$1/recipient.sha256" saved
+  rekey=0
+  if [ ! -e "$file" ]; then
+    log "sem impressão da chave em $1: as cópias que já estão lá contam como cifradas para a chave atual"
+    echo "$fingerprint" >"$file"
+    return
+  fi
+  saved=$(cat "$file") || return 1
+  if [ "$saved" = "$fingerprint" ]; then return 0; fi
+  rekey=1
+  log "a chave age mudou: cifrando de novo em $1 o que ainda existe na origem"
+  echo pendente >"$file"
+}
+
+finish_rekey() {
+  local left
+  if [ "$rekey" -eq 0 ]; then return 0; fi
+  left=$(find "$dest/$1" -maxdepth 1 -type f -name '*.age' ! -empty -printf '%f\n' | grep -cvxF "$2" || true)
+  if [ "$left" -gt 0 ]; then
+    log "$1: $left cópia(s) fora da origem só abrem com a chave antiga; guarde a chave privada dela"
+  fi
+  echo "$fingerprint" >"$dest/$1/recipient.sha256"
+}
+
 copied=0
 failed=0
 
 backup_state() {
-  local sum target
+  local sum last_sum="" last_name=""
   if [ -z "$state" ]; then
     log "cópia do state desativada (TF_STATE vazio)"
     return 0
   fi
   [ -s "$state" ] || { log "state do Terraform ausente ou vazio: $state (TF_STATE= vazio desativa a cópia)"; return 1; }
   mkdir -p "$dest/terraform" || return 1
+  check_recipient terraform || return 1
   sum=$(sha256sum "$state" | cut -d' ' -f1) || return 1
-  if [ "$sum" != "$(cat "$dest/terraform/last.sha256" 2>/dev/null || true)" ]; then
-    target="$dest/terraform/terraform-$(date -u +%Y%m%dT%H%M%SZ).tfstate.age"
-    encrypt "$state" "$target" || return 1
-    echo "$sum" >"$dest/terraform/last.sha256" || return 1
-    copied=$((copied + 1))
-    echo "terraform/$(basename "$target")"
+  read -r last_sum last_name 2>/dev/null <"$dest/terraform/last.sha256" || true
+  if [ -z "$last_name" ]; then
+    last_name=$(find "$dest/terraform" -maxdepth 1 -type f -name 'terraform-*.tfstate.age' -printf '%f\n' | sort | tail -n 1)
   fi
+  if [ "$sum" != "$last_sum" ] || [ -z "$last_name" ]; then
+    last_name="terraform-$(date -u +%Y%m%dT%H%M%SZ).tfstate.age"
+  fi
+  if [ "$rekey" -eq 1 ] || [ ! -s "$dest/terraform/$last_name" ]; then
+    encrypt "$state" "$dest/terraform/$last_name" || return 1
+    copied=$((copied + 1))
+    echo "terraform/$last_name"
+  fi
+  echo "$sum $last_name" >"$dest/terraform/last.sha256" || return 1
+  finish_rekey terraform "$last_name" || return 1
   prune "$dest/terraform" 'terraform-*.tfstate.age'
 }
 
@@ -100,10 +134,11 @@ copy_dump() {
 copy_namespace() {
   local ns=$1 f target bad=0
   mkdir -p "$dest/$ns" || return 1
+  check_recipient "$ns" || return 1
 
   for f in $dumps; do
     target="$dest/$ns/$f.age"
-    [ -e "$target" ] && continue
+    if [ "$rekey" -eq 0 ] && [ -s "$target" ]; then continue; fi
     if ! copy_dump "$f" "$target"; then
       log "falha ao copiar $ns/$f"
       bad=1
@@ -113,6 +148,7 @@ copy_namespace() {
     echo "$ns/$f.age"
   done
   prune "$dest/$ns" 'tasks-*.dump.age' || { log "falha ao apagar cópias antigas de $ns"; bad=1; }
+  if [ "$bad" -eq 0 ]; then finish_rekey "$ns" "${dumps//.dump/.dump.age}" || bad=1; fi
   [ "$bad" -eq 0 ]
 }
 
@@ -153,7 +189,7 @@ done
 
 newest_dump_time() {
   local name
-  name=$(find "$dest/$1" -maxdepth 1 -type f -printf '%f\n' | grep -E "$dump_re\.age\$" | sort -r | head -n 1 || true)
+  name=$(find "$dest/$1" -maxdepth 1 -type f ! -empty -printf '%f\n' | grep -E "$dump_re\.age\$" | sort -r | head -n 1 || true)
   if [ -z "$name" ]; then
     echo 0
     return
