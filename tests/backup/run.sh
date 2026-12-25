@@ -472,7 +472,7 @@ case "$*" in
     ;;
   *to_regclass*) if gone; then exit 1; fi; cat "$STUB_OID" ;;
   *psql*) echo 3 ;;
-  *"get deploy tasks-api"*) printf 2 ;;
+  *"get deploy tasks-api"*) printf '%s' "${STUB_REPLICAS:-2}" ;;
 esac
 exit 0
 EOF
@@ -518,6 +518,12 @@ verdict "pod recusado pelo cluster: mostra o motivo" "1 1" "$(said 'A API não f
 
 run_safe_restore STUB_ADMISSION='pods "restore-check-x" is forbidden: exceeded quota: dev-ceiling'
 verdict "cota cheia não impede o restore, porque a API libera a dela ao parar" 0 "$rc"
+
+run_safe_restore STUB_ADMISSION='pods "restore-check-x" is forbidden: violates PodSecurity "restricted:latest"'
+verdict "pod recusado pelo Pod Security: falha sem parar a API" "1 0" "$rc $(called ' scale ')"
+
+run_safe_restore STUB_REPLICAS=0 REPLICAS=2 STUB_ADMISSION='admission webhook "policy.sigstore.dev" denied the request'
+verdict "API já em zero e pod recusado: avisa e restaura" "0 1 1" "$rc $(said 'já estava em zero') $(called 'pg_restore -U postgres')"
 
 run_safe_restore STUB_DUMP=fail
 verdict "sem dump de segurança o restore falha" 1 "$rc"
