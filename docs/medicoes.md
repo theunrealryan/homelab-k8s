@@ -46,7 +46,7 @@ A medição por container contra requests e limites, numa janela de 72 horas, es
 
 ## Rollout sob carga
 
-`loadtest/rollout.js`: k6 rodando nativo no host (fora do Docker), 50 req/s constantes em `GET /tasks` por 75 s, com um `kubectl rollout restart` no meio de cada rodada, 1 réplica no dev.
+k6 rodando nativo no host (fora do Docker), 50 req/s constantes em `GET /tasks` por 75 s, com um `kubectl rollout restart` no meio de cada rodada, 1 réplica no dev. O script dessas rodadas saiu do repositório: hoje o `tests/resilience/rollout.sh` troca a imagem sob carga em todo e2e e falha com qualquer resposta fora de 2xx ([Upgrade e queda do banco no e2e](#upgrade-e-queda-do-banco-no-e2e)).
 
 | Configuração da API | Rodadas | Requisições | Respostas fora de 2xx |
 | --- | --- | --- | --- |
@@ -57,7 +57,7 @@ O k6 não descartou nenhuma iteração em nenhuma rodada. As rodadas foram regis
 
 O total de 11.252 é o mesmo nas duas configurações e fica 2 acima de 3 × 50 × 75 = 11.250. O executor `constant-arrival-rate` conta `taxa × duração + 1`: três rodadas de 75 s contra o dev, sem restart, deram 3.751 cada em 20/12, ou 11.253 no total, uma a mais que as 11.252 de 07/12. Sem a saída bruta de 07/12, não há como saber qual rodada teve 3.750.
 
-As rodadas desta seção e as de [HPA sob carga](#hpa-sob-carga) foram por HTTP na porta 8080, antes do TLS. Hoje os scripts vão por padrão para `https://<host>:8443`, com o host apontado para `127.0.0.1` pelo próprio k6 e sem verificar o certificado da CA local; `BASE` e `HOST` mudam o destino. Conferido com 10 s de cada um: `rollout.js` no dev, 500 de 500 respostas 2xx; `hpa.js` no prod, 3.301 requisições, nenhuma fora de 2xx.
+As rodadas desta seção e as de [HPA sob carga](#hpa-sob-carga) foram por HTTP na porta 8080, antes do TLS. Hoje o `loadtest/hpa.js` vai por padrão para `https://<host>:8443`, com o host apontado para `127.0.0.1` pelo próprio k6 e sem verificar o certificado da CA local; `BASE` e `HOST` mudam o destino. Conferido com 10 s no prod: 3.301 requisições, nenhuma fora de 2xx.
 
 ## Upgrade e queda do banco no e2e
 
