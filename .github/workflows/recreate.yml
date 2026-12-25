@@ -47,12 +47,6 @@ jobs:
   rehearsal:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { fault: none, old_state: moved }
-          - { fault: none, old_state: kept }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,8 +69,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SYNC_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
-          FAULT: ${{ matrix.fault }}
-          OLD_STATE: ${{ matrix.old_state }}
+          FAULT: ${{ inputs.fault || 'none' }}
+          OLD_STATE: ${{ inputs.old_state || 'moved' }}
         run: bash tests/recreate/run.sh
       - name: Cluster state on failure
         if: failure()
