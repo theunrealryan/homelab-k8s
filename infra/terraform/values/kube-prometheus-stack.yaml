@@ -254,6 +254,16 @@ additionalPrometheusRulesMap:
             annotations:
               summary: "Prometheus sem a idade dos dumps fora do notebook; o OffsiteBackupTooOld não consegue disparar"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#offsitebackupmetricabsent"
+      - name: kube-state-metrics
+        rules:
+          - alert: KubeStateMetricsDown
+            expr: absent(up{job="kube-state-metrics"} == 1)
+            for: 5m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Prometheus sem coletar o kube-state-metrics; os alertas de réplicas, de backup e do webhook de imagem não conseguem disparar"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#kubestatemetricsdown"
       - name: admission
         rules:
           - alert: NamespaceAdmissionLabelMissing
