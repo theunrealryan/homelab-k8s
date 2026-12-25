@@ -247,12 +247,14 @@ additionalPrometheusRulesMap:
               summary: "O dump mais novo de {{ $labels.source_namespace }} fora do notebook tem mais de 26 h"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#offsitebackuptooold"
           - alert: OffsiteBackupMetricAbsent
-            expr: absent(homelab_offsite_backup_newest_dump_timestamp_seconds)
+            expr: |
+              absent(homelab_offsite_backup_newest_dump_timestamp_seconds{source_namespace="tasks-dev"})
+              or absent(homelab_offsite_backup_newest_dump_timestamp_seconds{source_namespace="tasks-prod"})
             for: 1h
             labels:
               severity: warning
             annotations:
-              summary: "Prometheus sem a idade dos dumps fora do notebook; o OffsiteBackupTooOld não consegue disparar"
+              summary: "Prometheus sem a idade do dump de {{ $labels.source_namespace }} fora do notebook; o OffsiteBackupTooOld não consegue disparar para ele"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#offsitebackupmetricabsent"
       - name: kube-state-metrics
         rules:
