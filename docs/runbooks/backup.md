@@ -139,8 +139,8 @@ O `--clean` só apaga o que está no dump: se uma migração posterior a ele cri
 | --- | --- | --- |
 | `o dump do estado atual falhou; o restore não começou` | O `pg_dump` não terminou; a API voltou e o banco não mudou | Ver o erro logo acima. Se o banco está quebrado e não aceita dump, `SKIP_SAFETY_DUMP=1 bash scripts/restore.sh <NS> <ARQUIVO.dump>` restaura sem guardar o estado atual, que se perde |
 | `a transação foi desfeita e o banco ficou como antes` | O `pg_restore` falhou. A sessão dele terminou e a tabela `tasks` tem o mesmo OID de antes | Corrigir o erro mostrado e repetir |
-| `a transação foi confirmada: o banco tem os dados do dump, apesar do erro` | A conexão caiu depois de o dump chegar ao pod, e o `pg_restore` foi até o fim. O script já rodou o `app-role.sh` | Conferir a contagem de tarefas. O script sai com erro mesmo assim |
-| `não foi possível saber se o banco ficou com os dados antigos ou com os do dump` | O `postgres-0` não respondeu, ou a sessão do `pg_restore` seguiu aberta, durante as 60 tentativas | Rodar no `postgres-0` as duas consultas que a mensagem mostra. Se o OID mudou, rodar `bash scripts/app-role.sh <NS>`, senão a API fica sem permissão nas tabelas |
+| `a transação foi confirmada: o banco tem os dados do dump, apesar do erro` | A conexão caiu ou o script foi interrompido (Ctrl-C) depois de o dump chegar ao pod, e o `pg_restore` foi até o fim. O script já rodou o `app-role.sh` | Conferir a contagem de tarefas. O script sai com erro mesmo assim |
+| `não foi possível saber se o banco ficou com os dados antigos ou com os do dump` | O `postgres-0` não respondeu, a sessão do `pg_restore` seguiu aberta por 2 min, ou a tabela `tasks` não existia antes nem depois | Rodar no `postgres-0` as duas consultas que a mensagem mostra. Se o OID mudou, rodar `bash scripts/app-role.sh <NS>`, senão a API fica sem permissão nas tabelas |
 
 ## Recuperar o dev para um instante (PITR)
 
@@ -205,7 +205,7 @@ Erros do `pitr-restore.sh`:
 | --- | --- | --- |
 | `nenhuma base verificada em /wal-archive/<ID> termina antes de <instante>`, seguida de `identificadores no arquivo` | O instante é anterior à base mais antiga guardada (2 bases, uma a cada 24 h), ou o diretório do banco em uso não é o que tem os dados (volume recriado) | Escolher um identificador da lista e repetir com `SYSID=<ID>`; se nenhum serve, usar um dump de `postgres-backups` |
 | `recovery ended before configured recovery target was reached` | Nenhum commit arquivado depois do instante, ou um segmento anterior a ele falta no arquivo | Passo 2 e repetir. Se continuar, rodar com `latest`, que mostra o segmento que falta |
-| `lacuna no arquivo: o segmento <X> falta ou está corrompido` | Com `latest`, a recuperação parou antes do último segmento que havia no arquivo | Pedir um instante anterior ao último commit que a mensagem mostra. Esse commit e o que veio depois da lacuna só voltam por um dump |
+| `lacuna no arquivo: o segmento <X> falta ou está corrompido` | Com `latest`, a recuperação parou antes do último segmento que havia no arquivo | Para ficar com o que vem antes da lacuna, repetir com `ALLOW_GAP=1 bash scripts/pitr-restore.sh <NS> latest`, que mostra um `AVISO` com o segmento que falta e o último commit recuperado. O que veio depois só volta por um dump |
 | `<ARQUIVO> já existe e pode ser de outra recuperação` | O arquivo de `DUMP=` é de uma execução anterior | Escolher outro nome |
 | `o pod postgres-pitr já existe` | Execução anterior interrompida ou `KEEP=1` | `kubectl delete pod postgres-pitr -n tasks-dev --context k3d-homelab` |
 

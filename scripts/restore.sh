@@ -13,7 +13,7 @@ if [ "$ns" != "tasks-dev" ] && [ "${CONFIRM:-}" != "$ns" ]; then
 fi
 
 k() { kubectl --context "$ctx" -n "$ns" "$@"; }
-sql() { timeout 20 kubectl --context "$ctx" -n "$ns" exec postgres-0 -- psql -X -U postgres -d tasks -tAc "$1"; }
+sql() { timeout -k 2 10 kubectl --context "$ctx" -n "$ns" exec postgres-0 -- psql -X -U postgres -d tasks -tAc "$1"; }
 sessions="select count(*) from pg_stat_activity where datname = 'tasks' and application_name = 'pg_restore'"
 tasks_oid="select coalesce(to_regclass('public.tasks')::oid, 0)"
 
@@ -29,15 +29,15 @@ fi
 safety="nenhum, por SKIP_SAFETY_DUMP=1"
 before=""
 explain_failure() {
-  local after=""
-  echo "o pg_restore falhou ou perdeu a conexão; conferindo no banco se a transação foi até o fim" >&2
-  for _ in $(seq 1 60); do
+  local after="" deadline=$(($(date +%s) + 120))
+  echo "o restore falhou ou foi interrompido; conferindo no banco, por até 2 min, se a transação foi até o fim. Ctrl-C não interrompe esta parte, para a API voltar no fim" >&2
+  while [ "$(date +%s)" -lt "$deadline" ]; do
     if [ "$(sql "$sessions" 2>/dev/null)" = 0 ] && after=$(sql "$tasks_oid" 2>/dev/null); then break; fi
     after=""
     sleep 2
   done
-  if [ -z "$before" ] || [ -z "$after" ]; then
-    echo "não foi possível saber se o banco ficou com os dados antigos ou com os do dump. Quando o postgres-0 responder, rode nele:" >&2
+  if [ -z "$before" ] || [ -z "$after" ] || [ "$before$after" = 00 ]; then
+    echo "não foi possível saber se o banco ficou com os dados antigos ou com os do dump. Rode no postgres-0, quando ele responder:" >&2
     echo "  $sessions;  (0: o pg_restore terminou)" >&2
     echo "  $tasks_oid;  (${before:-valor não lido} antes do restore; outro valor: o dump foi aplicado, e falta rodar bash scripts/app-role.sh $ns $ctx)" >&2
   elif [ "$after" = "$before" ]; then
@@ -50,6 +50,7 @@ explain_failure() {
 }
 bring_back() {
   status=$?
+  trap '' INT TERM HUP
   if [ "$status" -ne 0 ] && [ -n "${restoring:-}" ]; then
     explain_failure
   fi
@@ -58,6 +59,9 @@ bring_back() {
   echo "tasks-api de volta com $replicas réplica(s)"
 }
 trap bring_back EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 k scale deploy/tasks-api --replicas=0 >/dev/null
 if ! k wait --for=delete pod -l app.kubernetes.io/name=tasks-api --timeout=90s >/dev/null; then
@@ -80,6 +84,6 @@ before=$(sql "$tasks_oid") || before=""
 
 restoring=1
 k exec -i postgres-0 -- pg_restore -U postgres -d tasks --clean --if-exists --single-transaction --no-acl <"$file"
+APP_ROLE_WAIT_TRIES=5 bash "$(dirname "$0")/app-role.sh" "$ns" "$ctx" || { restoring=; echo "restore concluído, mas o app-role.sh falhou; a API volta sem permissões. Rode: bash scripts/app-role.sh $ns $ctx" >&2; exit 1; }
 restoring=
-APP_ROLE_WAIT_TRIES=5 bash "$(dirname "$0")/app-role.sh" "$ns" "$ctx" || { echo "restore concluído, mas o app-role.sh falhou; a API volta sem permissões. Rode: bash scripts/app-role.sh $ns $ctx" >&2; exit 1; }
 k exec postgres-0 -- psql -U postgres -d tasks -tAc "select count(*) from tasks"

@@ -252,12 +252,22 @@ done
 rs="$work/restore-safety"
 mkdir -p "$rs/bin" "$rs/scripts"
 cp "$repo/scripts/restore.sh" "$repo/scripts/backup.sh" "$repo/scripts/pitr-restore.sh" "$rs/scripts/"
-printf '#!/usr/bin/env bash\necho app-role >>"$STUB_LOG"\n' >"$rs/scripts/app-role.sh"
+cat >"$rs/scripts/app-role.sh" <<'EOF'
+#!/usr/bin/env bash
+echo app-role >>"$STUB_LOG"
+if [ "${STUB_SIGNAL_AT:-}" = app-role ] && [ "$(grep -c '^app-role' "$STUB_LOG")" -eq 1 ]; then kill -s "$STUB_SIGNAL" "$PPID"; fi
+EOF
 cat >"$rs/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 echo "kubectl $*" >>"$STUB_LOG"
+interrupt() {
+  if [ "${STUB_SIGNAL_AT:-}" = "$1" ]; then kill -s "$STUB_SIGNAL" "$(cat "$STUB_OID.pid")"; fi
+}
 gone() { [ "${STUB_RESTORE:-}" = pod-gone ] && grep -q 'pg_restore -U postgres' "$STUB_LOG"; }
 case "$*" in
+  *"scale deploy/tasks-api --replicas=0"*) echo "$PPID" >"$STUB_OID.pid" ;;
+  *"apply "*) cat >"$STUB_OID.yaml" ;;
+  *"cat /tmp/gap"*) echo "${STUB_GAP:-}" ;;
   *statefulset*volumes*) echo wal-scripts ;;
   *statefulset*.image*) echo image ;;
   *"statefulset postgres"*) echo "postgres wal-archiver" ;;
@@ -269,6 +279,7 @@ case "$*" in
   *"pg_restore --list"*) cat >/dev/null ;;
   *"pg_restore -U postgres"*)
     cat >/dev/null
+    interrupt restore
     case "${STUB_RESTORE:-ok}" in
       ok) echo 200 >"$STUB_OID" ;;
       committed) echo 200 >"$STUB_OID"; exit 137 ;;
@@ -277,8 +288,10 @@ case "$*" in
     ;;
   *pg_stat_activity*)
     if gone; then exit 1; fi
+    interrupt check
     case "${STUB_RESTORE:-ok}" in
       hung) echo 1 ;;
+      mute) echo "sleep da consulta" >>"$STUB_LOG"; exit 124 ;;
       commits-later)
         if [ "$(grep -c pg_stat_activity "$STUB_LOG")" -le 2 ]; then echo 1; else echo 200 >"$STUB_OID"; echo 0; fi
         ;;
@@ -299,7 +312,7 @@ run_safe_restore() {
   rm -rf "$rs/dumps"
   mkdir -p "$rs/dumps"
   for n in $(seq 10 40); do echo "dump $n" >"$rs/dumps/tasks-dev-202601$n-210000.dump"; done
-  echo 100 >"$rs/oid"
+  echo "${start_oid:-100}" >"$rs/oid"
   env -u REPLICAS -u SKIP_SAFETY_DUMP "$@" PATH="$rs/bin:$work/bin:$PATH" STUB_OID="$rs/oid" BACKUP_DIR="$rs/dumps" \
     bash "$rs/scripts/restore.sh" tasks-dev "$rs/dumps/tasks-dev-20260110-210000.dump" ctx >"$rs/out.txt" 2>&1 || rc=$?
 }
@@ -358,10 +371,31 @@ for how in hung pod-gone; do
   verdict "estado desconhecido, $how: a API volta" 1 "$(called 'scale deploy/tasks-api --replicas=2')"
 done
 
+run_safe_restore STUB_RESTORE=mute
+verdict "Postgres mudo: a conferência para em até 150 s" 1 "$([ $((15 * $(called '^sleep '))) -le 150 ] && echo 1 || echo 0)"
+verdict "Postgres mudo: diz que não sabe e a API volta" "1 1" "$(said 'não foi possível saber') $(called 'scale deploy/tasks-api --replicas=2')"
+
+start_oid=0
+run_safe_restore STUB_RESTORE=rolled-back
+start_oid=
+verdict "sem a tabela tasks antes e depois: não afirma nada sobre a transação" "0 1" "$(said 'foi (desfeita|confirmada)') $(said 'não foi possível saber')"
+
+for signal in INT:130 TERM:143 HUP:129; do
+  run_safe_restore STUB_SIGNAL_AT=restore STUB_SIGNAL="${signal%:*}" STUB_RESTORE=ok
+  verdict "${signal%:*} durante o pg_restore que confirma: código de saída" "${signal#*:}" "$rc"
+  verdict "${signal%:*} durante o pg_restore que confirma: avisa, repõe as permissões e devolve a API" "1 1" "$(said 'foi confirmada') $(in_order 'pg_restore -U postgres' '^app-role' 'scale .*--replicas=2')"
+
+  run_safe_restore STUB_SIGNAL_AT=check STUB_SIGNAL="${signal%:*}" STUB_RESTORE=commits-later
+  verdict "${signal%:*} durante a conferência: termina a conferência e devolve a API" "1 1" "$(said 'foi confirmada') $(called 'scale deploy/tasks-api --replicas=2')"
+
+  run_safe_restore STUB_SIGNAL_AT=app-role STUB_SIGNAL="${signal%:*}"
+  verdict "${signal%:*} durante o app-role.sh: repõe as permissões antes de devolver a API" "2 1 1" "$(called '^app-role') $(said 'foi confirmada') $(called 'scale deploy/tasks-api --replicas=2')"
+done
+
 run_pitr() {
   : >"$log"
   rc=0
-  env -u KEEP -u SYSID "$@" PATH="$rs/bin:$work/bin:$PATH" bash "$rs/scripts/pitr-restore.sh" tasks-dev latest ctx >"$rs/out.txt" 2>&1 || rc=$?
+  env -u KEEP -u SYSID -u ALLOW_GAP "$@" PATH="$rs/bin:$work/bin:$PATH" STUB_OID="$rs/oid" bash "$rs/scripts/pitr-restore.sh" tasks-dev latest ctx >"$rs/out.txt" 2>&1 || rc=$?
 }
 pitr_files() { find "$rs" -maxdepth 1 -name 'pitr.dump*' | wc -l | tr -d ' '; }
 
@@ -380,6 +414,11 @@ rm -f "$rs/pitr.dump"
 run_pitr DUMP="$rs/pitr.dump"
 verdict "pitr-restore.sh grava o DUMP e termina com 0" "0 novo" "$rc $(cat "$rs/pitr.dump" 2>/dev/null || true)"
 verdict "pitr-restore.sh não deixa o parcial" 1 "$(pitr_files)"
+allow_gap() { grep -A1 'name: ALLOW_GAP' "$rs/oid.yaml" | grep -c 'value: "1"' || true; }
+verdict "pitr-restore.sh não aceita lacuna por padrão" 0 "$(allow_gap)"
+
+run_pitr ALLOW_GAP=1 STUB_GAP="AVISO: lacuna no arquivo"
+verdict "ALLOW_GAP=1 chega ao pod e o aviso aparece" "0 1 1" "$rc $(allow_gap) $(said 'AVISO: lacuna no arquivo')"
 
 if [ "$fails" -ne 0 ]; then
   echo "$fails verificação(ões) falharam" >&2
