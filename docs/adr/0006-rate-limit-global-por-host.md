@@ -28,4 +28,4 @@ O load balancer do k3d repassa a conexão em L4 (nginx stream) e o Traefik não 
 - O estado fica em memória numa réplica do Traefik. Com mais réplicas, cada uma teria o próprio balde; o compartilhamento exigiria o Redis que o middleware suporta.
 - Um limite por cliente exige um load balancer que preserve o IP do cliente até o Traefik.
 
-Reversão: tirar `api-ratelimit.yaml` da `k8s/base/kustomization.yaml` e a anotação `router.middlewares` dos overlays, ou trocar o `sourceCriterion` por um critério de IP quando o load balancer preservar o IP do cliente.
+Reversão: tirar `api-ratelimit.yaml` da `k8s/base/kustomization.yaml` e o nome dele da anotação `router.middlewares` dos overlays, ou trocar o `sourceCriterion` por um critério de IP quando o load balancer preservar o IP do cliente.

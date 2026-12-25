@@ -190,7 +190,7 @@ jobs:
         run: bash tests/backup/run.sh
       - name: The WAL archiver keeps other clusters' archives, counts only its own against the budget and never drops a base before the new one is verified
         run: bash tests/pitr/walctl.sh
-      - name: The weekly K3s check warns on a newer patch and fails when it cannot read the release channel
+      - name: The weekly K3s check warns on a newer patch or a minor at the end of its support and fails when it cannot read the release channel
         run: bash tests/k3s-patch/run.sh
       - name: Render and validate overlays
         run: |
@@ -201,11 +201,21 @@ jobs:
             exit 1
           fi
           echo "schemas of Kubernetes $minor"
+          fetch_schemas() {
+            local dir="$RUNNER_TEMP/$1" repo="$2" ref="$3"
+            git init -q "$dir"
+            git -C "$dir" remote add origin "https://github.com/$repo"
+            git -C "$dir" sparse-checkout set "${@:4}"
+            git -C "$dir" fetch -q --depth 1 --filter=blob:none origin "$ref"
+            git -C "$dir" checkout -q FETCH_HEAD
+          }
+          fetch_schemas k8s-schemas yannh/kubernetes-json-schema "$K8S_SCHEMAS_REF" "v$minor.0-standalone-strict"
+          fetch_schemas crds-catalog datreeio/CRDs-catalog "$CRDS_CATALOG_REF" cert-manager.io monitoring.coreos.com traefik.io
           for env in dev prod; do
             kubectl kustomize "k8s/overlays/$env" | kubeconform -strict -summary \
               -kubernetes-version "$minor.0" \
-              -schema-location "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/${K8S_SCHEMAS_REF}/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json" \
-              -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/${CRDS_CATALOG_REF}/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+              -schema-location "$RUNNER_TEMP/k8s-schemas/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json" \
+              -schema-location "$RUNNER_TEMP/crds-catalog/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
           done
       - name: Trivy finds no HIGH or CRITICAL misconfiguration in the overlays, the Terraform or the Dockerfile
         run: |
@@ -262,8 +272,12 @@ jobs:
           test "$(docker exec pg-check id -u)" -eq 999
           test "$(docker exec pg-check psql -h 127.0.0.1 -U postgres -tAc 'select 1')" = 1
           if docker exec -u 0 pg-check sh -c 'command -v gosu || test -e /etc/ssl/private/ssl-cert-snakeoil.key'; then exit 1; fi
+      - name: The proof made before deleting the cluster refuses a wrong key, a broken or missing copy and an unreachable API
+        run: bash tests/backup/verify.sh postgres-check
       - name: A write made right after a Postgres restart is archived within the recovery point
         run: bash tests/pitr/restart-rpo.sh postgres-check
+      - name: Postgres and the WAL archiver stop on their own during the first base backup
+        run: bash tests/pitr/stop-in-time.sh postgres-check
 
   admission-changes:
     runs-on: ubuntu-latest
@@ -343,6 +357,28 @@ jobs:
           fi
           printf '%s\n' "$out" | tail -n 3
           printf '%s\n' "$out" | grep -q 'no valid bundles exist in registry'
+      - name: Each policy is tied to this repository's CI on main
+        run: |
+          tester="$RUNNER_TEMP/tester/tester-linux-amd64"
+          policies="$RUNNER_TEMP/policies"
+          rendered=$(kubectl kustomize k8s/overlays/prod)
+          want="[{\"issuer\":\"https://token.actions.githubusercontent.com\",\"subject\":\"https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main\"}]"
+          for name in tasks-api postgres; do
+            got=$(yq -o=json -I=0 '[.spec.authorities[].keyless.identities[]]' "$policies/$name.yaml")
+            if [ "$got" != "$want" ]; then
+              echo "$name-provenance accepts $got, expected $want" >&2
+              exit 1
+            fi
+            image=$(printf '%s\n' "$rendered" | grep -oE "ghcr\.io/$GITHUB_REPOSITORY/$name:[^ ]+@sha256:[0-9a-f]{64}" | sort -u)
+            sed 's#@refs/heads/main$#@refs/heads/nope#' "$policies/$name.yaml" > "$policies/$name-nope.yaml"
+            if out=$("$tester" -policy "$policies/$name-nope.yaml" -image "$image" 2>&1); then
+              echo "$out"
+              echo "$name-provenance admits an image that main did not sign" >&2
+              exit 1
+            fi
+            printf '%s\n' "$out" | tail -n 3
+            printf '%s\n' "$out" | grep -q 'no matching CertificateIdentity found'
+          done
 
   e2e:
     needs: [app, manifests]
@@ -412,6 +448,8 @@ jobs:
         run: bash tests/resilience/rollout.sh tasks-dev k8s/overlays/dev http://127.0.0.1:8080 tasks.dev.localhost
       - name: Postgres outage under load returns 503, keeps the API running and keeps the data
         run: bash tests/resilience/postgres-outage.sh tasks-dev http://127.0.0.1:8080 tasks.dev.localhost
+      - name: Incomplete request bodies do not hold the API threads
+        run: bash tests/ingress/slow-bodies.sh tasks-dev http://127.0.0.1:8080 tasks.dev.localhost
       - name: Load balancer serves the smoke test and kubectl with more idle connections than the default worker limit
         run: bash tests/ingress/worker-connections.sh http://127.0.0.1:8080 tasks.dev.localhost k3d-homelab k3d-homelab-serverlb
       - name: Load test through Traefik

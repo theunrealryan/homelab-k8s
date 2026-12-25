@@ -254,6 +254,16 @@ additionalPrometheusRulesMap:
             annotations:
               summary: "Prometheus sem a idade dos dumps fora do notebook; o OffsiteBackupTooOld não consegue disparar"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#offsitebackupmetricabsent"
+      - name: kube-state-metrics
+        rules:
+          - alert: KubeStateMetricsDown
+            expr: absent(up{job="kube-state-metrics"} == 1)
+            for: 5m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Prometheus sem coletar o kube-state-metrics; os alertas de réplicas, de backup e do webhook de imagem não conseguem disparar"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#kubestatemetricsdown"
       - name: admission
         rules:
           - alert: NamespaceAdmissionLabelMissing
@@ -266,6 +276,14 @@ additionalPrometheusRulesMap:
             annotations:
               summary: "{{ $labels.namespace }} sem os labels de admissão há 30 min; Pod Security ou a verificação de imagem não valem para pods novos"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#namespaceadmissionlabelmissing"
+          - alert: PolicyControllerWebhookDown
+            expr: kube_deployment_status_replicas_available{namespace="cosign-system", deployment="policy-controller-webhook"} < 1
+            for: 5m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Webhook do policy-controller sem réplica disponível há 5 min; o tasks-prod recusa pod novo e o status dele na API do Kubernetes pode estar parado"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#policycontrollerwebhookdown"
       - name: certificates
         rules:
           - alert: CertificateExpiringSoon

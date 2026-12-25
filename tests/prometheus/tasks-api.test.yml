@@ -356,6 +356,27 @@ tests:
             exp_annotations:
               summary: "Nenhuma réplica disponível da API em tasks-dev"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/tasks-api.md#tasksapinoreplicasavailable"
+  - name: pod da API sem coleta por 2 min alerta como warning; o pod coletado não
+    interval: 1m
+    input_series:
+      - series: 'up{job="tasks-api", namespace="tasks-prod", pod="tasks-api-a"}'
+        values: '1x4 0x10'
+      - series: 'up{job="tasks-api", namespace="tasks-prod", pod="tasks-api-b"}'
+        values: '1x14'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: TasksApiTargetDown
+      - eval_time: 8m
+        alertname: TasksApiTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: tasks-api
+              namespace: tasks-prod
+              pod: tasks-api-a
+            exp_annotations:
+              summary: "Prometheus sem coletar tasks-api-a em tasks-prod"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/tasks-api.md#tasksapitargetdown"
   - name: prod com 20% de 499 dispara os dois alertas de disponibilidade e nenhum de latência
     interval: 1m
     input_series:

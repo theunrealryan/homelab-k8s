@@ -86,7 +86,6 @@ EXEMPTIONS = (
     Exemption(
         metrics=("homelab_offsite_backup_newest_dump_timestamp_seconds",),
         reason="gravada por scripts/offsite-backup.sh no arquivo de texto do node-exporter do notebook; o runner não faz a cópia fora do cluster",
-        structural=True,
     ),
     Exemption(
         metrics=(

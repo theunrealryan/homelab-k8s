@@ -1,6 +1,6 @@
 # Runbook: plataforma
 
-Alertas dos grupos `pods`, `logging`, `admission`, `certificates` e `argocd` em `infra/terraform/values/kube-prometheus-stack.yaml`. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log ([Roteamento de alertas](../observabilidade.md#roteamento-de-alertas)):
+Alertas dos grupos `pods`, `logging`, `kube-state-metrics`, `admission`, `certificates` e `argocd` em `infra/terraform/values/kube-prometheus-stack.yaml`. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log ([Roteamento de alertas](../observabilidade.md#roteamento-de-alertas)):
 
 ```bash
 kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab --tail=20
@@ -9,6 +9,8 @@ kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab --tail=20
 ## PodStuckCreateContainerError
 
 Um container, comum ou init, está em `CreateContainerError` há 10 min. O caso visto neste cluster é o reinício do host ou do k3d: o containerd guarda o nome do container antigo e o novo falha com "failed to reserve container name".
+
+Num cluster sem IP fixo, cada container recebe o IP pela ordem em que sobe. O agent que volta com outro IP reinicia o k3s até o nó ser atualizado (`failed to find interface with specified node ip`), e é nesses reinícios que o nome fica preso. No boot de 24/12/2026, o k3s do `k3d-homelab-agent-1` subiu 5 vezes. O `bootstrap.sh` fixa os IPs na criação do cluster ([IP fixo dos nós](../bootstrap.md#ip-fixo-dos-nós)); o cluster `homelab` do host é de 07/12/2026, anterior a isso, e segue com IP dinâmico até ser recriado. O `k3d node edit` recria o container do load balancer e perde o IP fixo dele. Se numa subida ele pegar antes o IP de um nó parado, esse nó não sobe (`Address already in use`). Para fixar de novo, anote o IP antes do `edit` e depois rode `docker stop`, `docker network disconnect k3d-homelab`, `docker network connect --ip <IP> k3d-homelab` e `docker start` no `k3d-homelab-serverlb`.
 
 ```bash
 bash scripts/post-reboot.sh
@@ -24,6 +26,30 @@ Sem internet, o webhook do policy-controller nega até a imagem que já roda ([A
 kubectl label namespace tasks-prod policy.sigstore.dev/include- --context k3d-homelab
 ```
 
+### Reinício sem internet
+
+O jeito de parar decide se o prod volta. Com `docker stop` ou `k3d cluster stop`, os pods do `k3d-homelab-server-0` que não são de DaemonSet são recriados na subida; com `docker kill`, os mesmos pods voltam. Foi assim no K3s 1.35.5 e no 1.35.12 ([run 51659359877](https://github.com/theunrealryan/homelab-k8s/actions/runs/51659359877)). Sem internet, o webhook nega o pod recriado: no [run 51656832277](https://github.com/theunrealryan/homelab-k8s/actions/runs/51656832277), depois de uma parada ordenada, o `postgres-0` do `tasks-prod` não foi criado e o `/ready` do prod seguia em 503 aos 243 s, com o dev em 200.
+
+Antes de parar o cluster de propósito, confira se haverá internet na volta. Se o prod já está assim, religue a rede, e o StatefulSet cria o pod na próxima tentativa, ou use a quebra de vidro acima.
+
+## KubeStateMetricsDown
+
+O Prometheus não coleta o kube-state-metrics há 5 min. É dele que vem o estado dos objetos do Kubernetes, e sem ele ficam mudos o `TasksApiNoReplicasAvailable`, o `PolicyControllerWebhookDown`, o `PodStuckCreateContainerError` e os três do backup no cluster, além das regras `Kube*` do chart que leem as mesmas métricas. Até ele voltar, olhe o prod e o último backup direto na API do Kubernetes:
+
+```bash
+kubectl get deploy,statefulset,cronjob -n tasks-prod --context k3d-homelab
+kubectl get jobs -n tasks-prod --context k3d-homelab
+```
+
+Depois, a causa. Se o pod está `Ready`, o problema é a coleta: o ServiceMonitor ou a rede dentro do `monitoring`.
+
+```bash
+kubectl get pods -n monitoring --context k3d-homelab -l app.kubernetes.io/name=kube-state-metrics
+kubectl describe deploy kube-prometheus-stack-kube-state-metrics -n monitoring --context k3d-homelab
+kubectl logs deploy/kube-prometheus-stack-kube-state-metrics -n monitoring --context k3d-homelab --tail=50
+kubectl get servicemonitor kube-prometheus-stack-kube-state-metrics -n monitoring --context k3d-homelab
+```
+
 ## NamespaceAdmissionLabelMissing
 
 Há 30 min o `tasks-prod` está sem `pod-security.kubernetes.io/enforce=restricted` ou `policy.sigstore.dev/include=true`, ou o `tasks-dev` está sem o primeiro. Pods que já rodam continuam, mas os novos entram sem o Pod Security ou sem a verificação de imagem. O caso esperado é o break-glass do policy-controller ([Verificação de imagem](../entrega.md#verificação-de-imagem)) sem a volta do label. Se não há incidente aberto, devolva os labels pelo manifesto:
@@ -34,6 +60,34 @@ kubectl apply -f k8s/overlays/prod/namespace.yaml -f k8s/overlays/dev/namespace.
 ```
 
 O alerta lê `kube_namespace_labels` do kube-state-metrics, que só exporta esses dois labels (`metricLabelsAllowlist`). Sem o kube-state-metrics, ele também dispara.
+
+## PolicyControllerWebhookDown
+
+O Deployment `policy-controller-webhook` está sem réplica disponível há 5 min. O webhook tem `failurePolicy: Fail`, então até ele voltar o `tasks-prod` não recebe pod novo, e a API do Kubernetes recusa atualizar o status dos pods, Jobs, Deployments e StatefulSets de lá ([Quebra de vidro](../entrega.md#quebra-de-vidro)). O que o `kubectl get` mostra do prod pode ser de antes da queda. O `TasksApiNoReplicasAvailable` lê esse mesmo status e não dispara nem com a API parada.
+
+Veja primeiro se o prod responde. O `/ready` consulta o Postgres, e o `up` vem da coleta de cada pod da API:
+
+```bash
+curl -sk -o /dev/null -w '%{http_code}\n' -H 'Host: tasks.localhost' https://127.0.0.1:8443/ready
+kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'up{job="tasks-api", namespace="tasks-prod"}'
+```
+
+Depois, a causa. O status dos pods do `cosign-system` continua valendo, porque o webhook não cobre esse namespace:
+
+```bash
+kubectl get pods -n cosign-system --context k3d-homelab -o wide
+kubectl describe deploy policy-controller-webhook -n cosign-system --context k3d-homelab
+kubectl logs deploy/policy-controller-webhook -n cosign-system --context k3d-homelab --tail=50
+```
+
+Se o prod está fora e o webhook não volta, a quebra de vidro tira o `tasks-prod` do webhook: pods novos sobem e o status volta a ser atualizado, sem a verificação de imagem. Devolva o label depois:
+
+```bash
+kubectl label namespace tasks-prod policy.sigstore.dev/include- --context k3d-homelab
+kubectl apply -f k8s/overlays/prod/namespace.yaml --context k3d-homelab
+```
+
+O alerta espera 5 min porque o webhook também fica sem réplica num boot. No de 24/12/2026, o Prometheus registrou 0 réplicas às 14:19:30 e às 14:20:00 UTC, e 2 às 14:20:30.
 
 ## CertificateExpiringSoon
 

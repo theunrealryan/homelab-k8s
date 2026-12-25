@@ -126,6 +126,31 @@ def test_metrics_group_by_route_and_skip_probes(store):
     assert 'url_rule="/health"' not in body
 
 
+def test_metrics_labels_stay_bounded_for_unknown_methods_and_paths(store):
+    from prometheus_client import CollectorRegistry
+
+    registry = CollectorRegistry()
+    client = create_app(store, registry=registry).test_client()
+    for n in range(5):
+        response = client.open("/tasks", method=f"FOO{n}")
+        assert response.status_code == 405
+        assert response.headers["Allow"] == "GET, HEAD, OPTIONS, POST"
+        assert client.open(f"/nada{n}", method=f"BAR{n}").status_code == 404
+    labels = [sample.labels for metric in registry.collect() for sample in metric.samples]
+    assert {item["method"] for item in labels if "method" in item} == {"OTHER"}
+    assert {item["url_rule"] for item in labels if "url_rule" in item} == {"None"}
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"])
+def test_metrics_keep_the_standard_methods(store, method):
+    from prometheus_client import CollectorRegistry
+
+    registry = CollectorRegistry()
+    create_app(store, registry=registry).test_client().open("/tasks", method=method)
+    samples = [sample for metric in registry.collect() for sample in metric.samples]
+    assert {sample.labels["method"] for sample in samples if "method" in sample.labels} == {method}
+
+
 def test_metrics_are_not_served_on_the_public_port(client):
     assert client.get("/metrics").status_code == 404
 

@@ -10,7 +10,7 @@ O schema era criado pela própria API no boot, com `CREATE TABLE IF NOT EXISTS` 
 
 ## Decisão
 
-Migrations SQL numeradas em `app/tasks_api/migrations/`, aplicadas por um initContainer com a mesma imagem da API. O runner usa uma transação só, `pg_advisory_xact_lock` e `lock_timeout` de 10 s. O `/ready` responde 503 enquanto o banco estiver numa versão abaixo da que a imagem espera.
+Migrations SQL numeradas em `app/tasks_api/migrations/`, aplicadas por um initContainer com a mesma imagem da API. O runner usa uma transação só, `pg_advisory_xact_lock` e `lock_timeout` de 2 s, abaixo do `statement_timeout` de 5 s da API. O `/ready` responde 503 enquanto o banco estiver numa versão abaixo da que a imagem espera.
 
 ## Alternativas
 

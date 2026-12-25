@@ -70,7 +70,7 @@ A carga do upgrade não tem duração fixa: o k6 sobe com teto de 120 s e o scri
 | 50955849953 | `preStop` de 30 s, script novo | Verde: pod antigo fora aos 47 s, carga encerrada aos 54 s, 4.312 requisições, 0 falhas |
 | 50955854484 | Sem `preStop`, script novo | Vermelho: 36 falhas em 1.770 requisições (11 respostas 502 e 25 timeouts) e 6 iterações descartadas |
 
-Queda do banco (`postgres-outage.sh`), com a API antes de reduzir as esperas do pool: com 5 iterações por segundo, o script cria 5 tarefas, apaga o pod `postgres-0` e consulta o `/ready` a cada 0,5 s. Exige que o `/ready` saia de 200 (senão a queda não foi observada), que volte a 200 em 3 consultas seguidas em até 45 s, que nenhuma resposta seja diferente de 2xx e 503, que o nome, o UID e o `restartCount` dos pods da API não mudem, que o UID do `postgres-0` mude e que as 5 tarefas continuem com o mesmo título.
+Queda do banco (`postgres-outage.sh`), com a API antes de reduzir as esperas do pool: com 5 iterações por segundo, o script cria 5 tarefas, apaga o pod `postgres-0` e consulta o `/ready` a cada 0,5 s. Exige que o `/ready` saia de 200 (senão a queda não foi observada), que volte a 200 em 3 consultas seguidas em até 25 s, que nenhuma resposta seja diferente de 2xx e 503, que o nome, o UID e o `restartCount` dos pods da API não mudem, que o UID do `postgres-0` mude e que as 5 tarefas continuem com o mesmo título.
 
 | Run | `/ready` fora de 200 | `/ready` de volta a 200 | 503 | Outras fora de 2xx | Latência p95 / máxima |
 | --- | --- | --- | --- | --- | --- |
@@ -80,7 +80,7 @@ Queda do banco (`postgres-outage.sh`), com a API antes de reduzir as esperas do 
 | 50948645207 | 2 s depois | 13,8 s | 8 de 496 | 0 | 6,62 s / 11,93 s |
 | 50949464424 | 2 s depois | 6,9 s | 3 de 571 | 0 | 127 ms / 6,04 s |
 
-Os tempos contam a partir do `kubectl delete pod`; a recuperação variou de 6,9 a 14,8 s em cinco rodadas. O limite de 45 s é 3 vezes o pior tempo medido (14,8 s). Na primeira rodada o timeout do cliente era de 5 s e 30 de 4.498 requisições estouraram sem resposta; nas outras o timeout é de 15 s e todas as requisições tiveram resposta. Nessas rodadas a API devolvia o 503 só depois de o pool esperar até 5 s por uma conexão, e com 4 threads do gunicorn presas nessa espera as requisições seguintes ficavam na fila, por isso a latência chegava a 12 s. A seção [Falha rápida sem banco](#falha-rápida-sem-banco) mostra o resultado depois de reduzir essas esperas. Nenhuma resposta foi 500 em nenhuma rodada.
+Os tempos contam a partir do `kubectl delete pod`; a recuperação variou de 6,9 a 14,8 s em cinco rodadas. O limite de 25 s fica acima do pior tempo medido (14,8 s) e abaixo dos 30 s de `terminationGracePeriodSeconds`: se o Postgres for morto por não parar a tempo, o teste reprova a recuperação. Com o limite anterior, de 45 s, isso apareceu só como latência alta no run 51664188677 (38,5 s de queda, 7,86 s no pior pedido). Na primeira rodada o timeout do cliente era de 5 s e 30 de 4.498 requisições estouraram sem resposta; nas outras o timeout é de 15 s e todas as requisições tiveram resposta. Nessas rodadas a API devolvia o 503 só depois de o pool esperar até 5 s por uma conexão, e com 4 threads do gunicorn presas nessa espera as requisições seguintes ficavam na fila, por isso a latência chegava a 12 s. A seção [Falha rápida sem banco](#falha-rápida-sem-banco) mostra o resultado depois de reduzir essas esperas. Nenhuma resposta foi 500 em nenhuma rodada.
 
 O acréscimo no job `e2e` foi de 81 s: 3 min 17 s na run 50947777064 contra 1 min 56 s na `main` (run 50945931456), com 52 s do upgrade e 31 s da queda. Os dois testes não olham o caminho nem o valor das probes: usam o `/ready` pelo Traefik e o `restartCount` dos pods.
 
@@ -250,7 +250,7 @@ A sonda na porta `metrics` não percebe todas as threads do worker presas com o 
 | *Overlay network* compartilhada | DNS de `Service` e NetworkPolicies com bloqueio de entrada e saída por padrão |
 | `healthcheck` | `livenessProbe` em `/metrics` na porta `metrics` e `readinessProbe` em `/ready` |
 | Docker secrets | `Secret` gravado pelo Terraform com senha gerada no apply |
-| `docker stack deploy` por SSH | `kubectl apply -k` por ambiente |
+| `docker stack deploy` por SSH | `kubectl apply -k` no dev; sync manual do Argo CD no prod |
 | Tarefas em memória | Postgres com volume persistente |
 | Tag `latest` | Tag pelo SHA do commit |
 | `tasks.<serviço>` no `dns_sd_configs` | `ServiceMonitor` |
@@ -263,7 +263,7 @@ Coisas que quebraram durante a montagem e como ficaram resolvidas:
 | Sintoma | Causa | Solução |
 | --- | --- | --- |
 | `kubectl` sem resposta logo após criar o cluster no Windows | O kubeconfig apontava para `host.docker.internal`, que resolvia para o IP da rede local | `kubeAPI.host` e `hostIP` em `127.0.0.1`, porta fixa 6550, em `cluster/k3d.yaml` |
-| Uma carga no dev derrubou também a entrada do prod | O nginx do `k3d-homelab-serverlb`, que dev e prod dividem, vem com 1024 `worker_connections` por worker e gasta duas por conexão de cliente | `settings.workerConnections=8192` em `cluster/k3d.yaml`, que só vale na criação do cluster; o teste `tests/ingress/worker-connections.sh` cobre no CI |
+| Uma carga no dev derrubou também a entrada do prod | O nginx do `k3d-homelab-serverlb`, que dev e prod dividem, vem com 1.027 `worker_connections` por worker neste cluster e gasta duas por conexão de cliente | `settings.workerConnections=8192` em `cluster/k3d.yaml`, que só vale na criação do cluster; o teste `tests/ingress/worker-connections.sh` cobre no CI |
 | `helm install` do Loki falhava com "more than zero replicas configured for both the monolithic and simple scalable targets" | O chart 21.x mantém réplicas padrão em `backend`, `read` e `write` | Zerar as três em `infra/terraform/values/loki.yaml` |
 | Painel de req/s por rota vazio | `flask_http_request_total` só tem `method` e `status`; o label de rota está no histograma | Usar `flask_http_request_duration_seconds_count` |
 | Volume do Postgres 18 montado no caminho antigo | A partir do 18 o `PGDATA` é `/var/lib/postgresql/18/docker` | Montar o PVC em `/var/lib/postgresql` |

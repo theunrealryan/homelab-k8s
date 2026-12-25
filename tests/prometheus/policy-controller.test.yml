@@ -1,0 +1,73 @@
+rule_files:
+  - homelab.rules.yml
+  - tasks-api.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: com o webhook fora e a API do prod morta, o status congelado cala o alerta de réplica e o do webhook sai como critical
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="cosign-system", deployment="policy-controller-webhook"}'
+        values: '2x4 0x15'
+      - series: 'kube_deployment_status_replicas_available{namespace="tasks-prod", deployment="tasks-api"}'
+        values: '2x20'
+      - series: 'up{job="tasks-api", namespace="tasks-prod", pod="tasks-api-a"}'
+        values: '1x4 0x15'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: PolicyControllerWebhookDown
+      - eval_time: 11m
+        alertname: PolicyControllerWebhookDown
+        exp_alerts: &webhook_down
+          - exp_labels:
+              severity: critical
+              namespace: cosign-system
+              deployment: policy-controller-webhook
+            exp_annotations:
+              summary: "Webhook do policy-controller sem réplica disponível há 5 min; o tasks-prod recusa pod novo e o status dele na API do Kubernetes pode estar parado"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#policycontrollerwebhookdown"
+      - eval_time: 11m
+        alertname: TasksApiNoReplicasAvailable
+      - eval_time: 11m
+        alertname: TasksApiTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: tasks-api
+              namespace: tasks-prod
+              pod: tasks-api-a
+            exp_annotations:
+              summary: "Prometheus sem coletar tasks-api-a em tasks-prod"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/tasks-api.md#tasksapitargetdown"
+
+  - name: com o webhook fora e o Postgres do prod morto, a API segue coletada e só o alerta do webhook sai
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="cosign-system", deployment="policy-controller-webhook"}'
+        values: '2x4 0x15'
+      - series: 'kube_deployment_status_replicas_available{namespace="tasks-prod", deployment="tasks-api"}'
+        values: '2x20'
+      - series: 'kube_statefulset_status_replicas_ready{namespace="tasks-prod", statefulset="postgres"}'
+        values: '1x20'
+      - series: 'up{job="tasks-api", namespace="tasks-prod", pod="tasks-api-a"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: PolicyControllerWebhookDown
+        exp_alerts: *webhook_down
+      - eval_time: 11m
+        alertname: TasksApiNoReplicasAvailable
+      - eval_time: 11m
+        alertname: TasksApiTargetDown
+
+  - name: boot com o webhook em zero por 2 min não alerta, nem com uma réplica só depois
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="cosign-system", deployment="policy-controller-webhook"}'
+        values: '0x2 1x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: PolicyControllerWebhookDown
+      - eval_time: 12m
+        alertname: PolicyControllerWebhookDown

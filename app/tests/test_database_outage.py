@@ -44,6 +44,10 @@ class TcpProxy:
                 client.close()
                 continue
             with self.lock:
+                if listener.fileno() == -1:
+                    client.close()
+                    upstream.close()
+                    return
                 self.sockets += [client, upstream]
             threading.Thread(target=self.pump, args=(client, upstream), daemon=True).start()
             threading.Thread(target=self.pump, args=(upstream, client), daemon=True).start()
