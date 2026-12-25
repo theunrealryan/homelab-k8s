@@ -6,6 +6,7 @@ from flask import Flask, jsonify, request
 from prometheus_client import CollectorRegistry
 from prometheus_flask_exporter import PrometheusMetrics
 from psycopg_pool import PoolTimeout
+from werkzeug.routing import IntegerConverter
 
 from .errors import PreconditionFailed
 from .etag import ANY, format_etag, parse
@@ -18,6 +19,10 @@ MAX_TASK_ID = 2**63 - 1
 METRIC_METHODS = {"GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"}
 
 log = logging.getLogger(__name__)
+
+
+class AsciiIntegerConverter(IntegerConverter):
+    regex = "[0-9]+"
 
 
 def error(message, status):
@@ -79,6 +84,7 @@ def parse_int(value, default, minimum, maximum):
 def create_app(store=None, registry=None):
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = MAX_BODY_BYTES
+    app.url_map.converters["int"] = AsciiIntegerConverter
     if store is None:
         from .store import PostgresStore
 

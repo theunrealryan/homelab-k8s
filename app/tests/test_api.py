@@ -316,3 +316,12 @@ def test_method_not_allowed_lists_allowed_methods(client, method, path, allow):
     assert response.status_code == 405
     assert response.get_json() == {"error": "Método não permitido"}
     assert {m.strip() for m in response.headers["Allow"].split(",")} == allow
+
+
+@pytest.mark.parametrize("method", ["get", "put", "delete"])
+def test_task_id_accepts_only_ascii_digits(client, method):
+    client.post("/tasks", json={"title": "a"})
+    response = getattr(client, method)("/tasks/%D9%A1", json={"done": True})
+    assert response.status_code == 404
+    assert response.get_json() == {"error": "Rota não encontrada"}
+    assert client.get("/tasks").get_json() == [{"id": 1, "title": "a", "done": False}]
