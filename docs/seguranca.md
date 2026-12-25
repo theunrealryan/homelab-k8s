@@ -56,7 +56,7 @@ A saída também é bloqueada por padrão nesses quatro namespaces. Todo pod fal
 
 Uma `precondition` no Terraform falha o plan se algum IP de nó ficar fora do `node_cidr`.
 
-Depois de reiniciar todos os pods da plataforma: 29 de 29 targets `up`, refresh do Argo sem erro, imagem assinada admitida, imagem sem política recusada e 284 linhas no Loki em 2 min. Do `argocd-server`, o GitHub na 443 e o Postgres do prod ficam bloqueados; o repo-server não sai pela 22.
+Em 14/12/2026, depois de reiniciar todos os pods da plataforma: 29 de 29 targets `up`, refresh do Argo sem erro, imagem assinada admitida, imagem sem política recusada e 284 linhas no Loki em 2 min. Do `argocd-server`, o GitHub na 443 e o Postgres do prod ficam bloqueados; o repo-server não sai pela 22.
 
 O job `from-scratch` confere três desses bloqueios no cluster recém-criado, com `tests/controls/run.sh`: um pod no `default` com o label da API e a API do `tasks-dev` não alcançam o Postgres do `tasks-prod`, e a API do `tasks-prod` não alcança a API do Kubernetes. Antes de cada bloqueio, um pod autorizado conecta no mesmo IP e porta.
 
@@ -95,7 +95,7 @@ Em 15/12/2026, o gitleaks 8.30.1 varreu as branches do repositório, 217 commits
 
 No `tasks-prod`, a API e o Postgres só entram com a proveniência do CI deste repositório ([Verificação de imagem](entrega.md#verificação-de-imagem)). O `tests/controls/run.sh` confere isso no webhook do cluster, com `--dry-run=server`: a imagem da API que roda no prod é admitida, e a `sha-9484d6d`, sem atestado, é negada pelo policy-controller. O `tests/controls/offline.sh` repete as duas com o cluster sem internet, e ambas são negadas; com a internet de volta, a primeira é admitida e a segunda é negada pela política.
 
-Fora dos namespaces da API, as 25 imagens da plataforma vêm pela versão de cada chart, que aponta para uma tag, e o Renovate proporia as atualizações, se o app estivesse instalado (hoje elas mudam à mão); uma tag reescrita no registry só entraria na próxima troca de pod, e a política de admissão não vale nesses namespaces. A imagem do nó, que roda todo o resto, é fixada por digest no `cluster/k3d.yaml`.
+Fora dos namespaces da API, as 25 imagens da plataforma vêm quase todas pela versão do chart ou do K3s, que aponta para uma tag. O policy-controller, o `kubectl` dele e o alert sink são fixados por digest neste repositório. O Renovate proporia as atualizações, se o app estivesse instalado (hoje elas mudam à mão); uma tag reescrita no registry só entraria na próxima troca de pod, e a política de admissão não vale nesses namespaces. A imagem do nó, que roda todo o resto, é fixada por digest no `cluster/k3d.yaml`.
 
 A base é fixada por digest. Em cima dela, o Dockerfile atualiza glibc, OpenSSL e zstd pelo apt, porque o digest atual do `python:3.13-slim` ainda traz as versões com CVE; isso deixa o build dependente do espelho do Debian. A linha sai no PR do Dependabot que trouxer um digest da base com essas versões, conferido com o Trivy na base. Dependências Python diretas e transitivas com hash em `app/requirements.txt`, gerado pelo `pip-compile` e instalado com `--require-hashes --no-deps`; sem pip no runtime.
 
@@ -108,7 +108,7 @@ O Trivy escaneia o digest depois do push; com vulnerabilidade HIGH ou CRITICAL q
 - Actions fixadas por SHA.
 - `GITHUB_TOKEN` só leitura, menos no `image` (`packages: write`) e no `attest` (`packages: write`, `id-token: write`, `attestations: write`), e nos equivalentes `postgres-image` e `postgres-attest`.
 - Dependabot para pip, o Dockerfile da API e o do Postgres, as imagens dos manifestos em `k8s/base`, Actions e providers, com 3 dias de espera (`cooldown`) antes de propor uma versão nova.
-- `renovate.json` para o que ele não vê (versões no `env` dos workflows, charts do Terraform, imagens dos testes e do K3s), cada uma marcada com um comentário `# renovate:`, só com o gerenciador regex para não duplicar PRs, e com a mesma espera de 3 dias (`minimumReleaseAge`). Versões sem data de publicação, como as do quay.io, passam sem esperar (`timestamp-optional`); com o padrão, o Renovate nunca as proporia. Os dois regex foram conferidos em Python contra os arquivos (25 versões, uma por comentário) e a config contra o schema do Renovate; o app do Renovate ainda não está instalado no repositório, e até lá essas versões sobem à mão.
+- `renovate.json` para o que ele não vê (versões no `env` dos workflows, charts do Terraform, imagens dos testes e do K3s), cada uma marcada com um comentário `# renovate:`, só com o gerenciador regex para não duplicar PRs, e com a mesma espera de 3 dias (`minimumReleaseAge`). Versões sem data de publicação, como as do quay.io, passam sem esperar (`timestamp-optional`); com o padrão, o Renovate nunca as proporia. Os dois regex foram conferidos em Python contra os arquivos (uma versão por comentário) e a config contra o schema do Renovate; o app do Renovate ainda não está instalado no repositório, e até lá essas versões sobem à mão.
 - CodeQL pelo *default setup* do GitHub, sem workflow no repositório.
 - Secret scanning com push protection e `main` protegida.
 
@@ -167,7 +167,7 @@ O tester lê o GHCR público sem credencial. Só `contents: read`.
 
 ### Job bootstrap
 
-Em todo PR, sob demanda e pelo cron de segunda-feira às 09h17 UTC. Em PR, o job `changes` só libera o job `from-scratch` se o PR muda `cluster/k3d.yaml`, `infra/terraform/`, `k8s/`, `scripts/` ou o workflow.
+Em todo PR, sob demanda e pelo cron de segunda-feira às 09h17 UTC. Em PR, o job `changes` só libera o job `from-scratch` se o PR muda um dos caminhos do passo `filter` em `.github/workflows/bootstrap.yml`.
 
 O `from-scratch` sobe tudo do zero num runner vazio com o `bootstrap.sh` e falha se o sync do prod ou um dos smokes falhar; em falha, imprime pods, o Application e os eventos. Depois do script, roda `tests/controls/run.sh` ([Rede do cluster](#rede-do-cluster) e [Imagem](#imagem)), `tests/controls/offline.sh`, `tests/signals/run.sh` e `tests/rotation/run.sh` ([Subir do zero](bootstrap.md#subir-do-zero)). O `offline.sh` rejeita, na chain `DOCKER-USER` do runner, o que sai da rede do k3d para fora dela, e confere que `ghcr.io` e o espelho TUF deixam de responder enquanto os kubelets dos três nós e o Postgres do prod continuam acessíveis. Nesse estado, os pods do webhook são recriados e têm de ficar `Ready`, um container da API do prod é parado e o status dele tem de mudar na API do Kubernetes, e nenhuma imagem pode ser admitida. A regra sai num `trap`, mesmo em falha. O passo levou 52 s no [run 51652458539](https://github.com/theunrealryan/homelab-k8s/actions/runs/51652458539). Mudanças em `tests/controls/`, `tests/signals/`, `tests/rotation/` e `tests/pitr/` também liberam o job num PR.
 
@@ -181,7 +181,7 @@ O SBOM chega como artefato do job `sbom` e é atestado aqui. Com `id-token: writ
 
 ### Job rescan
 
-Sob demanda e pelo cron de segunda-feira às 10h23 UTC: Trivy em cada imagem que o overlay do prod fixa e na do alert sink (`alert_sink_image`, em `infra/terraform/variables.tf`), que roda no `monitoring` e o overlay não lista. Achado HIGH ou CRITICAL com correção falha o job se a imagem for deste repositório; numa imagem de terceiros, vira aviso para trocar o digest quando o upstream reconstruir.
+Sob demanda, pelo cron de segunda-feira às 10h23 UTC e em PR que muda o `rescan.yml` ou o `scripts/k3s-patch.sh`: Trivy em cada imagem que o overlay do prod fixa e na do alert sink (`alert_sink_image`, em `infra/terraform/variables.tf`), que roda no `monitoring` e o overlay não lista. Achado HIGH ou CRITICAL com correção falha o job se a imagem for deste repositório; numa imagem de terceiros, vira aviso para trocar o digest quando o upstream reconstruir.
 
 O job `k3s-patch`, no mesmo workflow, roda `scripts/k3s-patch.sh`: lê a versão do K3s em `cluster/k3d.yaml` e compara com a do canal do mesmo minor em `https://update.k3s.io/v1-release/channels`, a lista de versões estáveis que o K3s publica. Versão mais nova no canal vira aviso na execução, como a imagem de terceiros, e o job passa. O mesmo aviso sai quando o minor está três ou mais atrás do canal `latest`, porque o canal de um minor sem suporte continua respondendo e o último patch dele parece em dia: em 24/12/2026, com o `k3d.yaml` na 1.34.13, minor encerrado em 27/10/2026, o script dizia "em dia". Se a consulta falhar, ou se a resposta não trouxer uma versão daquele minor, o job reprova em vez de dizer que está em dia. Ele olha o arquivo, não o cluster que está no ar ([Versão do K3s](bootstrap.md#versão-do-k3s)).
 
