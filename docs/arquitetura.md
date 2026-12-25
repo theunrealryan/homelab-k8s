@@ -204,7 +204,7 @@ O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubern
 │  └─ overlays/{dev,prod}   # Namespace, imagem, HPA e PDB (prod), WAL e quota (dev)
 ├─ loadtest/                # Scripts do k6
 ├─ scripts/                 # bootstrap.sh (sobe tudo do zero), smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, pitr-restore.sh, app-role.sh, backup-role.sh, offsite-backup.sh, verify-backup.sh, post-reboot.sh, slo-gate.sh, prod-preflight.sh e k3s-patch.sh
-├─ tests/                   # argocd-health, backup, controls, ingress, k3s-patch, ops, pitr, postgres, prometheus, reboot, recreate, resilience, rotation e signals: health check em Lua do Argo CD, scripts de backup e restore, bloqueios de rede e de imagem, conexões do load balancer, aviso de patch do K3s, scripts de pós-boot e promoção, recuperação a um instante, privilégios padrão, regras do Prometheus, reinício dos nós em outra ordem, recriação do cluster com os dados, upgrade e queda do banco sob carga, rotação de senha e seletores de regras e dashboards
+├─ tests/                   # argocd-health, backup, controls, ingress, k3s-patch, ops, pitr, postgres, prometheus, reboot, recreate, resilience, rotation e signals: health check em Lua do Argo CD, scripts de backup e restore, bloqueios de rede, de admissão, do banco e de leitura de Secrets, conexões do load balancer, aviso de patch do K3s, scripts de pós-boot e promoção, recuperação a um instante, privilégios padrão, regras do Prometheus, reinício dos nós em outra ordem, recriação do cluster com os dados, upgrade e queda do banco sob carga, rotação de senha e seletores de regras e dashboards
 └─ .github/                 # CI e Dependabot (Renovate em renovate.json)
 ```
 
