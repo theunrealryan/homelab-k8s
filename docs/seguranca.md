@@ -162,7 +162,7 @@ Os binários baixados no CI (k3d, k6, kubeconform, age e o tester do policy-cont
 
 ### Exceções e limites
 
-- As exceções do Trivy ficam em `.trivyignore.yaml`, com o motivo, presas a um arquivo e com validade até 14/06/2027: o `KSV-0109` no ConfigMap do initdb e o `KUBE-0002` no `platform-internet-egress.tf`. A exceção vale para o arquivo todo: outro ConfigMap com `PASSWORD` nos overlays, ou outra saída para `0.0.0.0/0` naquele `.tf`, também passaria até a validade.
+- As exceções do Trivy ficam em `.trivyignore.yaml`, com o motivo, presas a um arquivo e com validade até 14/06/2027: o `KSV-0109` no ConfigMap do initdb e o `KUBE-0002` no `platform-internet-egress.tf`. A exceção vale para o arquivo todo: outro ConfigMap com `PASSWORD` nos overlays também passaria até a validade. Outra saída para `0.0.0.0/0` naquele `.tf` passa no Trivy, mas reprova no `terraform test`.
 - O tester da política roda sem cluster e lê o GHCR sem credencial: com o pacote privado, o `admission-policy` falha. A imagem sem atestado é negada por não ter bundle, qualquer que seja a identidade exigida; quem testa a identidade é a troca da branch e a comparação do `issuer` e do `subject` com os deste repositório.
 - Num PR, o `from-scratch` testa o commit da branch, sem a `main` por baixo. O run do push testa o resultado do merge, que é o commit que o prod sincroniza.
 - O `manifests` reprova se o `enable-oci11` do policy-controller for ligado: com ele, a v0.15.1 aceita como atestado um arquivo sem assinatura.
