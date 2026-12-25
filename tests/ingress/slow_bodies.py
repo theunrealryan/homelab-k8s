@@ -1,4 +1,3 @@
-import json
 import select
 import socket
 import sys
@@ -23,12 +22,15 @@ def request(address, host, method, path, body=None):
             if left <= 0:
                 raise TimeoutError
             sock.settimeout(left)
-            chunk = sock.recv(65536)
+            try:
+                chunk = sock.recv(65536)
+            except ConnectionResetError:
+                break
             if not chunk:
                 break
             reply += chunk
     head, _, payload = reply.partition(b"\r\n\r\n")
-    return int(head.split()[1]), payload
+    return int(head.split()[1]) if head else 0, payload
 
 
 def hold(address, host, count):
@@ -46,7 +48,7 @@ def main():
     address = (ip, port)
 
     status, payload = request(address, host, "POST", "/tasks", b" " * (API_LIMIT + 1))
-    if status != 413 or "error" not in json.loads(payload or b"{}"):
+    if status != 413 or not payload.startswith(b'{"error"'):
         sys.exit(f"corpo de {API_LIMIT + 1} bytes: esperava o 413 em JSON da API, veio {status} {payload[:80]!r}")
     print(f"corpo de {API_LIMIT + 1} bytes: 413 da API, {payload.decode().strip()}")
 
