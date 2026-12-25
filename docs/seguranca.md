@@ -136,7 +136,7 @@ Os binários baixados no CI (k3d, k6, kubeconform e age) e o CRD do `ServiceMoni
 
 ### Job manifests
 
-Renderiza os dois overlays e valida com kubeconform (inclui o schema do `ServiceMonitor`), com os schemas do minor do Kubernetes lido da imagem em `cluster/k3d.yaml`; se a leitura falhar ou o minor não tiver schema, o job reprova. Além disso, o job:
+Renderiza os dois overlays e valida com kubeconform (inclui o schema do `ServiceMonitor`), com os schemas do minor do Kubernetes lido da imagem em `cluster/k3d.yaml`. Os schemas vêm por git, de um commit fixado de cada catálogo, e um CRD de um grupo novo pede o nome do grupo na lista do passo. Se a leitura falhar ou o minor não tiver schema, o job reprova. Além disso, o job:
 
 - confere o label de verificação de imagem no namespace do prod, que o StatefulSet, o CronJob de backup e o serviço do CI usam a mesma imagem do Postgres do GHCR deste repositório (nenhum `image: postgres:` oficial sobra) e que o template da política tem o glob do Postgres;
 - roda `tests/ops/run.sh`, com `kubectl`, `git` e `gh` simulados: o `post-reboot.sh` só sai com 0 com tudo pronto e sem status velho; o `slo-gate.sh` recusa com queima rápida, sem a coleta do Traefik e sem a série de requisições do prod; o `prod-preflight.sh` recusa a política que não cobre a imagem ou não está em `enforce`, o namespace sem o label, um PV com `Delete` e um atestado recusado;
