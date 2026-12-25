@@ -19,10 +19,15 @@ on:
       - tests/recreate/**
       - cluster/k3d.yaml
       - scripts/bootstrap.sh
+      - scripts/backup.sh
       - scripts/restore.sh
+      - scripts/verify-backup.sh
       - scripts/offsite-backup.sh
       - scripts/app-role.sh
       - scripts/backup-role.sh
+      - scripts/smoke.sh
+      - scripts/prod-preflight.sh
+      - scripts/post-reboot.sh
       - k8s/base/postgres-*
 
 permissions:

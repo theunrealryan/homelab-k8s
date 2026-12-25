@@ -47,7 +47,7 @@ Não comece se alguma falhar.
 | Backup do dia nos dois namespaces | `kubectl get cronjob postgres-backup -A --context k3d-homelab -o custom-columns=NS:.metadata.namespace,SUCESSO:.status.lastSuccessfulTime` |
 | Cópia externa do dia | `cat "$OFFSITE_DIR/last-success"`, e o cliente da nuvem sem envio pendente |
 | Chave age fora do notebook | `diff <(age-keygen -y "$chave") ~/.config/homelab-k8s/age-recipient.txt` não mostra diferença |
-| State copiado | `sha256sum < infra/terraform/terraform.tfstate` igual a `cat "$OFFSITE_DIR/terraform/last.sha256"`. Diferente quer dizer que houve um `apply` depois da última cópia: rode `bash scripts/offsite-backup.sh` antes de começar |
+| State copiado | `sha256sum < infra/terraform/terraform.tfstate` igual a `cut -d' ' -f1 "$OFFSITE_DIR/terraform/last.sha256"`. Diferente quer dizer que houve um `apply` depois da última cópia: rode `bash scripts/offsite-backup.sh` antes de começar |
 | GitHub acessível e imagem nova do K3s no disco | `gh auth status` e `docker pull "$(sed -n 's/^image: //p' cluster/k3d.yaml)"` |
 | `kubectl` a no máximo uma minor do K3s novo ([regra do Kubernetes](https://kubernetes.io/releases/version-skew-policy/#kubectl)) | `kubectl version --client` comparado com a imagem do `cluster/k3d.yaml` |
 | Cota de download do Docker Hub com folga | O comando abaixo mostra 50 ou mais em `ratelimit-remaining` |
@@ -70,30 +70,27 @@ Se ela rodar entre os passos 6 e 7, copia para a pasta os dumps de um banco aind
 MSYS_NO_PATHCONV=1 schtasks /Change /TN homelab-offsite-backup /DISABLE
 ```
 
-### 2. Parar as APIs e guardar o retrato dos dados
+### 2. Parar as APIs
 
 A indisponibilidade começa aqui. Com as APIs paradas, o que for copiado é tudo o que existe.
 
 ```bash
-retrato() {
-  for q in "copy (select * from tasks order by id) to stdout" "select last_value, is_called from tasks_id_seq" "select * from schema_migrations order by version"; do
-    kubectl exec -n "$1" postgres-0 -c postgres --context "$ctx" -- psql -X -U postgres -d tasks -tAqc "$q"
-  done
-}
 for ns in tasks-dev tasks-prod; do
-  kubectl scale deploy/tasks-api --replicas=0 -n $ns --context "$ctx"
-  kubectl wait --for=delete pod -l app.kubernetes.io/name=tasks-api -n $ns --context "$ctx" --timeout=90s
-  retrato $ns > "$work/$ns.antes"
+  kubectl scale deploy/tasks-api --replicas=0 -n $ns --context "$ctx" &&
+    kubectl wait --for=delete pod -l app.kubernetes.io/name=tasks-api -n $ns --context "$ctx" --timeout=90s &&
+    echo "$ns parado"
 done
-wc -l "$work"/*.antes
 ```
+
+Siga só com os dois `parado`.
 
 ### 3. Último backup e cópia externa
 
 ```bash
+job=antes-de-recriar-$(date +%Y%m%d-%H%M%S)
 for ns in tasks-dev tasks-prod; do
-  kubectl create job antes-de-recriar --from=cronjob/postgres-backup -n $ns --context "$ctx"
-  kubectl wait --for=condition=complete job/antes-de-recriar -n $ns --context "$ctx" --timeout=300s
+  kubectl create job "$job" --from=cronjob/postgres-backup -n $ns --context "$ctx" &&
+    kubectl wait --for=condition=complete "job/$job" -n $ns --context "$ctx" --timeout=300s
 done
 WAIT_MINUTES=0 bash scripts/offsite-backup.sh
 ```
@@ -102,27 +99,24 @@ O script tem de terminar com `failed=0`. Espere o cliente da nuvem enviar os arq
 
 ### 4. Provar que a cópia tem os dados
 
-Decifra com a chave de fora e compara com o banco, que ainda está de pé. Os dois `diff` têm de sair vazios:
+O `verify-backup.sh` pega a cópia mais recente de cada namespace, decifra com a chave de fora e compara com o banco, que ainda está de pé: todas as linhas de todas as tabelas, a posição da sequência e as migrations.
 
 ```bash
 for ns in tasks-dev tasks-prod; do
-  f=$(ls "$OFFSITE_DIR/$ns"/tasks-*.dump.age | sort | tail -n 1)
-  echo "$f"
-  age -d -i "$chave" -o "$work/$ns.dump" "$f"
-  diff <(kubectl exec -i -n $ns postgres-0 -c postgres --context "$ctx" -- pg_restore --data-only --table=tasks -f - < "$work/$ns.dump" | sed -n '/^COPY public.tasks /,/^\\\.$/{//!p}' | sort) \
-    <(kubectl exec -n $ns postgres-0 -c postgres --context "$ctx" -- psql -X -U postgres -d tasks -tAqc "copy tasks to stdout" | sort) && echo "$ns ok"
+  AGE_IDENTITY_FILE="$chave" bash scripts/verify-backup.sh $ns "$work/$ns.dump" "$ctx"
 done
 ```
 
-Os arquivos `$work/<NS>.dump` são os que o passo 7 restaura. Não escolha de novo "o mais recente" da pasta depois de recriar: o `bootstrap.sh` faz backups do banco novo, e o dump mais recente passa a ser o de um banco sem os seus dados.
+Cada namespace precisa de uma linha `ok <NS>: <N> tarefas`, com a contagem que você espera; 0 é válido num banco vazio. Com chave errada, cópia ausente ou corrompida, API do cluster fora ou qualquer diferença, o script sai com `FALHOU em <NS>` e apaga o `$work/<NS>.dump`. Um arquivo que ficou ali passou na prova.
+
+São esses arquivos que o passo 7 restaura. Não escolha de novo "o mais recente" da pasta depois de recriar: o `bootstrap.sh` faz backups do banco novo, e o dump mais recente passa a ser o de um banco sem os seus dados.
 
 ### 5. Apagar o cluster
 
 > **Ponto sem volta.** Até aqui nada se perdeu, e [voltar atrás](#voltar-atrás) leva segundos. Depois do `k3d cluster delete`, os dados só existem nos dumps. Siga apenas com os dois `ok` do passo 4 e com os dois arquivos já na nuvem.
 
 ```bash
-k3d cluster delete homelab
-mv infra/terraform/terraform.tfstate* "$state_antigo/"
+k3d cluster delete homelab && mv infra/terraform/terraform.tfstate* "$state_antigo/"
 ```
 
 O `mv` tira o state antigo do clone sem apagá-lo, para o Terraform começar vazio, como no primeiro `bootstrap.sh`. Ele só pode sair depois do `delete`: antes disso ainda descreve o cluster que está de pé. Se ficar no lugar por engano, o resultado é o mesmo. Num ensaio com o state antigo mantido, o `plan` marcou os recursos como apagados fora do Terraform e criou os 56 de novo, igual ao ensaio com ele movido ([run 51665675355](https://github.com/theunrealryan/homelab-k8s/actions/runs/51665675355)). Não traga o state antigo de volta depois do passo 6: ele não conhece o cluster novo.
@@ -130,7 +124,7 @@ O `mv` tira o state antigo do clone sem apagá-lo, para o Terraform começar vaz
 ### 6. Subir o cluster novo
 
 ```bash
-bash scripts/bootstrap.sh
+BACKUP_DIR="$work" bash scripts/bootstrap.sh
 kubectl get nodes --context "$ctx"
 ```
 
@@ -140,12 +134,12 @@ O script termina com `pronto`, o smoke do prod e os nós na versão do `cluster/
 
 ```bash
 for ns in tasks-dev tasks-prod; do
-  CONFIRM=$ns bash scripts/restore.sh $ns "$work/$ns.dump"
-  diff "$work/$ns.antes" <(retrato $ns) && echo "$ns voltou igual"
+  CONFIRM=$ns BACKUP_DIR="$work" bash scripts/restore.sh $ns "$work/$ns.dump" "$ctx" &&
+    bash scripts/verify-backup.sh $ns "$work/$ns.dump" "$ctx"
 done
 ```
 
-O `diff` compara todas as linhas com id, versão e data, a posição da sequência e as migrations. As tarefas `bootstrap` que o script cria no dev somem no restore. A API volta a responder alguns segundos depois do fim do `restore.sh`, quando o Traefik refaz a rota; até lá a resposta é 503.
+São de novo duas linhas `ok <NS>`, com as contagens do passo 4. Aqui o `AGE_IDENTITY_FILE` fica de fora: a comparação é com o dump já provado. As tarefas `bootstrap` que o script cria no dev somem no restore. A API volta a responder alguns segundos depois do fim do `restore.sh`, quando o Traefik refaz a rota; até lá a resposta é 503.
 
 ### 8. Conferir e religar
 
@@ -153,9 +147,10 @@ O `diff` compara todas as linhas com id, versão e data, a posição da sequênc
 kubectl get secret homelab-ca -n cert-manager --context "$ctx" -o jsonpath='{.data.ca\.crt}' | base64 -d > homelab-ca.crt
 bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost homelab-ca.crt
 bash scripts/smoke.sh https://127.0.0.1:8443 tasks.localhost homelab-ca.crt
+job=depois-de-recriar-$(date +%Y%m%d-%H%M%S)
 for ns in tasks-dev tasks-prod; do
-  kubectl create job depois-de-recriar --from=cronjob/postgres-backup -n $ns --context "$ctx"
-  kubectl wait --for=condition=complete job/depois-de-recriar -n $ns --context "$ctx" --timeout=300s
+  kubectl create job "$job" --from=cronjob/postgres-backup -n $ns --context "$ctx" &&
+    kubectl wait --for=condition=complete "job/$job" -n $ns --context "$ctx" --timeout=300s
 done
 WAIT_MINUTES=0 bash scripts/offsite-backup.sh
 MSYS_NO_PATHCONV=1 schtasks /Change /TN homelab-offsite-backup /ENABLE
@@ -179,10 +174,10 @@ certutil -user -delstore Root "homelab local CA"
 certutil -user -addstore Root homelab-ca.crt
 ```
 
-Com tudo conferido, apague os dumps em texto claro. O state antigo tem cópia cifrada em `$OFFSITE_DIR/terraform`:
+Com tudo conferido, apague os dumps em texto claro. O `BACKUP_DIR` dos passos 6 e 7 põe na mesma pasta os dumps que os scripts tiram do banco; sem ele, iriam para `backups/`, no clone. O state antigo tem cópia cifrada em `$OFFSITE_DIR/terraform`:
 
 ```bash
-rm "$work"/tasks-*.dump "$work"/tasks-*.antes
+rm "$work"/tasks-*.dump
 ```
 
 ## Voltar atrás
@@ -203,27 +198,28 @@ O `tests/recreate/run.sh` parte da imagem do K3s em `OLD_K3S_IMAGE`, no `recreat
 
 O dev e o prod recebem 15 tarefas cada, com textos diferentes, acentos, aspas e barra invertida. As duas últimas criadas são apagadas, para a sequência ficar à frente do maior id. A mesma quantidade nos dois lados faz um dump trocado passar na contagem e falhar na comparação das linhas.
 
-Tempos no [run 51665675355](https://github.com/theunrealryan/homelab-k8s/actions/runs/51665675355), num runner do GitHub:
+Tempos no [run 51696772263](https://github.com/theunrealryan/homelab-k8s/actions/runs/51696772263), num runner do GitHub:
 
 | Etapa | Tempo |
 | --- | --- |
-| Parar as duas APIs e guardar o retrato | 29 s |
-| Backup nos dois namespaces e cópia cifrada | 22 s |
-| Conferir a cópia com a chave de fora | 1 s |
-| Apagar o cluster | 22 s |
-| Subir o cluster novo com o `bootstrap.sh` | 453 s |
-| Restaurar os dois namespaces | 35 s |
-| **APIs fora do ar, do passo 2 ao 7** | 562 s |
-
-O `bootstrap.sh` desse run ainda não fixava o IP dos nós, o que soma 37 s à subida ([IP fixo dos nós](../bootstrap.md#ip-fixo-dos-nós)).
+| Parar as duas APIs | 28 s |
+| Backup nos dois namespaces e cópia cifrada | 23 s |
+| Conferir a cópia com a chave de fora | menos de 1 s |
+| Apagar o cluster | 15 s |
+| Subir o cluster novo com o `bootstrap.sh` | 494 s |
+| Restaurar os dois namespaces | 38 s |
+| **APIs fora do ar, do passo 2 ao 7** | 598 s |
 
 Depois do restore, a primeira tarefa criada pela API recebeu o id seguinte ao da sequência antiga, a API estava conectada só como `tasks_app`, o CronJob disparou pelo agendador nos dois namespaces, a cópia externa gravou a métrica de novo, e o `prod-preflight.sh` e o `post-reboot.sh` saíram com 0.
+
+O `tests/backup/verify.sh` roda em todo PR, no job `postgres-check`, e cobre o `verify-backup.sh` contra um Postgres de verdade com 0 e com 3 tarefas: chave errada, cópia ausente, corrompida ou cortada, API fora e banco mudado depois da cópia têm de ser recusados.
 
 Sem o restore e com os dumps trocados, o ensaio reprova na comparação ([run 51662661427](https://github.com/theunrealryan/homelab-k8s/actions/runs/51662661427)). O `workflow_dispatch` repete os dois casos com `fault` em `skip-restore` ou `swapped-dumps`.
 
 No Windows, muda o seguinte em relação ao runner:
 
-- O Terraform demora mais. No [ensaio manual](../backup-dr.md#ensaio-de-recuperação-do-zero) feito no notebook ele levou 347 s, contra 135 s no runner. Somadas essa diferença e a do IP fixo, a estimativa de indisponibilidade é de 14 min, mais o tempo de conferir cada passo e de esperar a nuvem.
+- O `bootstrap.sh` inteiro só foi medido no runner Linux. No Docker Desktop do Windows foi medido só o trecho que fixa o IP dos nós, num cluster de teste ([IP fixo dos nós](../bootstrap.md#ip-fixo-dos-nós)).
+- O Terraform demora mais. No [ensaio manual](../backup-dr.md#ensaio-de-recuperação-do-zero) feito no notebook ele levou 347 s, contra 135 s no runner. Somada essa diferença, a estimativa de indisponibilidade é de 14 min, mais o tempo de conferir cada passo e de esperar a nuvem.
 - A cota do Docker Hub é a da internet de casa, dividida com tudo o que baixa imagem nela.
 - A chave age vem de outro lugar e o destino é a pasta do cliente da nuvem. No runner, os dois eram pastas temporárias.
 - A tarefa agendada, a CA no navegador e a conferência do envio para a nuvem só existem no Windows.

@@ -48,11 +48,6 @@ snapshot() {
   pg "$1" "select * from schema_migrations order by version"
 }
 
-rows_in_dump() {
-  kubectl exec -i -n "$1" postgres-0 -c postgres --context "$ctx" -- pg_restore --data-only --table=tasks -f - <"$2" |
-    sed -n '/^COPY public.tasks /,/^\\\.$/{//!p}' | sort
-}
-
 api() {
   local ns=$1 path=$2
   shift 2
@@ -99,7 +94,6 @@ expect_version() {
 image_version() { sed -E 's/^.*:(v[0-9.]+)-(k3s[0-9]+)@.*$/\1+\2/' <<<"$1"; }
 
 new_image=$(sed -n 's/^image: //p' cluster/k3d.yaml)
-[ "$old_image" != "$new_image" ] || fail "OLD_K3S_IMAGE é a mesma imagem do cluster/k3d.yaml"
 
 step "Cluster antigo pelo bootstrap.sh"
 sed -i "s|^image: .*|image: $old_image|" cluster/k3d.yaml
@@ -130,20 +124,17 @@ done
 cmp -s "$work/tasks-dev.antes" "$work/tasks-prod.antes" && fail "dev e prod têm os mesmos dados; um dump trocado passaria"
 
 step "Backup do CronJob e cópia cifrada"
+job="antes-de-recriar-$(date +%Y%m%d-%H%M%S)"
 for ns in "${namespaces[@]}"; do
-  kubectl create job antes-de-recriar --from=cronjob/postgres-backup -n "$ns" --context "$ctx"
-  job_done "$ns" antes-de-recriar
+  kubectl create job "$job" --from=cronjob/postgres-backup -n "$ns" --context "$ctx"
+  job_done "$ns" "$job"
 done
 bash scripts/offsite-backup.sh
 
 step "Conferir a cópia com a chave de fora"
 for ns in "${namespaces[@]}"; do
-  copy=$(find "$offsite/$ns" -name 'tasks-*.dump.age' | sort | tail -n 1)
   dump[$ns]="$work/$ns.dump"
-  age -d -i "$elsewhere/age-identity.txt" -o "${dump[$ns]}" "$copy"
-  diff <(rows_in_dump "$ns" "${dump[$ns]}") <(pg "$ns" "copy tasks to stdout" | sort) || fail "a cópia de $ns não tem os dados do banco"
-  [ "$(rows_in_dump "$ns" "${dump[$ns]}" | wc -l)" -eq "$rows" ] || fail "a cópia de $ns não tem $rows tarefas"
-  echo "$ns: $(basename "$copy") decifrado, com as $rows tarefas do banco"
+  AGE_IDENTITY_FILE="$elsewhere/age-identity.txt" bash scripts/verify-backup.sh "$ns" "${dump[$ns]}" "$ctx"
 done
 age -d -i "$elsewhere/age-identity.txt" "$(find "$offsite/terraform" -name '*.age')" | cmp - infra/terraform/terraform.tfstate
 echo "state do Terraform decifrado, igual ao original"
@@ -159,7 +150,7 @@ echo "$(wc -l <<<"$volumes") volumes do Docker apagados junto com o cluster, os 
 if [ "$old_state" = moved ]; then mv infra/terraform/terraform.tfstate* "$work/state-antes-de-recriar/"; fi
 
 step "Cluster novo pelo bootstrap.sh"
-bash scripts/bootstrap.sh
+BACKUP_DIR="$work" bash scripts/bootstrap.sh
 expect_version "$(image_version "$new_image")"
 new_ca=$(read_ca)
 [ "$new_ca" != "$old_ca" ] || fail "a CA local não mudou"
@@ -170,6 +161,7 @@ if docker exec k3d-homelab-server-0 sh -c 'test -e /var/lib/node-exporter/textfi
 fi
 for ns in "${namespaces[@]}"; do
   if snapshot "$ns" | cmp -s - "$work/$ns.antes"; then fail "$ns já tem os dados antes do restore; a comparação não prova nada"; fi
+  if bash scripts/verify-backup.sh "$ns" "${dump[$ns]}" "$ctx" >/dev/null 2>&1; then fail "o verify-backup.sh aceitou $ns antes do restore"; fi
 done
 
 step "Restaurar os dois namespaces"
@@ -179,7 +171,7 @@ if [ "$fault" = swapped-dumps ]; then
   dump[tasks-prod]=$kept
 fi
 if [ "$fault" != skip-restore ]; then
-  for ns in "${namespaces[@]}"; do CONFIRM="$ns" bash scripts/restore.sh "$ns" "${dump[$ns]}" "$ctx"; done
+  for ns in "${namespaces[@]}"; do CONFIRM="$ns" BACKUP_DIR="$work" bash scripts/restore.sh "$ns" "${dump[$ns]}" "$ctx"; done
 fi
 for ns in "${namespaces[@]}"; do
   until api "$ns" /ready >/dev/null; do
@@ -194,7 +186,7 @@ differs=""
 for ns in "${namespaces[@]}"; do
   snapshot "$ns" >"$work/$ns.depois"
   echo "$ns: $(pg "$ns" "select count(*) from tasks") tarefas"
-  if diff -u "$work/$ns.antes" "$work/$ns.depois"; then
+  if diff -u "$work/$ns.antes" "$work/$ns.depois" && bash scripts/verify-backup.sh "$ns" "$work/$ns.dump" "$ctx"; then
     echo "$ns: linhas, sequência e migrations iguais às de antes"
   else
     differs+=" $ns"

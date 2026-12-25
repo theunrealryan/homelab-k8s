@@ -65,7 +65,7 @@ accepts() {
   shift 2
   verify "$@"
   verdict "$label: aceita" 0 "$rc"
-  verdict "$label: mostra a contagem" 1 "$(grep -c "tasks-prod: $count tarefas" "$work/out.txt" || true)"
+  verdict "$label: mostra a contagem" 1 "$(grep -c "^ok tasks-prod: $count tarefas" "$work/out.txt" || true)"
 }
 
 refuses() {
@@ -73,7 +73,7 @@ refuses() {
   shift
   verify "$@"
   verdict "$label: recusa" 1 "$rc"
-  verdict "$label: não diz ok" 0 "$(grep -c 'ok' "$work/out.txt" || true)"
+  verdict "$label: não diz ok" 0 "$(grep -cE '^ok | ok$' "$work/out.txt" || true)"
 }
 
 dump_left() { if [ -e "$work/prod.dump" ]; then echo 1; else echo 0; fi; }
