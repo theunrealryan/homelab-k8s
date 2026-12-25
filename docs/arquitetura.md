@@ -189,7 +189,7 @@ O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubern
 ├─ docs/                    # Arquitetura, entrega, backup e DR, observabilidade, segurança e CI, medições, API, bootstrap, kubeadm
 ├─ docs/img/                # Diagramas em PNG e as fontes para regenerar (src/)
 ├─ docs/adr/                # Decisões de arquitetura
-├─ docs/runbooks/           # O que fazer quando cada alerta chega
+├─ docs/runbooks/           # O que fazer quando cada alerta chega e como recriar o cluster com os dados
 ├─ images/postgres/         # Dockerfile da imagem do Postgres (a oficial sem o gosu nem a chave snakeoil)
 ├─ infra/terraform/         # kube-prometheus-stack, Loki, Alloy, Argo CD, cert-manager, policy-controller, alertas, Secrets, NetworkPolicies do monitoring e dashboard
 │  ├─ charts/               # Charts locais: CA do cert-manager (homelab-ca) e políticas de imagem (image-policies)

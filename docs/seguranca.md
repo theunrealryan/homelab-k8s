@@ -130,8 +130,9 @@ O Trivy escaneia o digest depois do push; com vulnerabilidade HIGH ou CRITICAL q
 | `postgres-check` | Constrói `images/postgres` e reprova se o Trivy achar HIGH ou CRITICAL com correção, ou segredo, na imagem. Sobe o container, confere que roda como UID 999, que aceita conexão e que não tem `gosu` nem a chave do `ssl-cert-snakeoil` |
 | `postgres-image`, `postgres-sbom`, `postgres-attest` | Mesmo desenho dos jobs `image`, `sbom` e `attest`, para `ghcr.io/<OWNER>/homelab-k8s/postgres` (contexto `images/postgres`): só na `main`, mesmas permissões, mesmo BuildKit, sem cache do Actions, scan do digest publicado e atestado de proveniência e de SBOM com a identidade de `ci.yml@refs/heads/main`. O SBOM viaja no artefato `postgres-sbom` |
 | `rescan` (workflow separado) | Sob demanda e pelo cron de segunda-feira às 10h23 UTC: Trivy em cada imagem que o overlay do prod fixa e na do alert sink (`alert_sink_image`, em `infra/terraform/variables.tf`). Achado HIGH ou CRITICAL com correção falha o job se a imagem for deste repositório e vira aviso se for de terceiros. Avisa também quando há patch novo do K3s no minor do `cluster/k3d.yaml`. [Detalhes](#job-rescan) |
+| `recreate` (workflow separado) | Sob demanda e em PR que muda `cluster/k3d.yaml`, o Postgres de `k8s/base` ou um script de subida, backup ou restore. Sobe o K3s antigo, grava dados pela API, apaga o cluster, sobe o novo e falha se as linhas do dev e do prod não voltarem iguais pela cópia cifrada. Não é check obrigatório da `main`. [Detalhes](runbooks/recriar-cluster.md#ensaio) |
 
-Os binários baixados no CI (k3d, k6 e kubeconform) e o CRD do `ServiceMonitor` usado no e2e são conferidos por sha256.
+Os binários baixados no CI (k3d, k6, kubeconform e age) e o CRD do `ServiceMonitor` usado no e2e são conferidos por sha256.
 
 ### Job manifests
 
