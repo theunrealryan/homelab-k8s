@@ -2,7 +2,7 @@
 
 [Voltar ao README](../README.md)
 
-Nas 72 horas até 25/12/2026 13:00 UTC, com cerca de 51 horas de cluster ligado, os containers usaram 2.650 MiB de memória na mediana e 138m de CPU na média, contra requests de 2.846 MiB e 1.285m num nó de 15.994 MiB e 8 vCPUs. A plataforma (tudo fora de `tasks-dev` e `tasks-prod`) responde por 91% do uso de memória e 78% dos requests, e a aplicação com os dois Postgres por 9% e 22%. Dos 41 containers em execução no fim da janela, 20 não têm request de memória e usam 580 MiB na mediana da janela, enquanto os que têm usam 2.105 MiB, 74% do que pedem. O maior consumidor, o Prometheus, passa do próprio request: 702 MiB de mediana contra 512 MiB.
+A plataforma pesa muito mais que a aplicação: ficou com 91% da memória em uso nas 72 horas medidas. O total, 2.650 MiB na mediana e 138m de CPU na média, ocupa uma fração pequena de um nó de 8 vCPUs e 15.994 MiB. O Argo CD e o cert-manager não tinham request de memória e agora [declaram 464 MiB](#requests-de-memória-do-argo-cd-e-do-cert-manager). O [modelo de custo](#modelo-de-custo) converte esses números em nós, disco e rateio por namespace, com o preço informado por quem lê.
 
 ## Condições e janela
 
@@ -22,6 +22,8 @@ A janela inclui uma troca de versão do Argo CD (3.6.6 para 3.6.7), do cert-mana
 ## Por namespace
 
 Memória em MiB (working set) e CPU em milicores. As colunas de uso são da soma instantânea dos containers do namespace, réplicas incluídas. Os requests são os dos pods em execução no fim da janela.
+
+No fim da janela, 20 dos 41 containers não tinham request de memória. Na mediana da janela, os sem request usaram 580 MiB, e os com request, 2.105 MiB, 74% do que pediam.
 
 | Namespace | Containers (sem request de memória) | Mem request | Mem mediana | Mem p95 | Mem máx | CPU request | CPU média | CPU p95 | CPU máx |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -177,3 +179,65 @@ Durante a medição acima, estes 7 containers não tinham request. O request dec
 | cert-manager / webhook | 27 | 28 | 32Mi |
 
 Os sete somam 464 MiB, e com eles o total declarado passa de 2.846 para 3.310 MiB. Não há limite de memória nem request de CPU nesses containers. No chart do Argo CD, o initContainer `copyutil` do repo-server herda o mesmo bloco; como o valor é igual ao do container principal, o que o scheduler reserva para o pod continua sendo 80 MiB.
+
+## Modelo de custo
+
+```text
+custo mensal = nós × preço do nó por hora × horas ligadas + GiB de disco × preço do GiB por mês
+nós = teto(máx(request de memória ÷ memória que sobra num nó, request de CPU ÷ CPU que sobra num nó))
+```
+
+O request é o dos pods que não são de DaemonSet, e o que sobra num nó é o alocável que o Kubernetes anuncia menos o que os DaemonSets pedem. Aqui os DaemonSets não têm request e o k3d não reserva nada, então sobra o nó inteiro. Num nó real o alocável é menor que o tamanho da máquina, e é ele que entra na conta. O resultado é o mínimo de nós, porque a fórmula não considera o encaixe dos pods em cada um.
+
+As entradas deste cluster:
+
+| Entrada | Valor | Origem |
+| --- | --- | --- |
+| Request de memória | 3.310 MiB | 2.846 medidos mais os 464 novos |
+| Request de CPU | 1.285m | medido |
+| Disco | 17 GiB | `kubectl get pvc -A`: `monitoring` 10, `tasks-dev` 4, `tasks-prod` 3 |
+
+O disco é cobrado o mês inteiro, com os nós ligados ou não, e pelo tamanho pedido.
+
+### Cenários com preços de exemplo
+
+Os preços são exemplos, numa unidade monetária genérica (u.m.), e o leitor troca pelos seus. O disco vale 1 u.m. por GiB por mês em todas as linhas. "24 h por dia" são 730 horas no mês, e "horário comercial" são 220 (10 horas em 22 dias).
+
+| Nó | Preço do nó (u.m./h) | Nós (memória; CPU) | 24 h por dia (u.m./mês) | Horário comercial (u.m./mês) |
+| --- | --- | --- | --- | --- |
+| 2 vCPUs, 2 GiB | 1,0 | 2 (1,62; 0,64) | 1.477 | 457 |
+| 2 vCPUs, 4 GiB | 1,5 | 1 (0,81; 0,64) | 1.112 | 347 |
+| 8 vCPUs, 15.994 MiB (o deste cluster) | 6,0 | 1 (0,21; 0,16) | 4.397 | 1.337 |
+
+A primeira linha, a 24 horas por dia, refeita à mão:
+
+```text
+nós   = teto(máx(3.310 ÷ 2.048; 1.285 ÷ 2.000)) = teto(máx(1,62; 0,64)) = 2
+custo = 2 × 1,0 × 730 + 17 × 1,0 = 1.460 + 17 = 1.477 u.m.
+```
+
+Os nós pequenos são os casos apertados, porque a tabela usa o tamanho nominal como alocável. No de 2 GiB, um alocável abaixo de 1.655 MiB leva a 3 nós. No de 4 GiB, os requests ocupam 81% dele, e com um alocável abaixo de 3.310 MiB a conta passa a 2 nós. A conta é só de capacidade, e um nó sozinho não dá redundância. O control plane do K3s não é pod e não entra nos requests, então um cluster autogerenciado precisa de memória além desta conta.
+
+### Rateio por namespace
+
+Cada container entra com o maior entre o request e o uso p95 por réplica, vezes o número de réplicas, já com os 7 requests novos. A coluna de custo usa o cenário de 1.477 u.m.: os 1.460 dos nós são divididos pela parcela de memória, que é o recurso que define o número de nós, e os 17 do disco vão para quem pediu o volume. Assim a capacidade ociosa é rateada na mesma proporção. As parcelas estão arredondadas, e a soma delas pode diferir em 1 do total.
+
+| Namespace | Memória (MiB) | Memória (%) | CPU (m) | CPU (%) | Disco (GiB) | Custo no exemplo (u.m.) |
+| --- | --- | --- | --- | --- | --- | --- |
+| monitoring | 2.102 | 55,9 | 415 | 31,8 | 10 | 826 |
+| tasks-prod | 384 | 10,2 | 300 | 23,0 | 3 | 152 |
+| argocd | 320 | 8,5 | 11 | 0,9 | 0 | 124 |
+| cosign-system | 256 | 6,8 | 200 | 15,3 | 0 | 99 |
+| tasks-dev | 256 | 6,8 | 170 | 13,0 | 4 | 103 |
+| kube-system | 243 | 6,5 | 201 | 15,4 | 0 | 94 |
+| cert-manager | 144 | 3,8 | 3 | 0,3 | 0 | 56 |
+| node-exporter | 58 | 1,5 | 5 | 0,4 | 0 | 22 |
+| Plataforma | 3.122 | 83,0 | 836 | 64,0 | 10 | 1.222 |
+| Aplicação | 640 | 17,0 | 470 | 36,0 | 7 | 255 |
+| Total | 3.762 | 100,0 | 1.306 | 100,0 | 17 | 1.477 |
+
+### O que se paga hoje e o que muda num serviço gerenciado
+
+No notebook não há nó nem disco alugado, e o custo é a energia: watts × horas ÷ 1.000 × tarifa do kWh, com as três entradas informadas por quem lê.
+
+Num serviço gerenciado a fórmula ganha termos: a taxa do control plane por hora, o balanceador por hora e o tráfego de saída por GiB. As entradas acima vêm de um homelab com tráfego baixo e não dimensionam um ambiente de produção.
