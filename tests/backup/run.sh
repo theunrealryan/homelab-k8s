@@ -433,6 +433,11 @@ interrupt() {
 gone() { [ "${STUB_RESTORE:-}" = pod-gone ] && grep -q 'pg_restore -U postgres' "$STUB_LOG"; }
 case "$*" in
   *"scale deploy/tasks-api --replicas=0"*) echo "$PPID" >"$STUB_OID.pid" ;;
+  *"create --dry-run=server"*)
+    cat >"$STUB_OID.pod"
+    if [ -n "${STUB_ADMISSION:-}" ]; then echo "$STUB_ADMISSION" >&2; exit 1; fi
+    ;;
+  *"get deploy tasks-api"*spec.template.spec*) printf '{"containers":[]}' ;;
   *"apply "*) cat >"$STUB_OID.yaml" ;;
   *"cat /tmp/gap"*) echo "${STUB_GAP:-}" ;;
   *statefulset*volumes*) echo wal-scripts ;;
@@ -504,6 +509,15 @@ verdict "o dump de segurança sai com a API parada e antes do --clean" 1 "$(in_o
 verdict "o estado anterior fica guardado" 1 "$(dumps_with '^estado-atual$')"
 verdict "o dump de segurança não apaga nenhum dos 31 dumps que já existiam" 31 "$(dumps_with '^dump ')"
 verdict "o dump restaurado continua igual" "dump 10" "$(cat "$rs/dumps/tasks-dev-20260110-210000.dump")"
+
+verdict "o pod de teste leva o spec do Deployment e sai antes de parar a API" "1 1" "$(grep -c '"spec":{"containers":\[\]}}' "$rs/oid.pod" || true) $(in_order 'create --dry-run=server' 'scale .*--replicas=0')"
+
+run_safe_restore STUB_ADMISSION='admission webhook "policy.sigstore.dev" denied the request'
+verdict "pod recusado pelo cluster: falha sem parar a API" "1 0" "$rc $(called ' scale ')"
+verdict "pod recusado pelo cluster: mostra o motivo" "1 1" "$(said 'A API não foi parada') $(said 'policy.sigstore.dev')"
+
+run_safe_restore STUB_ADMISSION='pods "restore-check-x" is forbidden: exceeded quota: dev-ceiling'
+verdict "cota cheia não impede o restore, porque a API libera a dela ao parar" 0 "$rc"
 
 run_safe_restore STUB_DUMP=fail
 verdict "sem dump de segurança o restore falha" 1 "$rc"

@@ -26,6 +26,14 @@ if ! [[ $replicas =~ ^[1-9][0-9]*$ ]]; then
   echo "réplicas da tasks-api em $ns: '$replicas'. Uma execução anterior pode ter morrido sem devolvê-las. Nada foi parado; rode de novo com REPLICAS=<n> (no prod, 2 é o mínimo do HPA)" >&2
   exit 1
 fi
+
+spec=$(k get deploy tasks-api -o jsonpath='{.spec.template.spec}')
+if ! refusal=$(printf '{"apiVersion":"v1","kind":"Pod","metadata":{"generateName":"restore-check-"},"spec":%s}' "$spec" | k create --dry-run=server -f - 2>&1) && [[ $refusal != *"exceeded quota"* ]]; then
+  echo "o cluster recusou um pod igual ao da tasks-api em $ns; ela não voltaria depois do restore. A API não foi parada. Motivo:" >&2
+  echo "$refusal" >&2
+  exit 1
+fi
+
 safety="nenhum, por SKIP_SAFETY_DUMP=1"
 before=""
 explain_failure() {
