@@ -421,6 +421,7 @@ cp "$repo/scripts/restore.sh" "$repo/scripts/backup.sh" "$repo/scripts/pitr-rest
 cat >"$rs/scripts/app-role.sh" <<'EOF'
 #!/usr/bin/env bash
 echo app-role >>"$STUB_LOG"
+if [ "${STUB_ROLE:-}" = hung ]; then exec "$REAL_SLEEP" 40; fi
 if [ "${STUB_SIGNAL_AT:-}" = app-role ] && [ "$(grep -c '^app-role' "$STUB_LOG")" -eq 1 ]; then kill -s "$STUB_SIGNAL" "$PPID"; fi
 EOF
 cat >"$rs/bin/kubectl" <<'EOF'
@@ -479,8 +480,10 @@ run_safe_restore() {
   mkdir -p "$rs/dumps"
   for n in $(seq 10 40); do echo "dump $n" >"$rs/dumps/tasks-dev-202601$n-210000.dump"; done
   echo "${start_oid:-100}" >"$rs/oid"
+  took=$SECONDS
   env -u REPLICAS -u SKIP_SAFETY_DUMP "$@" PATH="$rs/bin:$work/bin:$PATH" STUB_OID="$rs/oid" BACKUP_DIR="$rs/dumps" \
     bash "$rs/scripts/restore.sh" tasks-dev "$rs/dumps/tasks-dev-20260110-210000.dump" ctx >"$rs/out.txt" 2>&1 || rc=$?
+  took=$((SECONDS - took))
 }
 said() { grep -cE "$1" "$rs/out.txt" || true; }
 called() { grep -cE "$1" "$log" || true; }
@@ -521,6 +524,10 @@ for how in committed commits-later; do
   verdict "conexão perdida, $how: diz que foi confirmada" 1 "$(said 'foi confirmada')"
   verdict "conexão perdida, $how: repõe as permissões antes de a API voltar" 1 "$(in_order 'pg_restore -U postgres' '^app-role' 'scale .*--replicas=2')"
 done
+
+run_safe_restore STUB_RESTORE=committed STUB_ROLE=hung APP_ROLE_LIMIT_S=1
+verdict "app-role.sh travado depois da conferência: a API volta sem esperar por ele" "1 1" "$([ "$took" -lt 35 ] && echo 1 || echo 0) $(called 'scale deploy/tasks-api --replicas=2')"
+verdict "app-role.sh travado depois da conferência: avisa que faltam as permissões" 1 "$(said 'a API volta sem permissões')"
 
 run_safe_restore STUB_RESTORE=rolled-back
 verdict "restore recusado pelo banco: falha" 137 "$rc"

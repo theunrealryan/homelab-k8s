@@ -44,7 +44,7 @@ explain_failure() {
     echo "a transação foi desfeita e o banco ficou como antes" >&2
   else
     echo "a transação foi confirmada: o banco tem os dados do dump, apesar do erro. Confira a contagem de tarefas" >&2
-    APP_ROLE_WAIT_TRIES=5 bash "$(dirname "$0")/app-role.sh" "$ns" "$ctx" || echo "o app-role.sh falhou; a API volta sem permissões. Rode: bash scripts/app-role.sh $ns $ctx" >&2
+    APP_ROLE_WAIT_TRIES=5 timeout -k 5 "${APP_ROLE_LIMIT_S:-60}" bash "$(dirname "$0")/app-role.sh" "$ns" "$ctx" || echo "o app-role.sh falhou; a API volta sem permissões. Rode: bash scripts/app-role.sh $ns $ctx" >&2
   fi
   echo "dump do estado anterior: $safety" >&2
 }
