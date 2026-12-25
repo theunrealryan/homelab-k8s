@@ -6,14 +6,15 @@ image="${ARGOCD_IMAGE:-quay.io/argoproj/argocd:v3.6.7@sha256:a7a33ec4006a976e962
 here=$(cd "$(dirname "$0")" && pwd)
 values="$here/../../infra/terraform/values/argo-cd.yaml"
 chart=$(sed -nE 's/^ *argo_cd *= *"([0-9.]+)"$/\1/p' "$here/../../infra/terraform/variables.tf")
-app=$(curl -fsS --retry 3 --max-time 30 "https://raw.githubusercontent.com/argoproj/argo-helm/argo-cd-$chart/charts/argo-cd/Chart.yaml" | sed -nE 's/^appVersion: (v[0-9.]+)$/\1/p')
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+git clone -q --depth 1 --filter=blob:none --no-checkout -c advice.detachedHead=false --branch "argo-cd-$chart" https://github.com/argoproj/argo-helm "$work/chart"
+app=$(git -C "$work/chart" show HEAD:charts/argo-cd/Chart.yaml | sed -nE 's/^appVersion: (v[0-9.]+)$/\1/p')
 tag="${image#*:}"
 if [ -z "$app" ] || [ "${tag%@*}" != "$app" ]; then
   echo "FAIL the test runs Argo CD ${tag%@*}, chart argo-cd $chart installs ${app:-an unknown version}"
   exit 1
 fi
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
 
 key='resource.customizations.health.PersistentVolumeClaim'
 if command -v yq >/dev/null 2>&1; then

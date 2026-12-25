@@ -276,6 +276,8 @@ jobs:
         run: bash tests/backup/verify.sh postgres-check
       - name: A write made right after a Postgres restart is archived within the recovery point
         run: bash tests/pitr/restart-rpo.sh postgres-check
+      - name: Recovery to the end of the archive fails on a missing or truncated WAL segment
+        run: bash tests/pitr/gap.sh postgres-check
       - name: Postgres and the WAL archiver stop on their own during the first base backup
         run: bash tests/pitr/stop-in-time.sh postgres-check
 
@@ -408,7 +410,9 @@ jobs:
       - name: Deploy dev overlay
         run: |
           crd="$(mktemp)"
-          curl -fsSL --retry 3 -o "$crd" "https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/${PROMETHEUS_OPERATOR_VERSION}/example/prometheus-operator-crd/monitoring.coreos.com_servicemonitors.yaml"
+          src="$(mktemp -d)"
+          git clone -q --depth 1 --filter=blob:none --no-checkout -c advice.detachedHead=false --branch "$PROMETHEUS_OPERATOR_VERSION" https://github.com/prometheus-operator/prometheus-operator "$src"
+          git -C "$src" show HEAD:example/prometheus-operator-crd/monitoring.coreos.com_servicemonitors.yaml > "$crd"
           echo "${SERVICEMONITOR_CRD_SHA256}  $crd" | sha256sum -c -
           kubectl apply --server-side -f "$crd"
           timeout 180 bash -c 'until kubectl get crd middlewares.traefik.io >/dev/null 2>&1; do sleep 2; done'

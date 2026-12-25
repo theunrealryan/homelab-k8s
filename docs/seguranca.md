@@ -133,82 +133,61 @@ O Trivy escaneia o digest depois do push; com vulnerabilidade HIGH ou CRITICAL q
 
 ## CI
 
-`.github/workflows/ci.yml`, em todo PR e push na `main`:
+O que cada job garante. Os passos exatos estão nos workflows, em [`.github/workflows`](../.github/workflows).
 
-| Job | O que faz |
+O `ci.yml` roda em todo PR e em push na `main`. As regras da `main` exigem `app`, `manifests`, `terraform` e `e2e`.
+
+| Job | O que garante |
 | --- | --- |
-| `app` | pytest com Postgres 18 como *service container*; falha abaixo de 90% de cobertura de linhas. Inclui o fuzz do contrato OpenAPI com Schemathesis, os testes de queda do banco (proxy TCP e `docker network disconnect`) e os de versão e ETag ([API](api.md#contrato)) |
-| `manifests` | Renderiza os dois overlays e valida com kubeconform; confere a imagem do Postgres e o label de verificação de imagem do prod; roda `promtool`, o health check do PVC, os testes dos scripts de backup, restore, pós-boot e promoção, shellcheck e Trivy. Qualquer achado do Trivy reprova o job, com exceções que expiram em 14/06/2027. [Detalhes](#job-manifests) |
-| `admission-policy` | Em PR e push, só quando mudam `infra/terraform/charts/image-policies/`, `infra/terraform/values/policy-controller.yaml` ou o `ci.yml`. Roda o tester v0.15.1 do policy-controller contra o chart renderizado: a imagem da API e a do Postgres fixadas no overlay do prod passam, a `tasks-api` `sha-9484d6d`, sem bundle, é negada, e as duas do prod são negadas quando a política exige outra branch. [Detalhes](#job-admission-policy) |
-| `terraform` | `fmt -check`, `init -backend=false -lockfile=readonly`, `validate` e `terraform test`; um provider ou hash que falte no `.terraform.lock.hcl` reprova o job em vez de mudar o arquivo. Os testes de `infra/terraform/tests/` rodam `plan` com providers simulados, sem cluster: cada `validation` de variável com um valor aceito e um recusado, e invariantes de segurança dos add-ons (Secrets só com `data_wo`, default-deny nos namespaces da plataforma, policy-controller que nega sem política, mantém `failurePolicy: Fail` e sobe sem baixar a raiz TUF, Pod Security `restricted`, Roles do Argo CD sem `delete` em PVC e sem `secrets`, e a precondition do `node_cidr`) |
-| `e2e` | Cria o cluster com o mesmo `cluster/k3d.yaml`, importa a imagem, aplica o overlay dev sem o component de TLS (o e2e fica em HTTP, sem cert-manager) e roda, pelo Traefik: o teste de privilégios padrão (`tests/postgres/default-privileges.sh`: o `tasks_app` recebe DML em tabela criada pelo `tasks`, e o job falha se o mesmo teste passar para uma tabela criada pelo `postgres`); o `smoke.sh`; o upgrade, que troca a imagem promovida do overlay pela do build com carga de escrita e leitura ligada (`tests/resilience/rollout.sh`, 0 requisições com falha); a queda do banco, que apaga o pod do Postgres sob carga (`tests/resilience/postgres-outage.sh`); o teste das conexões do load balancer (`tests/ingress/worker-connections.sh`: mais conexões ociosas que o padrão de `worker_connections`, com o smoke e o `kubectl` ainda respondendo); o dos corpos incompletos (`tests/ingress/slow-bodies.sh`: 8 conexões por réplica com 1 dos 100 bytes do corpo, e `/tasks` em 200 em menos de 3 s); e 30 s de carga a 50 req/s com k6 (`loadtest/ci.js`). O upgrade e a queda do banco falham com qualquer resposta fora de 2xx (na queda, também 503 é aceito) e com qualquer timeout; o upgrade falha também com iteração descartada, e a queda, com latência máxima de 5 s ou mais. O job falha se mais de 1% das requisições do `loadtest/ci.js` der erro ou se o k6 descartar iterações; a latência sai no log só como informação ([medições](medicoes.md#upgrade-e-queda-do-banco-no-e2e)) |
-| `bootstrap` (workflow separado) | Em todo PR, em todo push na `main`, sob demanda e pelo cron de segunda-feira às 09h17 UTC. O `from-scratch` sobe tudo do zero num runner vazio com o `bootstrap.sh` (que inclui backup e restore, a recuperação a um instante no dev e o `prod-preflight.sh`) e falha se o sync do prod ou um dos smokes falhar. Depois dele rodam o `tests/controls/run.sh` (bloqueios de rede e de imagem), o `tests/controls/offline.sh` (webhook de admissão e status do prod com o cluster sem internet), o `tests/signals/run.sh` (seletores das regras e dos dashboards contra o Prometheus e o Loki vivos), o `tests/rotation/run.sh` (troca da senha do `tasks_app` no dev sob carga) e o `tests/reboot/run.sh` (reinício dos nós em outra ordem, com e sem internet, com o mesmo IP em cada um). Não é check obrigatório da `main`. [Detalhes](#job-bootstrap) |
-| `image` | Só na `main`: build e push no GHCR com a tag `sha-<SHA>` e SBOM, depois scan com Trivy do digest que foi publicado. Sem permissão de OIDC. O build não usa o cache do Actions: o conteúdo do cache não é assinado nem verificado, e qualquer job da `main` grava no escopo que o build leria. Uma camada vinda do cache entraria na imagem atestada sem o `RUN` rodar de novo |
-| `attest` | Só depois do `image` passar: atestado de proveniência do digest escaneado e `gh attestation verify` com o mesmo repositório e workflow que a promoção confere. Uma imagem reprovada no scan fica no GHCR sem atestado, e o policy-controller do prod a recusa. [Detalhes](#job-attest) |
-| `sbom` | Gera o SBOM SPDX do digest publicado com o `anchore/sbom-action`, só com `packages: read`. Fica fora do `attest`, porque a identidade OIDC desse job é a que o policy-controller aceita |
-| `postgres-check` | Constrói `images/postgres` e reprova se o Trivy achar HIGH ou CRITICAL com correção, ou segredo, na imagem. Sobe o container, confere que roda como UID 999, que aceita conexão e que não tem `gosu` nem a chave do `ssl-cert-snakeoil`. Roda também o `tests/backup/verify.sh`, da [prova da cópia antes de recriar o cluster](runbooks/recriar-cluster.md#4-provar-que-a-cópia-tem-os-dados) |
-| `postgres-image`, `postgres-sbom`, `postgres-attest` | Mesmo desenho dos jobs `image`, `sbom` e `attest`, para `ghcr.io/<OWNER>/homelab-k8s/postgres` (contexto `images/postgres`): só na `main`, mesmas permissões, mesmo BuildKit, sem cache do Actions, scan do digest publicado e atestado de proveniência e de SBOM com a identidade de `ci.yml@refs/heads/main`. O SBOM viaja no artefato `postgres-sbom` |
-| `rescan` (workflow separado) | Sob demanda e pelo cron de segunda-feira às 10h23 UTC: Trivy em cada imagem que o overlay do prod fixa e na do alert sink (`alert_sink_image`, em `infra/terraform/variables.tf`). Achado HIGH ou CRITICAL com correção falha o job se a imagem for deste repositório e vira aviso se for de terceiros. Avisa também quando há patch novo do K3s no minor do `cluster/k3d.yaml`. [Detalhes](#job-rescan) |
-| `recreate` (workflow separado) | Sob demanda e em PR que muda `cluster/k3d.yaml`, o Postgres de `k8s/base` ou um script de subida, backup ou restore. Sobe o K3s antigo, grava dados pela API, apaga o cluster, sobe o novo e falha se as linhas do dev e do prod não voltarem iguais pela cópia cifrada. Não é check obrigatório da `main`. [Detalhes](runbooks/recriar-cluster.md#ensaio) |
+| `app` | pytest contra um Postgres de verdade, com 90% de cobertura de linhas no mínimo, fuzz do contrato OpenAPI, queda do banco e versão por ETag ([API](api.md#contrato)) |
+| `manifests` | Overlays válidos nos schemas do Kubernetes e dos CRDs; a mesma imagem do Postgres, por digest, em todos os lugares que a usam; regras do Prometheus e health check do PVC no Argo CD com teste; scripts de backup, restore, pós-boot e promoção testados nas recusas, com `kubectl`, `docker` e `age` simulados; shellcheck; nenhum achado HIGH ou CRITICAL do Trivy em manifestos, Terraform e Dockerfiles, e nenhum segredo no repositório |
+| `admission-policy` | A política de imagem aceita as imagens do prod, nega uma sem atestado e nega as do prod quando exige outra branch. Só quando a política, os values do policy-controller ou o `ci.yml` mudam |
+| `terraform` | Formato, lockfile sem mudança, `validate` e `terraform test` com providers simulados: validação de variáveis e invariantes de segurança dos add-ons |
+| `e2e` | Num k3d criado para o job, com o overlay dev: privilégios padrão do banco e smoke com a imagem promovida, upgrade sob carga para a imagem do commit e, já nela, queda do Postgres sob carga, conexões ociosas e corpos incompletos na entrada, e 30 s de carga, que reprova por erro ou iteração descartada, não por latência ([medições](medicoes.md#upgrade-e-queda-do-banco-no-e2e)) |
+| `postgres-check` | A imagem do Postgres sem HIGH ou CRITICAL com correção e sem segredo, rodando como UID 999, sem `gosu` e sem a chave do `ssl-cert-snakeoil`; recusa de recuperar além de um segmento de WAL ausente ou truncado; e a [prova da cópia antes de recriar o cluster](runbooks/recriar-cluster.md#4-provar-que-a-cópia-tem-os-dados) |
+| `image`, `sbom`, `attest` | Só na `main`: imagem da API publicada no GHCR, escaneada pelo digest e só então atestada ([Atestado](#atestado)) |
+| `postgres-image`, `postgres-sbom`, `postgres-attest` | O mesmo para a imagem do Postgres |
 
-Os binários baixados no CI (k3d, k6, kubeconform e age) e o CRD do `ServiceMonitor` usado no e2e são conferidos por sha256.
+Três workflows rodam à parte:
 
-### Job manifests
+| Workflow | O que garante | Quando |
+| --- | --- | --- |
+| `bootstrap` | O ambiente inteiro sobe do zero e os controles valem nele ([Subida do zero](#subida-do-zero)) | PR e push na `main` que mudam um caminho do filtro, sob demanda e segunda-feira às 09h17 UTC |
+| `recreate` | Um cluster com dados é apagado e recriado na versão nova do K3s, e as linhas do dev e do prod voltam iguais ([ensaio](runbooks/recriar-cluster.md#ensaio)) | PR que muda o K3s, o Postgres da base ou um script do caminho, sob demanda e no dia 1 de cada mês às 09h37 UTC |
+| `rescan` | Vulnerabilidades novas nas imagens do overlay do prod e na do alert sink, e patch do K3s ([Job rescan](#job-rescan)) | Segunda-feira às 10h23 UTC, sob demanda e PR que muda o próprio workflow ou o `k3s-patch.sh` |
 
-Renderiza os dois overlays e valida com kubeconform (inclui o schema do `ServiceMonitor`), com os schemas do minor do Kubernetes lido da imagem em `cluster/k3d.yaml`. Os schemas vêm por git, de um commit fixado de cada catálogo, e um CRD de um grupo novo pede o nome do grupo na lista do passo. Se a leitura falhar ou o minor não tiver schema, o job reprova. Além disso, o job:
+Nenhum dos três é check obrigatório da `main`.
 
-- confere o label de verificação de imagem no namespace do prod, que o StatefulSet, o CronJob de backup e o serviço do CI usam a mesma imagem do Postgres do GHCR deste repositório (nenhum `image: postgres:` oficial sobra) e que o template da política tem o glob do Postgres;
-- roda `tests/ops/run.sh`, com `kubectl`, `git` e `gh` simulados: o `post-reboot.sh` só sai com 0 com tudo pronto e sem status velho; o `slo-gate.sh` recusa com queima rápida, sem a coleta do Traefik e sem a série de requisições do prod; o `prod-preflight.sh` recusa a política que não cobre a imagem ou não está em `enforce`, o namespace sem o label, um PV com `Delete` e um atestado recusado;
-- roda `promtool check rules` e os testes de regras de `tests/prometheus/` ([SLOs](observabilidade.md#slos));
-- roda o health check em Lua do PVC no CLI do Argo CD contra os manifestos de `tests/argocd-health/` e compara o status com o prefixo de cada arquivo;
-- roda `tests/backup/partial.sh` (o script do job de backup apaga dumps parciais antigos, limpa ao receber SIGTERM e espera o Postgres por até 600 s, com as ferramentas do Postgres simuladas) e `tests/backup/run.sh` (o `restore.sh` devolve à API a contagem de réplicas que leu e aborta com 0 réplicas sem `REPLICAS`; o `offsite-backup.sh` falha sem o state do Terraform, espera o cluster e o dump do dia sem um namespace segurar o outro, desiste de um comando travado e pula um dump vazio; `kubectl`, `docker` e `age` simulados);
-- roda `tests/k3s-patch/run.sh`, com o `curl` simulado: o `k3s-patch.sh` avisa com uma versão antiga, não avisa com a atual, avisa quando o minor está três ou mais atrás do mais novo e falha quando a consulta não responde ou volta sem uma versão do minor;
-- roda o shellcheck, fixado por digest, em todos os `.sh` versionados com `--severity=warning`, então só aviso ou erro reprova o job;
-- roda o Trivy, na mesma imagem fixada por digest do scan da imagem, procurando configuração insegura HIGH ou CRITICAL nos dois overlays renderizados, no `infra/terraform`, no Dockerfile da API e no do Postgres (`images/postgres`), e segredos no repositório; qualquer achado reprova o job.
+Os binários baixados no CI (k3d, k6, kubeconform, age e o tester do policy-controller) e o CRD do `ServiceMonitor` são conferidos por sha256. Os schemas do kubeconform vêm por git, de commits fixados; um CRD de grupo novo pede o nome do grupo na lista do passo.
 
-As exceções do Trivy ficam em `.trivyignore.yaml`, cada uma presa ao arquivo onde aparece e com validade até 14/06/2027, quando o achado volta a reprovar o job:
+### Exceções e limites
 
-- o `KSV-0109` no ConfigMap do initdb dos dois overlays, que casa com a palavra `PASSWORD` do `CREATE ROLE`;
-- o `KUBE-0002` no `platform-internet-egress.tf`, a única saída para `0.0.0.0/0` (TCP 443, sem faixas privadas).
+- As exceções do Trivy ficam em `.trivyignore.yaml`, com o motivo, presas a um arquivo e com validade até 14/06/2027: o `KSV-0109` no ConfigMap do initdb e o `KUBE-0002` no `platform-internet-egress.tf`. A exceção vale para o arquivo todo: outro ConfigMap com `PASSWORD` nos overlays, ou outra saída para `0.0.0.0/0` naquele `.tf`, também passaria até a validade.
+- O tester da política roda sem cluster e lê o GHCR sem credencial: com o pacote privado, o `admission-policy` falha. A imagem sem atestado é negada por não ter bundle, qualquer que seja a identidade exigida; quem testa a identidade é a troca da branch e a comparação do `issuer` e do `subject` com os deste repositório.
+- Num PR, o `from-scratch` testa o commit da branch, sem a `main` por baixo. O run do push testa o resultado do merge, que é o commit que o prod sincroniza.
+- O `manifests` reprova se o `enable-oci11` do policy-controller for ligado: com ele, a v0.15.1 aceita como atestado um arquivo sem assinatura.
+- Num PR, mudança em `infra/terraform/charts/image-policies` sem subir a `version` do `Chart.yaml` reprova, porque o provider do Helm não aplicaria.
+- O digest do Postgres muda à mão nos três arquivos que o usam, depois de publicado e atestado; o Dependabot só atualiza a base do Dockerfile. O PR que atualiza a base Python nasce vermelho até o `infra/terraform/variables.tf` receber o mesmo digest.
 
-O motivo de cada uma está no arquivo. A exceção vale para o arquivo todo: outro ConfigMap com `PASSWORD` nos overlays, ou outra saída para `0.0.0.0/0` naquele `.tf`, também passaria até a validade.
+### Subida do zero
 
-A imagem do Postgres não é atualizada pelo Dependabot: ele atualiza só a base em `images/postgres/Dockerfile`, e a referência nos três arquivos muda à mão depois que o CI publica e atesta o digest. O PR que atualiza o digest da base Python também nasce vermelho: o passo que compara a base do `app/Dockerfile` com a do alert-sink exige o mesmo digest em `infra/terraform/variables.tf`.
+O job `from-scratch` roda o `bootstrap.sh` num runner vazio, com backup, restore, recuperação a um instante no dev e sync do prod ([Subir do zero](bootstrap.md#subir-do-zero)). No cluster de pé, roda:
 
-O job também falha se `enable-oci11` aparecer com valor diferente de `"false"` em `infra/terraform/values/policy-controller.yaml` e, em PR, se algum arquivo do chart `image-policies` (fora o `Chart.yaml`) mudar sem a `version` do `Chart.yaml` mudar, porque o provider do Helm só aplica mudança no chart local quando a versão sobe.
+- `tests/controls/run.sh`: bloqueios de rede, de imagem e de leitura de Secrets, cada um com um controle positivo;
+- `tests/controls/offline.sh`: sem internet, o webhook sobe, o status do prod continua mudando e o prod não admite pod novo;
+- `tests/signals/run.sh`: os seletores das regras e dos dashboards acham séries;
+- `tests/rotation/run.sh`: troca da senha da API no dev sob carga;
+- `tests/rollback/run.sh`: o prod volta de um sync que quebra o Postgres e fica preso ([Voltar com um sync preso](entrega.md#voltar-com-um-sync-preso));
+- `tests/reboot/run.sh`: os nós voltam em outra ordem com o mesmo IP.
 
-### Job admission-policy
+### Atestado
 
-Em PR e push, só quando mudam `infra/terraform/charts/image-policies/`, `infra/terraform/values/policy-controller.yaml` ou o `ci.yml` (o job `admission-changes` decide, como o `changes` do `bootstrap`).
+O `attest` só roda depois de o scan do digest publicado passar. Uma imagem reprovada fica no GHCR sem atestado, e o policy-controller do prod a recusa. A identidade OIDC desse job é a que a política aceita, por isso só rodam nele actions do próprio GitHub e ferramentas do runner; o SBOM é gerado em outro job e chega como artefato.
 
-O job baixa o `tester-linux-amd64` da v0.15.1 do policy-controller, confere o sha256 fixado no workflow e o do `policy-controller_checksums.txt` da release, renderiza o chart com `helm template` para este repositório e roda o tester sem `-enable-oci11`: a imagem da API e a do Postgres fixadas no overlay do prod passam, e a `tasks-api` `sha-9484d6d`, sem bundle, é negada com `no valid bundles exist in registry`.
-
-Esse caso sozinho não testa a identidade: com `issuer` e `subject` trocados por `.*`, a `sha-9484d6d` continua negada com a mesma mensagem, porque não tem bundle nenhum. Por isso o job troca `@refs/heads/main` por `@refs/heads/nope` nas duas políticas e exige que as imagens do prod sejam negadas com `no matching CertificateIdentity found`. A troca só alcança a branch: um `subjectRegExp` que aceitasse o `ci.yml` de qualquer repositório ainda seria negado por ela. Por isso o job também exige que cada política tenha uma identidade só, igual ao `issuer` do GitHub Actions e ao `ci.yml` deste repositório na `main`.
-
-O tester lê o GHCR público sem credencial. Só `contents: read`.
-
-### Job bootstrap
-
-Em todo PR, em todo push na `main`, sob demanda e pelo cron de segunda-feira às 09h17 UTC. Em PR e em push, o job `changes` só libera o job `from-scratch` se a mudança toca um dos caminhos do passo `filter` em `.github/workflows/bootstrap.yml`.
-
-O `from-scratch` sobe tudo do zero num runner vazio com o `bootstrap.sh` e falha se o sync do prod ou um dos smokes falhar; em falha, imprime pods, o Application e os eventos. Depois do script, roda `tests/controls/run.sh` ([Rede do cluster](#rede-do-cluster) e [Imagem](#imagem)), `tests/controls/offline.sh`, `tests/signals/run.sh`, `tests/rotation/run.sh` e, por último, `tests/reboot/run.sh` ([Subir do zero](bootstrap.md#subir-do-zero)). O `offline.sh` rejeita, na chain `DOCKER-USER` do runner, o que sai da rede do k3d para fora dela, e confere que `ghcr.io` e o espelho TUF deixam de responder enquanto os kubelets dos três nós e o Postgres do prod continuam acessíveis. Nesse estado, os pods do webhook são recriados e têm de ficar `Ready`, um container da API do prod é parado e o status dele tem de mudar na API do Kubernetes, e nenhuma imagem pode ser admitida. A regra sai num `trap`, mesmo em falha. O passo levou 52 s no [run 51652458539](https://github.com/theunrealryan/homelab-k8s/actions/runs/51652458539). Mudanças em `tests/controls/`, `tests/signals/`, `tests/rotation/`, `tests/pitr/` e `tests/reboot/` também liberam o job num PR.
-
-Num PR, o job testa o commit da branch, sem a `main` por baixo. O run do push testa o resultado do merge, que é o commit que o prod sincroniza.
-
-Não é check obrigatório da `main`, que exige `app`, `manifests`, `terraform` e `e2e`; vira bloqueante se entrar nas regras.
-
-### Job attest
-
-Só depois do `image` passar: atestado de proveniência do digest escaneado e `gh attestation verify` com o mesmo repositório e workflow que a promoção confere. Uma imagem reprovada no scan fica no GHCR sem atestado, e o policy-controller do prod a recusa.
-
-O SBOM chega como artefato do job `sbom` e é atestado aqui. Com `id-token: write` rodam só actions do próprio GitHub (`actions/attest` e `actions/download-artifact`) e ferramentas que já vêm no runner: `docker login` para o GHCR, `gh` e `jq`.
+O build não usa o cache do Actions. O conteúdo do cache não é assinado, qualquer job da `main` grava nele, e uma camada vinda dali entraria na imagem atestada sem o `RUN` rodar de novo.
 
 ### Job rescan
 
-Sob demanda, pelo cron de segunda-feira às 10h23 UTC e em PR que muda o `rescan.yml` ou o `scripts/k3s-patch.sh`: Trivy em cada imagem que o overlay do prod fixa e na do alert sink (`alert_sink_image`, em `infra/terraform/variables.tf`), que roda no `monitoring` e o overlay não lista. Achado HIGH ou CRITICAL com correção falha o job se a imagem for deste repositório; numa imagem de terceiros, vira aviso para trocar o digest quando o upstream reconstruir.
+O Trivy olha cada imagem que o overlay do prod fixa e a do alert sink, que roda no `monitoring`. Achado HIGH ou CRITICAL com correção reprova o job se a imagem é deste repositório; numa imagem de terceiros, vira aviso para trocar o digest quando o upstream reconstruir. É o caso do `python:3.13-slim` do alert sink, com 5 HIGH em pacotes Python em 22/12/2026 (Trivy 0.77.0).
 
-O job `k3s-patch`, no mesmo workflow, roda `scripts/k3s-patch.sh`: lê a versão do K3s em `cluster/k3d.yaml` e compara com a do canal do mesmo minor em `https://update.k3s.io/v1-release/channels`, a lista de versões estáveis que o K3s publica. Versão mais nova no canal vira aviso na execução, como a imagem de terceiros, e o job passa. O mesmo aviso sai quando o minor está três ou mais atrás do canal `latest`, porque o canal de um minor sem suporte continua respondendo e o último patch dele parece em dia: em 24/12/2026, com o `k3d.yaml` na 1.34.13, minor encerrado em 27/10/2026, o script dizia "em dia". Se a consulta falhar, ou se a resposta não trouxer uma versão daquele minor, o job reprova em vez de dizer que está em dia. Ele olha o arquivo, não o cluster que está no ar ([Versão do K3s](bootstrap.md#versão-do-k3s)).
-
-Na primeira rodada local, a API saiu limpa e o `postgres:18.7` oficial teve 12 HIGH corrigidos no Debian (glibc, OpenSSL, zstd) em 15/12/2026, e 14 em 20/12/2026 (Trivy 0.77.0). Com o Postgres construído aqui, o job falha por ele também ([ADR 0016](adr/0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)).
-
-O alert sink roda o `python:3.13-slim` direto, sem o `apt` que o Dockerfile da API executa por cima. Em 22/12/2026 (Trivy 0.77.0), a camada Debian saiu sem achados e os pacotes Python da imagem tiveram 5 HIGH corrigidos (msgpack, setuptools e urllib3): o job passou com um aviso, como previsto para imagem de terceiros.
+O `scripts/k3s-patch.sh` compara a versão do `cluster/k3d.yaml` com o canal do mesmo minor que o K3s publica. Avisa quando há patch novo e quando o minor está três ou mais atrás do `latest`, porque o canal de um minor sem suporte continua respondendo e pareceria em dia. Os avisos não reprovam. Sem resposta que dê para ler, reprova. Ele olha o arquivo, não o cluster no ar ([Versão do K3s](bootstrap.md#versão-do-k3s)).
