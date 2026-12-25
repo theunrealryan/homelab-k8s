@@ -70,6 +70,10 @@ Se instalou a CA local no sistema (`homelab local CA`), remova-a:
 
 A instalação e a remoção no Chrome do Linux estão em [TLS](entrega.md#tls).
 
+Se o script parar entre o `k3d cluster stop` e o `k3d cluster start`, o cluster fica parado e um container pode ficar fora da rede. Nada se perde, porque o cluster acabou de ser criado: rode `k3d cluster delete homelab` e comece de novo. Num cluster já criado e com dados, não repita esses comandos à mão. No Docker Desktop, o `k3d cluster start` recria um container `tools`, que pega o menor IP livre e pode tomar o do load balancer.
+
+No Docker Desktop 4.54.0 para Windows, os mesmos comandos num cluster de teste com um server e dois agents mantiveram o IP dos quatro containers depois de `docker kill` e da subida na ordem inversa.
+
 ## Versão do K3s
 
 A imagem do `cluster/k3d.yaml` só vale na criação do cluster. Mudar a tag não atualiza um cluster que já existe: ele segue na versão em que nasceu até ser apagado e recriado com o `bootstrap.sh`, e `k3d cluster delete` apaga também os volumes ([Backup, restore e recuperação do zero](backup-dr.md)). Para ver a versão em uso:
