@@ -73,7 +73,7 @@ tests:
               severity: warning
               name: tasks-prod
             exp_annotations:
-              summary: "Application tasks-prod diferente da main há mais de 1 h; falta o sync manual ou alguém mudou o cluster à mão"
+              summary: "Application tasks-prod fora de Synced há mais de 1 h; falta o sync manual, alguém mudou o cluster à mão ou o Argo CD não conseguiu comparar com a main"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#argoappoutofsync"
       - eval_time: 11m
         alertname: ArgoAppUnhealthy
@@ -87,6 +87,24 @@ tests:
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#argoappunhealthy"
       - eval_time: 16m
         alertname: ArgoMetricsAbsent
+
+  - name: Application em Unknown por 1 h alerta com um texto que cobre a comparação que falhou
+    interval: 1m
+    input_series:
+      - series: 'argocd_app_info{name="tasks-prod", sync_status="Unknown", health_status="Healthy"}'
+        values: '1x70'
+    alert_rule_test:
+      - eval_time: 59m
+        alertname: ArgoAppOutOfSync
+      - eval_time: 61m
+        alertname: ArgoAppOutOfSync
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              name: tasks-prod
+            exp_annotations:
+              summary: "Application tasks-prod fora de Synced há mais de 1 h; falta o sync manual, alguém mudou o cluster à mão ou o Argo CD não conseguiu comparar com a main"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#argoappoutofsync"
 
   - name: certificado com 19 dias de validade alerta depois de 1 h; com 25 dias não
     interval: 1m
@@ -275,8 +293,15 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              source_namespace: tasks-dev
             exp_annotations:
-              summary: "Prometheus sem a idade dos dumps fora do notebook; o OffsiteBackupTooOld não consegue disparar"
+              summary: "Prometheus sem a idade do dump de tasks-dev fora do notebook; o OffsiteBackupTooOld não consegue disparar para ele"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#offsitebackupmetricabsent"
+          - exp_labels:
+              severity: warning
+              source_namespace: tasks-prod
+            exp_annotations:
+              summary: "Prometheus sem a idade do dump de tasks-prod fora do notebook; o OffsiteBackupTooOld não consegue disparar para ele"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#offsitebackupmetricabsent"
       - eval_time: 61m
         alertname: OffsiteBackupTooOld
@@ -297,19 +322,48 @@ tests:
     input_series:
       - series: 'homelab_offsite_backup_newest_dump_timestamp_seconds{instance="172.20.0.3:9100", job="node-exporter", source_namespace="tasks-prod"}'
         values: '_x70 4200x30'
+      - series: 'homelab_offsite_backup_newest_dump_timestamp_seconds{instance="172.20.0.3:9100", job="node-exporter", source_namespace="tasks-dev"}'
+        values: '_x70 4200x30'
     alert_rule_test:
       - eval_time: 61m
         alertname: OffsiteBackupMetricAbsent
         exp_alerts:
           - exp_labels:
               severity: warning
+              source_namespace: tasks-dev
             exp_annotations:
-              summary: "Prometheus sem a idade dos dumps fora do notebook; o OffsiteBackupTooOld não consegue disparar"
+              summary: "Prometheus sem a idade do dump de tasks-dev fora do notebook; o OffsiteBackupTooOld não consegue disparar para ele"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#offsitebackupmetricabsent"
+          - exp_labels:
+              severity: warning
+              source_namespace: tasks-prod
+            exp_annotations:
+              summary: "Prometheus sem a idade do dump de tasks-prod fora do notebook; o OffsiteBackupTooOld não consegue disparar para ele"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#offsitebackupmetricabsent"
       - eval_time: 80m
         alertname: OffsiteBackupMetricAbsent
       - eval_time: 80m
         alertname: OffsiteBackupTooOld
+
+  - name: rodada parcial que regrava a métrica só com o dev alerta a ausência do prod
+    interval: 1m
+    input_series:
+      - series: 'homelab_offsite_backup_newest_dump_timestamp_seconds{instance="172.20.0.3:9100", job="node-exporter", source_namespace="tasks-dev"}'
+        values: '0+60x100'
+      - series: 'homelab_offsite_backup_newest_dump_timestamp_seconds{instance="172.20.0.3:9100", job="node-exporter", source_namespace="tasks-prod"}'
+        values: '0+60x9 stale'
+    alert_rule_test:
+      - eval_time: 69m
+        alertname: OffsiteBackupMetricAbsent
+      - eval_time: 71m
+        alertname: OffsiteBackupMetricAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              source_namespace: tasks-prod
+            exp_annotations:
+              summary: "Prometheus sem a idade do dump de tasks-prod fora do notebook; o OffsiteBackupTooOld não consegue disparar para ele"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/backup.md#offsitebackupmetricabsent"
 
   - name: label de admissão ausente por 30 min alerta só no namespace que perdeu
     interval: 1m

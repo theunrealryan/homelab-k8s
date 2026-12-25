@@ -71,3 +71,66 @@ tests:
         alertname: PolicyControllerWebhookDown
       - eval_time: 12m
         alertname: PolicyControllerWebhookDown
+
+  - name: Deployment do webhook apagado com o webhook ainda registrado sai como critical em 5 min
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="cosign-system", deployment="policy-controller-webhook"}'
+        values: '2x4 stale'
+      - series: 'kube_validatingwebhookconfiguration_info{validatingwebhookconfiguration="policy.sigstore.dev"}'
+        values: '1x60'
+      - series: 'up{job="kube-state-metrics"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: PolicyControllerWebhookDown
+      - eval_time: 11m
+        alertname: PolicyControllerWebhookDown
+        exp_alerts: *webhook_down
+      - eval_time: 50m
+        alertname: PolicyControllerWebhookMissing
+
+  - name: release do policy-controller destruído deixa o prod sem verificação de imagem e alerta em 30 min
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="cosign-system", deployment="policy-controller-webhook"}'
+        values: '2x4 stale'
+      - series: 'kube_validatingwebhookconfiguration_info{validatingwebhookconfiguration="policy.sigstore.dev"}'
+        values: '1x4 stale'
+      - series: 'kube_validatingwebhookconfiguration_info{validatingwebhookconfiguration="cert-manager-webhook"}'
+        values: '1x60'
+      - series: 'up{job="kube-state-metrics"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 34m
+        alertname: PolicyControllerWebhookMissing
+      - eval_time: 36m
+        alertname: PolicyControllerWebhookMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              validatingwebhookconfiguration: policy.sigstore.dev
+            exp_annotations:
+              summary: "Webhook do policy-controller sem registro na API do Kubernetes há 30 min; o tasks-prod aceita pod novo sem verificar a imagem"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#policycontrollerwebhookmissing"
+      - eval_time: 36m
+        alertname: PolicyControllerWebhookDown
+
+  - name: sem o kube-state-metrics os alertas do webhook não disparam
+    interval: 1m
+    input_series:
+      - series: 'up{job="kube-state-metrics"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: PolicyControllerWebhookDown
+      - eval_time: 50m
+        alertname: PolicyControllerWebhookMissing
+      - eval_time: 50m
+        alertname: KubeStateMetricsDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Prometheus sem coletar o kube-state-metrics; os alertas de réplicas, de backup e do webhook de imagem não conseguem disparar"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#kubestatemetricsdown"

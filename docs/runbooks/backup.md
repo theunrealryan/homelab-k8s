@@ -77,7 +77,7 @@ kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prom
 
 ## OffsiteBackupMetricAbsent
 
-O Prometheus está há 1 h sem a série `homelab_offsite_backup_newest_dump_timestamp_seconds`, e sem ela o `OffsiteBackupTooOld` não dispara. Ao fim de cada rodada sem falhas, o script grava a série em `/var/lib/node-exporter/textfile/offsite_backup.prom`, dentro do container do nó `k3d-homelab-server-0`, e o node-exporter desse nó lê o diretório pelo coletor textfile. Depois de recriar o cluster, a série só volta na próxima rodada; rodar a tarefa à mão logo depois da subida evita este alerta.
+O Prometheus está há 1 h sem a série `homelab_offsite_backup_newest_dump_timestamp_seconds` do namespace em `source_namespace`, e sem ela o `OffsiteBackupTooOld` não dispara para ele. O alerta sai uma vez para cada namespace, `tasks-dev` e `tasks-prod`. Ao fim de cada rodada sem falhas, o script grava a série em `/var/lib/node-exporter/textfile/offsite_backup.prom`, dentro do container do nó `k3d-homelab-server-0`, e o node-exporter desse nó lê o diretório pelo coletor textfile. Depois de recriar o cluster, a série só volta na próxima rodada; rodar a tarefa à mão logo depois da subida evita este alerta.
 
 ```bash
 MSYS_NO_PATHCONV=1 docker exec k3d-homelab-server-0 cat /var/lib/node-exporter/textfile/offsite_backup.prom
@@ -87,6 +87,7 @@ kubectl get ds kube-prometheus-stack-prometheus-node-exporter -n node-exporter -
 
 | Situação | Causa | O que fazer |
 | --- | --- | --- |
+| Arquivo presente, sem a linha do namespace do alerta | A última rodada foi parcial, como `offsite-backup.sh tasks-dev`: cada rodada regrava o arquivo só com os namespaces que recebeu | Rodar a tarefa à mão, que copia os dois |
 | Arquivo ausente | Cluster recriado, porque o arquivo vive no container do nó, ou nenhuma rodada sem falhas desde a subida | Rodar a tarefa à mão |
 | `node_textfile_scrape_error` igual a 1 na linha com `nodename="k3d-homelab-server-0"` | Arquivo malformado ou sem permissão de leitura | Apagar o arquivo e rodar a tarefa |
 | Arquivo presente, erro igual a 0 e nenhum `--collector.textfile.directory` nos args | O DaemonSet perdeu o flag ou o mount | `terraform -chdir=infra/terraform plan` e aplicar |
