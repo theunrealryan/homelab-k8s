@@ -180,6 +180,8 @@ O job `from-scratch` roda o `bootstrap.sh` num runner vazio, com backup, restore
 - `tests/rollback/run.sh`: o prod volta de um sync que quebra o Postgres e fica preso ([Voltar com um sync preso](entrega.md#voltar-com-um-sync-preso));
 - `tests/reboot/run.sh`: os nós voltam em outra ordem com o mesmo IP.
 
+Têm teste de bloqueio a rede do cluster, a admissão de imagem no `tasks-prod`, com e sem internet, e a leitura de Secrets pelos componentes de observabilidade. O resultado, com as linhas que o comprovam, aparece no resumo de cada run do [`bootstrap`](https://github.com/theunrealryan/homelab-k8s/actions/workflows/bootstrap.yml?query=branch%3Amain) em que o `from-scratch` roda; o GitHub só mostra o resumo a quem está logado.
+
 ### Atestado
 
 O `attest` só roda depois de o scan do digest publicado passar. Uma imagem reprovada fica no GHCR sem atestado, e o policy-controller do prod a recusa. A identidade OIDC desse job é a que a política aceita, por isso só rodam nele actions do próprio GitHub e ferramentas do runner; o SBOM é gerado em outro job e chega como artefato.
