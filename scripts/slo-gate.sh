@@ -16,6 +16,7 @@ no_data() {
 }
 
 if ! scraped=$(query 'up{job="monitoring/traefik"} == 1') || ! measured=$(query 'tasks_api:requests:rate5m{namespace="tasks-prod"}') ||
+  ! enough=$(query 'tasks_api:requests_non_error:rate1h{namespace="tasks-prod"} * 3600 >= 50 or tasks_api:requests_non_error:rate6h{namespace="tasks-prod"} * 21600 >= 50') ||
   ! fast=$(firing critical) || ! slow=$(firing warning); then
   echo "a consulta ao Prometheus falhou; a promoção espera o gate responder" >&2
   exit 1
@@ -38,6 +39,10 @@ if [ -n "$fast" ]; then
   echo "queima rápida de orçamento no tasks-prod; pela ADR 0013, só a promoção da correção segue, com SLO_GATE_REASON registrando qual; a volta para a revisão anterior é pelo sync do Argo CD:" >&2
   echo "$fast" >&2
   exit 1
+fi
+
+if [ -z "$enough" ]; then
+  echo "aviso: o tasks-prod teve menos de 50 requisições sem erro na última hora e nas últimas 6 h; abaixo desse mínimo a queima rápida pode não disparar, e a falta dela não diz nada sobre a versão no ar" >&2
 fi
 
 if [ -n "$slow" ]; then
