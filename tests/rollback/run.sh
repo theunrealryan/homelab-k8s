@@ -49,7 +49,8 @@ state() {
 }
 
 kubectl get secret homelab-ca -n cert-manager --context "$ctx" -o jsonpath='{.data.ca\.crt}' | base64 -d >"$work/ca.crt"
-good=$(app '{.status.operationState.syncResult.revision}')
+history=$(app '{range .status.history[*]}{.deployedAt} {.revision}{"\n"}{end}')
+good=$(tail -n 1 <<<"$history" | cut -d' ' -f2)
 repo_url=$(app '{.spec.source.repoURL}')
 for n in 1 2 3; do
   call -f -o /dev/null -X POST -H 'Content-Type: application/json' -d "{\"title\":\"rollback $n\"}" "https://$host:8443/tasks"
@@ -62,6 +63,8 @@ request json '[{"op":"add","path":"/operation","value":{"initiatedBy":{"username
 wait_for 180 "postgres-0 em CrashLoopBackOff e a operação presa nele" broken_and_held || { state; fail "o sync não quebrou o Postgres"; }
 state
 echo "/ready: $(ready_code)"
+[ "$(app '{range .status.history[*]}{.deployedAt} {.revision}{"\n"}{end}')" = "$history" ] || fail "o sync preso entrou em .status.history"
+echo "ok: o sync preso não entrou em .status.history, e a última entrada é $good"
 
 echo "== só o kubectl patch com o SHA anterior"
 held=$(app '{.status.operationState.startedAt}')
@@ -77,13 +80,14 @@ echo "== prod-sync.sh sem --terminate"
 rc=0
 bash "$repo/scripts/prod-sync.sh" "$good" "$ctx" >"$work/refused" 2>&1 || rc=$?
 cat "$work/refused"
-if [ "$rc" -ne 1 ] || ! grep -q 'StatefulSet/postgres' "$work/refused"; then
-  fail "esperada a recusa com o recurso que segura a operação, veio $rc"
+terminate=$(grep -o -- '--terminate=.*' "$work/refused" || true)
+if [ "$rc" -ne 1 ] || [ "$terminate" != "--terminate=$held" ] || ! grep -q 'StatefulSet/postgres' "$work/refused"; then
+  fail "esperada a recusa com o recurso que segura a operação e o início dela, veio $rc"
 fi
 
-echo "== prod-sync.sh --terminate"
+echo "== prod-sync.sh $terminate"
 back=$SECONDS
-bash "$repo/scripts/prod-sync.sh" "$good" "$ctx" --terminate >"$work/sync" 2>&1 &
+bash "$repo/scripts/prod-sync.sh" "$good" "$ctx" "$terminate" >"$work/sync" 2>&1 &
 sync=$!
 if ! wait_for 120 "pedido para apagar o postgres-0" grep -q 'kubectl delete pod postgres-0' "$work/sync"; then
   cat "$work/sync"
