@@ -409,7 +409,7 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     PayloadTooLarge:
-      description: Corpo acima de 16 KiB
+      description: Corpo acima de 16 KiB. Acima de 32 KiB quem responde é o Traefik, com texto puro e sem estes headers
       headers:
         X-Content-Type-Options:
           $ref: "#/components/headers/XContentTypeOptions"

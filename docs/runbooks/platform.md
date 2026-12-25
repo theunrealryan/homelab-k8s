@@ -1,6 +1,6 @@
 # Runbook: plataforma
 
-Alertas dos grupos `pods`, `logging`, `admission`, `certificates` e `argocd` em `infra/terraform/values/kube-prometheus-stack.yaml`. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log ([Roteamento de alertas](../observabilidade.md#roteamento-de-alertas)):
+Alertas dos grupos `pods`, `logging`, `kube-state-metrics`, `admission`, `certificates` e `argocd` em `infra/terraform/values/kube-prometheus-stack.yaml`. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log ([Roteamento de alertas](../observabilidade.md#roteamento-de-alertas)):
 
 ```bash
 kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab --tail=20
@@ -31,6 +31,24 @@ kubectl label namespace tasks-prod policy.sigstore.dev/include- --context k3d-ho
 O jeito de parar decide se o prod volta. Com `docker stop` ou `k3d cluster stop`, os pods do `k3d-homelab-server-0` que não são de DaemonSet são recriados na subida; com `docker kill`, os mesmos pods voltam. Foi assim no K3s 1.35.5 e no 1.35.12 ([run 51659359877](https://github.com/theunrealryan/homelab-k8s/actions/runs/51659359877)). Sem internet, o webhook nega o pod recriado: no [run 51656832277](https://github.com/theunrealryan/homelab-k8s/actions/runs/51656832277), depois de uma parada ordenada, o `postgres-0` do `tasks-prod` não foi criado e o `/ready` do prod seguia em 503 aos 243 s, com o dev em 200.
 
 Antes de parar o cluster de propósito, confira se haverá internet na volta. Se o prod já está assim, religue a rede, e o StatefulSet cria o pod na próxima tentativa, ou use a quebra de vidro acima.
+
+## KubeStateMetricsDown
+
+O Prometheus não coleta o kube-state-metrics há 5 min. É dele que vem o estado dos objetos do Kubernetes, e sem ele ficam mudos o `TasksApiNoReplicasAvailable`, o `PolicyControllerWebhookDown`, o `PodStuckCreateContainerError` e os três do backup no cluster, além das regras `Kube*` do chart que leem as mesmas métricas. Até ele voltar, olhe o prod e o último backup direto na API do Kubernetes:
+
+```bash
+kubectl get deploy,statefulset,cronjob -n tasks-prod --context k3d-homelab
+kubectl get jobs -n tasks-prod --context k3d-homelab
+```
+
+Depois, a causa. Se o pod está `Ready`, o problema é a coleta: o ServiceMonitor ou a rede dentro do `monitoring`.
+
+```bash
+kubectl get pods -n monitoring --context k3d-homelab -l app.kubernetes.io/name=kube-state-metrics
+kubectl describe deploy kube-prometheus-stack-kube-state-metrics -n monitoring --context k3d-homelab
+kubectl logs deploy/kube-prometheus-stack-kube-state-metrics -n monitoring --context k3d-homelab --tail=50
+kubectl get servicemonitor kube-prometheus-stack-kube-state-metrics -n monitoring --context k3d-homelab
+```
 
 ## NamespaceAdmissionLabelMissing
 

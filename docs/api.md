@@ -12,7 +12,7 @@
 | `GET` | `/health` | Confirma que o processo responde, sem tocar no banco. A sonda de liveness usa a porta `metrics` ([ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)) |
 | `GET` | `/ready` | *Readiness*: testa o Postgres e confere se o schema está na versão que o código espera |
 
-As métricas Prometheus ficam em `:9100/metrics`, na porta `metrics` do mesmo Service. O Ingress só encaminha para a porta `http`, e a NetworkPolicy só deixa o Prometheus chegar na `metrics`. Corpos acima de 16 KiB recebem 413. Um JSON aninhado demais para o parser (16 mil `[` cabem nos 16 KiB) recebe 400 como qualquer corpo inválido. Um método fora dos aceitos pela rota recebe 405 com o header `Allow`.
+As métricas Prometheus ficam em `:9100/metrics`, na porta `metrics` do mesmo Service. O Ingress só encaminha para a porta `http`, e a NetworkPolicy só deixa o Prometheus chegar na `metrics`. Corpos acima de 16 KiB recebem 413: até 32 KiB quem responde é a API, com o erro em JSON; acima disso é o Traefik, com o texto `Request Entity Too Large` ([Entrada](seguranca.md#entrada)). Um JSON aninhado demais para o parser (16 mil `[` cabem nos 16 KiB) recebe 400 como qualquer corpo inválido. Um método fora dos aceitos pela rota recebe 405 com o header `Allow`.
 
 As quatro rotas da versão Swarm (`GET` e `POST /tasks`, `PUT` e `DELETE /tasks/<id>`) continuam, com o mesmo corpo nas respostas de sucesso. `GET /tasks/<id>`, `/health`, `/ready`, a paginação e o `ETag` não existiam lá. A validação de entrada ficou mais estrita (tamanho do título e `done` booleano).
 
