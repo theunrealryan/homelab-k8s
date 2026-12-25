@@ -4,7 +4,8 @@ cd "$(dirname "$0")/../.."
 . tests/kubeadm/lib.sh
 
 snap=/var/backups/etcd/ensaio.db
-crictl='sudo crictl --runtime-endpoint unix:///run/containerd/containerd.sock'
+later='^sleep 3600'
+web='^httpd -f'
 
 marker() {
   local out
@@ -12,10 +13,10 @@ marker() {
   case "$out" in *'(NotFound)'*) echo ausente ;; *) echo "$out" ;; esac
 }
 markers() { echo "A=$(marker drill-a) B=$(marker drill-b)"; }
-containers() { on_w "$crictl ps -q --name '^$1\$'"; }
-running() { [ -n "$(containers "$1")" ]; }
-stopped() { on_w "out=\$($crictl ps -q --name '^$1\$') && test -z \"\$out\""; }
-control_plane_stopped() { on_cp "out=\$($crictl ps -q --name '^(etcd|kube-.*(apiserver|manager|scheduler))\$') && test -z \"\$out\""; }
+pids() { on_w "pgrep -f '$1'"; }
+old_web_gone() { [ "$(kc get pods -l app=web -o name | wc -l)" -eq 2 ]; }
+stopped() { on_w "pgrep -f '$1' >/dev/null; test \$? -eq 1"; }
+control_plane_stopped() { on_cp "pgrep -f '^(etcd|kube-apiserver|kube-controller-manager|kube-scheduler) ' >/dev/null; test \$? -eq 1"; }
 api_ready() { [ "$(curl -sk -m 2 -o /dev/null -w '%{http_code}' "https://$cp_ip:6443/readyz")" = 200 ]; }
 renewed() {
   local at
@@ -40,6 +41,9 @@ restore() {
     --initial-advertise-peer-urls "$advertise" --bump-revision 1000000000 --mark-compacted
 }
 
+kc rollout restart deployment/web
+kc rollout status deployment/web --timeout=180s
+wait_for 60 old_web_gone
 step "snapshot com A, depois B"
 kc create configmap drill-a --from-literal=quando=antes
 etcdctl snapshot save "$snap" >/dev/null 2>&1
@@ -53,16 +57,15 @@ restored="A=$uid_a B=ausente"
 [ "$(markers)" != "$restored" ] || die "a conferência já passa com B no ar"
 echo "ok: controle: a conferência do restore reprova antes da perda, porque B existe"
 rv_before=$(kc get configmap drill-b -o jsonpath='{.metadata.resourceVersion}')
-later_id=$(containers busybox)
-web_ids=$(containers web)
-[ -n "$later_id" ] && [ -n "$web_ids" ] || die "containers de teste não rodam no $w_name"
+later_pid=$(pids "$later")
+web_pid=$(pids "$web") || die "nenhuma réplica da aplicação roda no $w_name"
 
 probe_all
 step "perda do etcd"
 lost_at=$(now_ms)
 lose_etcd
 if api_ready; then die "a API respondeu sem etcd"; fi
-expect "pod criado depois do snapshot segue rodando com a API fora" "$later_id" "$(containers busybox)"
+expect "processo do pod criado depois do snapshot segue vivo com a API fora, PID" "$later_pid" "$(pids "$later")"
 on_cp "sudo sh -c 'cp $snap $snap.ruim && dd if=/dev/urandom of=$snap.ruim bs=4096 seek=100 count=1 conv=notrunc status=none'"
 if out=$(restore "$snap.ruim" /tmp/ruim 2>&1); then die "o etcdutl aceitou o snapshot corrompido"; fi
 grep -q 'expected sha256' <<<"$out" || die "o snapshot corrompido falhou por outro motivo: $out"
@@ -75,8 +78,8 @@ echo "== etcdutl snapshot restore: $(since "$restore_at") s"
 start_control_plane
 echo "== API de volta $(since "$restore_at") s depois do início do restore e $(since "$lost_at") s depois da perda"
 expect "A volta com o mesmo UID e B não existe" "$restored" "$(markers)"
-wait_for 180 stopped busybox
-echo "== container do pod criado depois do snapshot parado $(since "$api_at") s depois da API"
+wait_for 180 stopped "$later"
+echo "== processo do pod criado depois do snapshot parado $(since "$api_at") s depois da API"
 expect "Deployment criado depois do snapshot" "" "$(kc get deployment depois --ignore-not-found -o name)"
 wait_for 120 renewed "$cp_name"
 wait_for 120 renewed "$w_name"
@@ -90,8 +93,8 @@ kc create configmap drill-c --from-literal=quando=restaurado
 rv_after=$(kc get configmap drill-c -o jsonpath='{.metadata.resourceVersion}')
 [ "$rv_after" -gt "$rv_before" ] || die "a revisão andou para trás: $rv_before para $rv_after"
 echo "ok: resourceVersion só cresce: $rv_before antes da perda, $rv_after depois do restore"
-for id in $web_ids; do grep -q "$id" <<<"$(containers web)" || die "o restore reiniciou um container que já estava no snapshot"; done
-echo "ok: containers da aplicação que estavam no snapshot não reiniciaram"
+grep -qxF "$web_pid" <<<"$(pids "$web")" || die "o restore reiniciou o processo $web_pid, que já estava no snapshot"
+echo "ok: a aplicação que estava no snapshot não reiniciou, PID $web_pid"
 bash "$root/scripts/smoke.sh" "http://$w_ip:30080" tasks.dev.localhost
 bash "$here/netpol-check.sh" "$kubeconfig"
 echo "ok: NetworkPolicy bloqueia e permite depois do restore"
@@ -99,17 +102,17 @@ end=$(now_ms)
 for name in api web tasks; do measure "$name" "$lost_at" "$end" "da perda ao fim das conferências"; done
 
 step "controle: etcd vazio, sem restore"
-running web || die "sem container web para observar"
+pids "$web" >/dev/null || die "sem processo da aplicação para observar"
 lose_etcd
 start_control_plane
 expect "sem restore a conferência reprova, A também sumiu" "A=ausente B=ausente" "$(markers)"
 out=$(kc get nodes 2>&1) || true
 echo "== admin.conf com etcd vazio: $(head -1 <<<"$out")"
 for _ in $(seq 1 120); do
-  if stopped web; then break; fi
+  if stopped "$web"; then break; fi
   sleep 1
 done
-if stopped web; then
+if stopped "$web"; then
   echo "== com etcd vazio o kubelet do $w_name parou a aplicação $(since "$api_at") s depois da API"
 else
   echo "== com etcd vazio a aplicação seguia rodando no $w_name $(since "$api_at") s depois da API"

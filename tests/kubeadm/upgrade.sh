@@ -25,7 +25,7 @@ install() {
   node_ssh "$port" "sudo sh -c 'apt-mark unhold $* && apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq$pkgs && apt-mark hold $*'" \
     >"$work/apt.log" 2>&1 || { tail -20 "$work/apt.log" >&2; die "apt falhou para $*"; }
 }
-new_kubelet() { [ "$(kc get node "$1" -o jsonpath='{.status.nodeInfo.kubeletVersion}')" = "v$target" ]; }
+new_kubelet() { [ "$(kc get node "$1" -o jsonpath='{.status.nodeInfo.kubeletVersion}' 2>/dev/null)" = "v$target" ]; }
 upgrade_kubelet() {
   local name=$1 port=$2
   shift 2
@@ -86,6 +86,7 @@ applied=$(now_ms)
 on_cp "sudo kubeadm upgrade apply v$target --yes"
 step "kubeadm upgrade apply terminou em $(since "$applied") s"
 measure api "$applied" "$(now_ms)" "durante o kubeadm upgrade apply"
+on_cp "sudo journalctl -u kubelet --no-pager --since '-4min' | grep -E 'etcd-kcp|kube-apiserver-kcp' | cut -c1-330 | head -150"
 [ "$bad" -gt 0 ] || die "a sonda não viu o apiserver reiniciar; ela não mede nada"
 upgrade_kubelet "$cp_name" "$cp_port" kubectl
 step "$cp_name atualizado"

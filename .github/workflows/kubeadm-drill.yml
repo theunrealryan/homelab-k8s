@@ -61,5 +61,5 @@ jobs:
           kubectl --kubeconfig kubeconfig get nodes,pods -A -o wide || true
           for port in 2222 2223; do
             ssh -i id_ed25519 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -p "$port" ubuntu@127.0.0.1 \
-              'sudo crictl --runtime-endpoint unix:///run/containerd/containerd.sock ps -a; sudo journalctl -u kubelet --no-pager -n 40' || true
+              'sudo ctr -n k8s.io tasks ls; sudo journalctl -u kubelet --no-pager -n 40' || true
           done
