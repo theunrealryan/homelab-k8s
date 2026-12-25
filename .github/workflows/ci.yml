@@ -264,6 +264,8 @@ jobs:
           if docker exec -u 0 pg-check sh -c 'command -v gosu || test -e /etc/ssl/private/ssl-cert-snakeoil.key'; then exit 1; fi
       - name: A write made right after a Postgres restart is archived within the recovery point
         run: bash tests/pitr/restart-rpo.sh postgres-check
+      - name: Postgres and the WAL archiver stop on their own during the first base backup
+        run: bash tests/pitr/stop-in-time.sh postgres-check
 
   admission-changes:
     runs-on: ubuntu-latest

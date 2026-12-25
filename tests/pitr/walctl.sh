@@ -29,12 +29,19 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 mkdir -p "$dir"
+[ -z "${STUB_BASE_WAIT:-}" ] || { touch "$STUB_BASE_WAIT"; exec sleep 20; }
 printf 'START WAL LOCATION: 0/5000028 (file 000000010000000000000005)\n' >"$dir/backup_label"
 head -c "$((${STUB_BASE_KB:-1024} * 1024))" /dev/zero >"$dir/data"
 EOS
 cat >"$work/bin/pg_verifybackup" <<'EOS'
 #!/bin/sh
 [ "${STUB_VERIFY:-ok}" = ok ]
+EOS
+cat >"$work/bin/rm" <<'EOS'
+#!/bin/sh
+for last; do :; done
+[ -z "${RM_CALLS:-}" ] || echo "${last##*/}" >>"$RM_CALLS"
+PATH=/usr/bin:/bin exec rm "$@"
 EOS
 chmod +x "$work/bin/"*
 
@@ -98,9 +105,10 @@ new_root happy
 oldest=$(stamp '3 days')
 mk_base "$root/111/base" "$oldest" 1024
 mk_base "$root/111/base" "$(stamp '2 days')" 1024
-out=$(run_tick ARCHIVE_CAPACITY_MB=200)
+out=$(run_tick ARCHIVE_CAPACITY_MB=200 RM_CALLS="$work/calls-rm")
 echo "$out"
 check "base verificada entra e a mais antiga sai" '[ "$(ls "$root/111/base" | wc -l)" -eq 2 ] && [ ! -d "$root/111/base/$oldest" ]'
+check "a base mais antiga perde o nome final antes de ser apagada" 'grep -q "^\.partial-.*$oldest" "$work/calls-rm" && ! grep -qx "$oldest" "$work/calls-rm"'
 
 new_root idle
 mk_base "$root/111/base" "$(stamp '1 hour')" 1024
@@ -120,5 +128,21 @@ echo 222 >"$work/state.sysid"
 touch -d '3 days ago' "$root/111/base/$(ls "$root/111/base")"
 out=$(run_tick ARCHIVE_CAPACITY_MB=100 WALCTL_ROUND=1 STUB_SYSID=333)
 check "base devida com identificador diferente do cache não é gravada no diretório antigo" '[ "$(ls "$root/111/base" | wc -l)" -eq 1 ] && [ ! -e "$work/state.sysid" ]'
+
+new_root stop
+env PATH="$work/bin:$PATH" ARCHIVE_ROOT="$root" WAL_SCRIPTS="$comp" WALCTL_STATE="$work/state" STUB_BASE_WAIT="$work/base-started" \
+  sh "$comp/walctl.sh" >/dev/null 2>&1 &
+pid=$!
+for _ in $(seq 1 100); do
+  [ -e "$work/base-started" ] && break
+  sleep 0.1
+done
+kill -TERM "$pid"
+for _ in $(seq 1 50); do
+  kill -0 "$pid" 2>/dev/null || break
+  sleep 0.1
+done
+check "SIGTERM no meio do base backup encerra o arquivador em 5 s" '[ -e "$work/base-started" ] && ! kill -0 "$pid" 2>/dev/null'
+kill -9 "$pid" 2>/dev/null || true
 
 exit "$fails"
