@@ -21,6 +21,8 @@ Consultas úteis no Explore:
 sum by (url_rule, method) (rate(flask_http_request_duration_seconds_count{namespace="tasks-dev"}[5m]))
 ```
 
+Um método fora de `GET`, `HEAD`, `POST`, `PUT`, `DELETE`, `OPTIONS` e `PATCH` entra nas métricas da API como `method="OTHER"`. Antes, cada método inventado pelo cliente criava séries novas: 20 deles deixaram 21 séries em `flask_http_request_total`, contra 3 hoje. O access log do gunicorn continua com o método recebido.
+
 ```logql
 {namespace="tasks-dev", app="tasks-api"} |= "POST /tasks"
 ```
