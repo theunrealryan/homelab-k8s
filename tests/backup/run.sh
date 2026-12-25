@@ -128,7 +128,7 @@ run_restore 0 0
 verdict "REPLICAS=0 aborta" 1 "$rc"
 
 cluster_keep=$(grep -A1 'name: KEEP$' "$repo/k8s/base/postgres-backup.yaml" | sed -n 's/.*value: "\([0-9]*\)"$/\1/p')
-offsite_keep=$(sed -n 's/^keep="${KEEP:-\([0-9]*\)}"$/\1/p' "$repo/scripts/offsite-backup.sh")
+offsite_keep=$(sed -n 's/^keep="${OFFSITE_KEEP:-\([0-9]*\)}"$/\1/p' "$repo/scripts/offsite-backup.sh")
 verdict "a cópia externa guarda pelo menos os dumps do cluster (${cluster_keep:-?} e ${offsite_keep:-?})" 1 "$([ "${offsite_keep:-0}" -ge "${cluster_keep:-9999}" ] && echo 1 || echo 0)"
 
 state="$work/infra/terraform/terraform.tfstate"
@@ -240,7 +240,7 @@ for tool in kubectl docker docker-cp; do
   verdict "$tool travado não prende o script" 1 "$([ $((SECONDS - start)) -lt 60 ] && echo 1 || echo 0)"
 done
 
-run_offsite TF_STATE= KEEP=1 STUB_RECENT="$recent" STUB_RM_FAILS=20260101T000000Z.dump.age
+run_offsite TF_STATE= OFFSITE_KEEP=1 STUB_RECENT="$recent" STUB_RM_FAILS=20260101T000000Z.dump.age
 verdict "falha ao apagar cópia antiga falha a rodada" 1 "$rc"
 verdict "falha ao apagar cópia antiga não atualiza a métrica" 0 "$(metric_writes)"
 
@@ -319,6 +319,13 @@ run_again
 verdict "chave pública repetida no arquivo não conta como troca" 0 "$(encryptions)"
 
 seed
+before=$(copies)
+run_again KEEP=1
+verdict "KEEP=1, que o pitr-restore.sh usa para manter o pod, não apaga nenhuma cópia externa" "0 $before" "$rc $(copies)"
+run_again OFFSITE_KEEP=1
+verdict "OFFSITE_KEEP=1 deixa só a cópia mais nova" "./tasks-dev/$recent.age ./terraform/$state_name" "$(copies | xargs)"
+
+seed
 run_again
 : >"$dest/tasks-dev/$first.age"
 : >"$dest/terraform/$state_name"
@@ -372,7 +379,7 @@ verdict "troca da chave avisa quantas cópias ficaram com a antiga" 1 "$(logged 
 verdict "troca da chave não avisa do state, que não tem cópia antiga" 0 "$(logged 'terraform: .* fora da origem')"
 run_again
 verdict "rodada depois da troca não cifra nada" 0 "$(encryptions)"
-run_again KEEP=1
+run_again OFFSITE_KEEP=1
 verdict "a retenção não apaga as cópias guardadas" "age1velha age1velha" "$(key_of "tasks-dev/$first.age.$old") $(key_of "tasks-dev/$recent.age.$old")"
 seed
 run_again
