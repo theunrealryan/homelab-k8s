@@ -10,7 +10,7 @@
 | Transporte | HTTPS na API com certificado de 90 dias de uma CA local restrita a `localhost` e `127.0.0.0/8`; HTTP redireciona para HTTPS ([TLS](entrega.md#tls)) |
 | Pods | Pod Security Standard `restricted` nos dois namespaces da aplicação; containers sem root, sem capabilities, com `seccomp` `RuntimeDefault` e sistema de arquivos raiz somente leitura (API e Postgres); sem token de ServiceAccount montado |
 | Pods da plataforma | `enforce` do Pod Security por namespace, no Terraform: `restricted` em `argocd`, `cert-manager`, `cosign-system` e `monitoring`, e `privileged` só em `node-exporter`. O chart do policy-controller 0.10.8 não define `runAsNonRoot` nem `seccomp` por padrão, então os values preenchem os dois. [Detalhes](#pods-da-plataforma) |
-| Rede do cluster | Entrada e saída bloqueadas por padrão nos namespaces da aplicação e em `argocd`, `cert-manager`, `cosign-system` e `monitoring`, com as aberturas listadas no detalhe. A API recebe do Traefik e do Prometheus e só sai para o Postgres e o DNS. Na plataforma, só o `argocd-repo-server` e o webhook do policy-controller saem para a internet, pela 443. [Detalhes](#rede-do-cluster) |
+| Rede do cluster | Entrada e saída bloqueadas por padrão nos namespaces da aplicação e em `argocd`, `cert-manager`, `cosign-system` e `monitoring`, com as aberturas listadas no detalhe. A API recebe do Traefik e do Prometheus e só sai para o Postgres e o DNS. Nesses quatro da plataforma, só o `argocd-repo-server` e o webhook do policy-controller saem para a internet, pela 443. O `kube-system` não tem NetworkPolicy. [Detalhes](#rede-do-cluster) |
 | Entrada | *Rate limit* no Traefik (`Middleware` `tasks-api-ratelimit`): média de 400 req/s com *burst* de 200 por host; o excedente recebe 429. O limite corta uma enxurrada, mas não mantém o SLO de latência. O Traefik só repassa a requisição depois de receber o corpo inteiro (`tasks-api-buffering`, até 32 KiB). [Detalhes](#entrada) |
 | Banco | A API conecta com o papel `tasks_app`, sem superuser e só com DML nas tabelas do `public`: `SELECT`, `INSERT`, `UPDATE` e `DELETE`, sem `CREATE` no schema e sem permissão de escrita em `schema_migrations`. O initContainer `migrate` conecta com o papel `tasks`, dono do banco e das tabelas ([ADR 0018](adr/0018-api-com-papel-so-dml.md)) |
 | Aplicação | SQL parametrizado, validação de entrada, limite de 16 KiB por requisição, erros de banco viram 503 sem detalhe interno, métricas fora do Ingress |
@@ -41,6 +41,8 @@ O node-exporter usa a rede do nó, onde NetworkPolicy não se aplica; a porta 91
 Conferido com dry-run no servidor dos templates dos charts, hooks incluídos, e com o restart de um Deployment de cada namespace.
 
 ### Rede do cluster
+
+O bloqueio por padrão vale para os seis namespaces citados aqui. `kube-system` (Traefik, CoreDNS, metrics-server e local-path), `node-exporter` e `default` não têm NetworkPolicy. A saída dos pods deles só para no bloqueio de entrada do destino.
 
 Entrada e saída bloqueadas por padrão nos namespaces da aplicação. A API recebe do Traefik e do Prometheus e só sai para o Postgres e o DNS; o Postgres só recebe da API e do job de backup, que só sai para o Postgres e o DNS. No `monitoring`, Loki, Prometheus e Grafana só aceitam os pods que precisam deles.
 
@@ -110,7 +112,7 @@ Os charts do Alloy, do Grafana, do Loki e do kube-state-metrics davam às suas S
 
 Conferido com `kubectl auth can-i get secrets` e `list secrets` nos namespaces `tasks-prod`, `cert-manager`, `argocd` e `monitoring`: `no` para os quatro; para o Alloy, `no` também em `nodes`, `nodes/metrics`, `nodes/proxy` e `/metrics`. O `tests/controls/run.sh` consulta `get`, `list` e `watch` de Secrets a cada `from-scratch`: `no` nesses namespaces para os quatro, o Prometheus e o Alertmanager, e `yes` para o Traefik, o controle positivo. Também confere que o K3s responde `Encryption Status: Enabled`.
 
-O controller e o server do Argo CD leem os Secrets do `argocd` e não os do `tasks-prod`, do `cert-manager` e do `monitoring`, na mesma consulta.
+O controller e o server do Argo CD leem os Secrets do `argocd` e não os do `tasks-prod`, do `cert-manager` e do `monitoring`, na mesma consulta. O controller ainda chega ao Secret do Postgres por um caminho indireto: quem o comprometer pode criar no `tasks-prod` um Deployment com a imagem atestada e montar o Secret nele.
 
 Continuam lendo Secrets em todo o cluster os componentes que dependem deles:
 
