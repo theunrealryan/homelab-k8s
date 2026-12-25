@@ -60,14 +60,14 @@ Uma `precondition` no Terraform falha o plan se algum IP de nó ficar fora do `n
 
 Em 14/12/2026, depois de reiniciar todos os pods da plataforma: 29 de 29 targets `up`, refresh do Argo sem erro, imagem assinada admitida, imagem sem política recusada e 284 linhas no Loki em 2 min. Do `argocd-server`, o GitHub na 443 e o Postgres do prod ficam bloqueados; o repo-server não sai pela 22.
 
-O job `from-scratch` confere estes bloqueios no cluster recém-criado, com `tests/controls/run.sh`. Antes, um pod autorizado conecta no mesmo IP e porta:
+O job `from-scratch` confere estes bloqueios no cluster recém-criado, com `tests/controls/run.sh`. Antes e depois deles, um pod autorizado conecta no mesmo IP e porta:
 
 | Destino | Quem fica bloqueado | Quem conecta |
 | --- | --- | --- |
 | Postgres do `tasks-prod` | Pod no `default` com o label da API; API do `tasks-dev` | API do `tasks-prod` |
 | API do Kubernetes | API do `tasks-prod`; pod com outro label no `tasks-dev` | Pod no `default` |
 | Loki (3100) e Prometheus (9090) | Pod no `default` | Pod no `monitoring` com o label do Grafana |
-| Redis do Argo CD (6379) | Pod no `default` | Pod no `argocd` com os labels do `argocd-server` |
+| Redis do Argo CD (6379) | Pod no `default` | Pod no `argocd` com os labels do `argocd-application-controller` |
 | `github.com` (443) | Pod sem label no `monitoring` | Pod no `argocd` com o label do repo-server |
 
 O `terraform test` fixa quem sai para a internet: os seletores, a porta e as faixas excluídas do `platform-internet-egress.tf`.
