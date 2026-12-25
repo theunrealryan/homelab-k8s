@@ -5,7 +5,7 @@ from pathlib import Path
 import psycopg
 
 LOCK_ID = 4242
-LOCK_TIMEOUT = "10s"
+LOCK_TIMEOUT = "2s"
 CONNECT_ATTEMPTS = 10
 CONNECT_DELAY = 1
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
