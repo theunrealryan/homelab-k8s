@@ -44,7 +44,7 @@ jobs:
             push) files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename') || files= ;;
             *) files= ;;
           esac
-          if [ -z "$files" ] || printf '%s\n' "$files" | grep -qE '^(\.github/workflows/bootstrap\.yml|scripts/|tests/controls/|tests/signals/|tests/rotation/|tests/pitr/|tests/reboot/|cluster/k3d\.yaml|infra/terraform/|k8s/)'; then
+          if [ -z "$files" ] || printf '%s\n' "$files" | grep -qE '^(\.github/workflows/bootstrap\.yml|scripts/|tests/controls/|tests/signals/|tests/rotation/|tests/pitr/|tests/reboot/|tests/rollback/|cluster/k3d\.yaml|infra/terraform/|k8s/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -83,6 +83,8 @@ jobs:
         run: bash tests/signals/run.sh
       - name: Rotate the API role password in dev under load
         run: bash tests/rotation/run.sh
+      - name: Prod goes back to the previous revision with a sync stuck on Postgres
+        run: bash tests/rollback/run.sh
       - name: Every node keeps its address when the containers come back in another order
         run: bash tests/reboot/run.sh
       - name: Cluster state on failure

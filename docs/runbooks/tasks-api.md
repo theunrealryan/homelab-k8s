@@ -36,7 +36,7 @@ Causas já vistas:
 | Pods novos em `CreateContainerConfigError` com `secret "postgres-api" not found` nos eventos | O Secret `postgres-api`, que o Terraform cria, não existe no namespace. O `maxUnavailable: 0` mantém os pods antigos e o rollout fica parado | `kubectl get secret postgres-api -n <NS> --context k3d-homelab`. Se faltar, `terraform apply` em `infra/terraform`, depois `bash scripts/app-role.sh <NS>` |
 | Pods novos sem ficar prontos, `/ready` em 503 e erro de autenticação do `tasks_app` nos logs da API | O papel `tasks_app` não existe (volume novo, ou restore sem o `app-role.sh`) ou a senha dele no banco difere da do Secret `postgres-api` | `bash scripts/app-role.sh <NS>`. O log do `postgres-0` diz `role "tasks_app" does not exist` quando é o papel que falta. Depois, `kubectl rollout restart deployment/tasks-api -n <NS> --context k3d-homelab` se os pods antigos também perderam a conexão |
 | `permission denied for table` nos logs da API, com o `/ready` em 200 | Tabela criada por outro papel que não `tasks` (por exemplo um `pg_restore` como `postgres`) não herda os `GRANT` do `tasks_app` | `bash scripts/app-role.sh <NS>`, que concede de novo nas tabelas existentes e nas sequências |
-| 5xx logo depois de um sync | Versão nova com erro | Sincronizar o Application na revisão anterior da `main` com o comando da seção [Argo CD](../entrega.md#argo-cd) ([Promover de dev para prod](../entrega.md#promover-de-dev-para-prod)); no ensaio, 88 s até o rollout terminar, sem requisição perdida. Depois, o PR que reverte `newTag` e `digest`, para a `main` voltar a descrever o que roda |
+| 5xx logo depois de um sync | Versão nova com erro | [Volta para a revisão anterior](#volta-para-a-revisão-anterior). Se há um sync em curso, [Volta com um sync preso](#volta-com-um-sync-preso). No ensaio com a API, 88 s até o rollout terminar, sem requisição perdida. Depois, o PR que reverte `newTag` e `digest`, para a `main` voltar a descrever o que roda |
 
 Para o Deployment a zero e para a imagem negada:
 
@@ -48,6 +48,59 @@ kubectl get events -n tasks-prod --field-selector involvedObject.kind=ReplicaSet
 Com o Deployment a zero, o HPA para de ajustar as réplicas até alguém escalar de novo. O `restore.sh` também recusa rodar com o Deployment a zero (uma execução anterior pode ter morrido sem devolver as réplicas); depois de escalar, ou com `REPLICAS=<n>`, ele segue. Uma imagem negada aparece como `FailedCreate`, com o motivo do policy-controller, por exemplo `no matching CertificateIdentity found` ([Verificação de imagem](../entrega.md#verificação-de-imagem)).
 
 O alerta some quando nenhum dos dois pares vale mais. A janela de 5 min do par de 1 h limpa 5 min depois da volta. Se o par de 6 h também ficou verdadeiro (queda longa, ou outra queda nas últimas 6 h), o alerta só some quando a janela de 30 min limpa, uns 30 min depois da volta: nas duas quedas medidas no prod, 29,5 min.
+
+### Volta para a revisão anterior
+
+O commit anterior da `main` pode ter o mesmo overlay do prod, e voltar para ele não muda nada. Escolha pelo histórico do Application, que só grava sync bem-sucedido, do mais antigo para o mais novo:
+
+```bash
+kubectl get application tasks-prod -n argocd --context k3d-homelab \
+  -o jsonpath='{range .status.history[*]}{.deployedAt} {.revision}{"\n"}{end}'
+```
+
+| Sync da versão com defeito | Revisão com defeito | Revisão da volta |
+| --- | --- | --- |
+| Terminou com sucesso | Última entrada | Penúltima entrada |
+| Está preso ou falhou | Não entra na lista; é o `rev=` que o `prod-sync.sh` mostra | Última entrada |
+
+Pule toda revisão que já foi abandonada por defeito: uma volta também entra no histórico. Com A, B (com defeito) e A na lista, e o 5xx continuando, a penúltima entrada é B. Nesse caso, siga para antes da primeira entrada de A. O PR que reverteu a promoção diz qual revisão foi abandonada.
+
+Antes de voltar, confira que os manifests do prod mudam entre as duas. Se o comando não listar nada, use a entrada anterior:
+
+```bash
+git fetch origin
+git diff --stat <SHA da volta> <SHA com defeito> -- k8s/ ':!k8s/overlays/dev' ':!k8s/components/wal-archive'
+```
+
+Depois, sincronize:
+
+```bash
+bash scripts/prod-sync.sh <SHA da volta>
+```
+
+Se a volta remove algum recurso, o script lista e para antes do sync. Confira a lista e rode de novo com `--prune`.
+
+### Volta com um sync preso
+
+Um sync que quebra o Postgres não termina sozinho e impede a volta. Escolha a [revisão da volta](#volta-para-a-revisão-anterior) e veja o que está em curso. O script recusa e mostra a revisão, o recurso que segura a operação e o início dela:
+
+```bash
+bash scripts/prod-sync.sh <SHA da volta>
+```
+
+Confira que é essa a operação que você quer encerrar. O início dela vai no `--terminate`; se outra operação tiver começado nesse meio-tempo, o script recusa:
+
+```bash
+bash scripts/prod-sync.sh <SHA da volta> --terminate=<início>
+```
+
+Se o script avisar que o `postgres-0` quebrado não é trocado sozinho, apague o pod em outro terminal, sem interromper o script. Se ele disser para não apagar, o PVC `data-postgres-0` está marcado para remoção e só esse pod o mantém: siga o [runbook de backup](backup.md#pvc-do-prod-apagado) antes de mexer no pod.
+
+```bash
+kubectl delete pod postgres-0 -n tasks-prod --context k3d-homelab
+```
+
+O script termina com `Succeeded` no SHA pedido. No ensaio, foram 47 s do `--terminate` ao `/ready` em 200, com as mesmas tarefas de antes ([Entrega](../entrega.md#voltar-com-um-sync-preso)).
 
 ## TasksApiAvailabilityBudgetBurnSlow
 
