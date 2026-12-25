@@ -201,7 +201,7 @@ mapfile -t nodes < <(kubectl get nodes --context "$ctx" -o jsonpath='{range .ite
 echo "== colocação que o bootstrap deixou"
 kubectl get pods -A -o wide --context "$ctx" | awk '{print $1, $2, $4, $(NF-2)}' | column -t
 
-if [ "$(nodes_of tasks-prod postgres)" = "$server" ]; then move_postgres_off_server; fi
+if true; then move_postgres_off_server; fi
 database=$(nodes_of tasks-prod postgres)
 for node in "${nodes[@]}"; do
   if [ "$node" != "$server" ] && [ "$node" != "$database" ]; then other=$node; fi
