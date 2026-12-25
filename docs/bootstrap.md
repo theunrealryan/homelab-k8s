@@ -76,7 +76,7 @@ No Docker Desktop 4.54.0 para Windows, os mesmos comandos num cluster de teste c
 
 ## Versão do K3s
 
-A imagem do `cluster/k3d.yaml` só vale na criação do cluster. Mudar a tag não atualiza um cluster que já existe: ele segue na versão em que nasceu até ser apagado e recriado com o `bootstrap.sh`, e `k3d cluster delete` apaga também os volumes ([Backup, restore e recuperação do zero](backup-dr.md)). Para ver a versão em uso:
+A imagem do `cluster/k3d.yaml` só vale na criação do cluster. Mudar a tag não atualiza um cluster que já existe: ele segue na versão em que nasceu até ser apagado e recriado com o `bootstrap.sh`, e `k3d cluster delete` apaga também os volumes. Os passos para recriar sem perder os dados do dev e do prod estão no [runbook](runbooks/recriar-cluster.md). Para ver a versão em uso:
 
 ```bash
 kubectl get nodes --context k3d-homelab
