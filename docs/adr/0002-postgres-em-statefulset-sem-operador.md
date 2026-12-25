@@ -4,6 +4,8 @@ Status: Aceita. Risco da imagem encerrado pela [ADR 0016](0016-imagem-do-postgre
 
 Data: 2026-12-07
 
+> Atualizada depois (24/12/2026): desde a [ADR 0018](0018-api-com-papel-so-dml.md), a API conecta com o papel `tasks_app`, só com DML. O papel `tasks`, citado na Decisão, ficou para o init container `migrate`.
+
 ## Contexto
 
 A versão Swarm guardava as tarefas em memória. A migração precisava de um banco persistente. As opções eram um `StatefulSet` com a imagem oficial do Postgres ou um operador (CloudNativePG, por exemplo), que traz réplicas, failover e backup.
