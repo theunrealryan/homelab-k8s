@@ -201,11 +201,21 @@ jobs:
             exit 1
           fi
           echo "schemas of Kubernetes $minor"
+          fetch_schemas() {
+            local dir="$RUNNER_TEMP/$1" repo="$2" ref="$3"
+            git init -q "$dir"
+            git -C "$dir" remote add origin "https://github.com/$repo"
+            git -C "$dir" sparse-checkout set "${@:4}"
+            git -C "$dir" fetch -q --depth 1 --filter=blob:none origin "$ref"
+            git -C "$dir" checkout -q FETCH_HEAD
+          }
+          fetch_schemas k8s-schemas yannh/kubernetes-json-schema "$K8S_SCHEMAS_REF" "v$minor.0-standalone-strict"
+          fetch_schemas crds-catalog datreeio/CRDs-catalog "$CRDS_CATALOG_REF" cert-manager.io monitoring.coreos.com traefik.io
           for env in dev prod; do
             kubectl kustomize "k8s/overlays/$env" | kubeconform -strict -summary \
               -kubernetes-version "$minor.0" \
-              -schema-location "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/${K8S_SCHEMAS_REF}/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json" \
-              -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/${CRDS_CATALOG_REF}/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+              -schema-location "$RUNNER_TEMP/k8s-schemas/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json" \
+              -schema-location "$RUNNER_TEMP/crds-catalog/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
           done
       - name: Trivy finds no HIGH or CRITICAL misconfiguration in the overlays, the Terraform or the Dockerfile
         run: |
