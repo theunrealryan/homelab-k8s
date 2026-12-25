@@ -53,6 +53,9 @@ configs:
           insecure: false
 
 controller:
+  resources:
+    requests:
+      memory: 160Mi
   networkPolicy:
     create: true
   metrics:
@@ -60,11 +63,22 @@ controller:
     serviceMonitor:
       enabled: true
 
+server:
+  resources:
+    requests:
+      memory: 64Mi
+
 repoServer:
+  resources:
+    requests:
+      memory: 80Mi
   networkPolicy:
     create: true
 
 redis:
+  resources:
+    requests:
+      memory: 16Mi
   networkPolicy:
     create: true
   image:

@@ -161,3 +161,19 @@ q "quantile_over_time(0.5, (sum($(w "$MEM") unless on (namespace,workload,contai
 - Medianas e percentis de grupos não somam exatamente o total: plataforma e aplicação dão 2.657 MiB, e o total é 2.650.
 - A média de CPU considera só o tempo com o cluster ligado.
 - API server, kubelet e os outros processos do K3s não são pods e ficam fora destas tabelas. A memória dos containers do k3d está em [Medições](medicoes.md#consumo-medido).
+
+## Requests de memória do Argo CD e do cert-manager
+
+Durante a medição acima, estes 7 containers não tinham request. O request declarado nos values de cada chart é o p95 da janela inteira, que cobre também os pods antigos, arredondado para cima em múltiplos de 16 MiB.
+
+| Container | p95 medido (MiB) | Máximo medido (MiB) | Request |
+| --- | --- | --- | --- |
+| argocd / application-controller | 148 | 190 | 160Mi |
+| argocd / repo-server | 75 | 86 | 80Mi |
+| argocd / server | 53 | 70 | 64Mi |
+| argocd / redis | 11 | 12 | 16Mi |
+| cert-manager / cainjector | 53 | 54 | 64Mi |
+| cert-manager / controller | 40 | 43 | 48Mi |
+| cert-manager / webhook | 27 | 28 | 32Mi |
+
+Os sete somam 464 MiB, e com eles o total declarado passa de 2.846 para 3.310 MiB. Não há limite de memória nem request de CPU nesses containers. No chart do Argo CD, o initContainer `copyutil` do repo-server herda o mesmo bloco; como o valor é igual ao do container principal, o que o scheduler reserva para o pod continua sendo 80 MiB.
