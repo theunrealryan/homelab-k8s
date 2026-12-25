@@ -34,7 +34,7 @@ Antes de parar o cluster de propósito, confira se haverá internet na volta. Se
 
 ## KubeStateMetricsDown
 
-O Prometheus não coleta o kube-state-metrics há 5 min. É dele que vem o estado dos objetos do Kubernetes, e sem ele ficam mudos o `TasksApiNoReplicasAvailable`, o `PolicyControllerWebhookDown`, o `PodStuckCreateContainerError` e os três do backup no cluster, além das regras `Kube*` do chart que leem as mesmas métricas. Até ele voltar, olhe o prod e o último backup direto na API do Kubernetes:
+O Prometheus não coleta o kube-state-metrics há 5 min. É dele que vem o estado dos objetos do Kubernetes, e sem ele ficam mudos o `TasksApiNoReplicasAvailable`, o `PolicyControllerWebhookDown`, o `PodStuckCreateContainerError` e os três do backup no cluster, além das regras `Kube*` do chart que leem as mesmas métricas. Já o `NamespaceAdmissionLabelMissing` dispara para os dois namespaces sem que falte label, porque não acha a série deles. Até ele voltar, olhe o prod e o último backup direto na API do Kubernetes:
 
 ```bash
 kubectl get deploy,statefulset,cronjob -n tasks-prod --context k3d-homelab
@@ -127,7 +127,7 @@ kubectl get application tasks-prod -n argocd --context k3d-homelab \
   -o jsonpath='{range .status.resources[?(@.status!="Synced")]}{.kind}/{.name}{"\n"}{end}'
 ```
 
-Se a lista traz um recurso que não existe mais no Git (um ConfigMap gerado com hash antigo, por exemplo), ele sobrou de um sync feito sem prune. O sync documentado em [Entrega](../entrega.md#promover-de-dev-para-prod) passa `"prune":true`: rode o dry-run e confira em `.status.operationState.syncResult.resources` que só esse recurso aparece como `pruned (dry run)` antes do sync real. Se a lista traz recursos do Git, faça o sync pela seção [Promover de dev para prod](../entrega.md#promover-de-dev-para-prod) de Entrega.
+Se a lista traz um recurso que não existe mais no Git (um ConfigMap gerado com hash antigo, por exemplo), ele sobrou de um sync feito sem prune. O sync documentado em [Entrega](../entrega.md#promover-de-dev-para-prod) leva prune: rode `bash scripts/prod-sync.sh <SHA> --dry-run` e confira que só esse recurso aparece em `o prune remove` antes do sync real, com `--prune` no lugar de `--dry-run`. Se a lista traz recursos do Git, faça o sync pela seção [Promover de dev para prod](../entrega.md#promover-de-dev-para-prod) de Entrega.
 
 ## ArgoAppUnhealthy
 

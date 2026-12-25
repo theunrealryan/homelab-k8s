@@ -18,6 +18,37 @@ reply() {
   if [ ! -e "$STUB/$1" ]; then echo "simulado: sem resposta para $1" >&2; exit 1; fi
   cat "$STUB/$1"
 }
+countdown() {
+  local n
+  [ -e "$STUB/$1" ] || return 1
+  n=$(cat "$STUB/$1")
+  [ "$n" -gt 0 ] || return 1
+  echo "$((n - 1))" >"$STUB/$1"
+}
+edit() {
+  jq --argjson p "${2:-null}" "$1" "$STUB/app" >"$STUB/app.new"
+  mv "$STUB/app.new" "$STUB/app"
+}
+patch_app() {
+  local kind
+  kind=$(jq -rn --argjson p "$1" '$p[-1] | if .path != "/operation" then "terminate" elif .value.sync.dryRun then "dry-run" else "sync" end')
+  if [ -d "$STUB/on-$kind" ]; then cp "$STUB/on-$kind/"* "$STUB/"; fi
+  if [ -e "$STUB/race" ]; then edit "$(cat "$STUB/race")"; fi
+  if ! jq -e --argjson p "$1" '. as $app | all($p[] | select(.op == "test"); . as $t | ($app | getpath($t.path[1:] | split("/"))) == $t.value)' "$STUB/app" >/dev/null; then
+    echo "simulado: o test do patch falhou" >&2
+    exit 1
+  fi
+  echo "$kind$(jq -rn --argjson p "$1" 'if $p[-1].value.sync.prune? then "+prune" else "" end')" >>"$STUB/patches"
+  [ ! -e "$STUB/lost" ] || return 0
+  edit '.operation = null | $p[-1].value as $v | if $p[-1].path == "/operation"
+    then .status.operationState = {phase: "Succeeded", startedAt: "2026-01-02T10:00:00Z", message: "ok", operation: $v, syncResult: {revision: $v.sync.revision, resources: [{kind: "Service", name: "postgres", status: "Synced"}]}}
+    else .status.operationState += {phase: "Failed", message: "Operation terminated"} end' "$1"
+  if [ -e "$STUB/polls" ]; then edit '.status.operationState.phase = "Running"'; fi
+  if [ -e "$STUB/result" ]; then
+    edit "$(cat "$STUB/result")"
+    rm "$STUB/result"
+  fi
+}
 case "$*" in
   "get nodes "*'READY:.status.conditions[?(@.type=="Ready")].status'*) reply nodes ;;
   "get pods "*'READY:.status.conditions[?(@.type=="Ready")].status'*) reply pods ;;
@@ -32,6 +63,18 @@ case "$*" in
   "get clusterimagepolicy postgres-provenance "*mode*) reply mode ;;
   "get namespace tasks-prod "*) reply label ;;
   "get pv "*) reply volumes ;;
+  "get application tasks-prod "*)
+    if countdown flaky; then echo "simulado: leitura recusada" >&2; exit 1; fi
+    if [ -e "$STUB/polls" ] && ! countdown polls; then
+      rm "$STUB/polls"
+      edit '.status.operationState.phase = "Succeeded"'
+    fi
+    reply app
+    ;;
+  "patch application tasks-prod "*) patch_app "${!#}" ;;
+  "get statefulset postgres "*) reply statefulset ;;
+  "get pod postgres-0 "*) reply pod ;;
+  "get pvc data-postgres-0 "*) reply pvc ;;
   *) echo "simulado: chamada desconhecida: kubectl $*" >&2; exit 1 ;;
 esac
 EOF
@@ -304,6 +347,168 @@ printf '%s\n' 'pv-data Delete data-postgres-0 Bound' 'pv-backups Retain postgres
 preflight
 verdict "preflight com um PV em Delete sai com 1" 1 "$rc"
 verdict "preflight com um PV em Delete diz qual" 1 "$(says 'reclaimPolicy Delete: pv-data')"
+
+good=$(printf 'a%.0s' {1..40})
+bad=$(printf 'b%.0s' {1..40})
+began=2026-01-02T09:00:00Z
+prunes='.status.operationState.syncResult.resources += [{kind: "ConfigMap", name: "antigo", status: "Pruned"}]'
+others='.status.operationState = {phase: "Running", startedAt: "2026-01-02T10:00:00Z", message: "waiting", operation: {initiatedBy: {username: "outra-pessoa"}, sync: {revision: "'"$bad"'"}}}'
+
+sync_done() {
+  rm -rf "$state"
+  mkdir -p "$state/on-dry-run" "$state/on-sync" "$state/on-terminate"
+  : >"$state/patches"
+  echo '{"status":{"operationState":{"phase":"Succeeded","startedAt":"'"$began"'","operation":{"sync":{"revision":"'"$good"'"}},"syncResult":{"revision":"'"$good"'"}}}}' >"$state/app"
+}
+
+sync_stuck() {
+  sync_done
+  echo '{"operation":{"sync":{"revision":"'"$bad"'"}},"status":{"operationState":{"phase":"Running","startedAt":"'"$began"'","message":"waiting for healthy state of apps/StatefulSet/postgres","operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"'"$bad"'"}}}}}' >"$state/app"
+}
+
+postgres_stuck() {
+  sync_done
+  echo 5 >"$state/on-sync/polls"
+  echo '{"metadata":{"generation":3},"status":{"observedGeneration":3,"updateRevision":"boa"}}' >"$state/statefulset"
+  echo '{"metadata":{"uid":"u1","labels":{"controller-revision-hash":"ruim"}},"status":{"conditions":[{"type":"Ready","status":"False"}]}}' >"$state/pod"
+  echo '{"metadata":{"name":"data-postgres-0"}}' >"$state/pvc"
+}
+
+change() {
+  jq "$2" "$state/$1" >"$state/new"
+  mv "$state/new" "$state/$1"
+}
+
+prod_sync() { run env POLL_S="${poll_s:-0}" DRY_RUN_LIMIT_S=60 SYNC_LIMIT_S="${sync_limit_s:-60}" TERMINATE_LIMIT_S=60 bash "$repo/scripts/prod-sync.sh" "$@"; }
+patches() { tr '\n' ' ' <"$state/patches"; }
+delete_pod="kubectl delete pod postgres-0"
+still_running="a operação pedida continua no Argo CD"
+
+sync_done
+prod_sync "$good" ctx
+verdict "prod-sync faz o dry-run com prune e depois o sync" "0 dry-run+prune sync " "$rc $(patches)"
+verdict "prod-sync que terminou não fala em operação pendente" 0 "$(says "$still_running")"
+
+sync_done
+prod_sync "$good" ctx --dry-run
+verdict "prod-sync --dry-run para depois do dry-run" "0 dry-run+prune " "$rc $(patches)"
+
+sync_done
+echo "$prunes" >"$state/on-dry-run/result"
+prod_sync "$good" ctx
+verdict "prod-sync com algo a remover para antes do sync" "1 dry-run+prune " "$rc $(patches)"
+verdict "prod-sync mostra o que o prune remove" 1 "$(says '  ConfigMap/antigo')"
+sync_done
+echo "$prunes" >"$state/on-dry-run/result"
+prod_sync "$good" ctx --prune
+verdict "prod-sync --prune segue para o sync com prune" "0 dry-run+prune sync+prune " "$rc $(patches)"
+
+sync_stuck
+prod_sync "$good" ctx
+verdict "prod-sync com operação em curso sai com 1 sem mudar nada" "1 " "$rc $(patches)"
+verdict "prod-sync com operação em curso diz a revisão" 1 "$(says "rev=$bad")"
+verdict "prod-sync com operação em curso diz o recurso" 1 "$(says 'apps/StatefulSet/postgres')"
+verdict "prod-sync com operação em curso mostra o valor do --terminate" 1 "$(says "--terminate=$began")"
+verdict "prod-sync não escreve CR no terminal" 0 "$(tr -dc '\r' <"$out" | wc -c | tr -d ' ')"
+
+sync_stuck
+prod_sync "$good" ctx "--terminate=$began"
+verdict "prod-sync --terminate encerra a operação e sincroniza" "0 terminate dry-run+prune sync " "$rc $(patches)"
+
+sync_stuck
+prod_sync "$good" ctx --terminate=2026-01-02T08:00:00Z
+verdict "prod-sync --terminate de outra operação recusa sem mudar nada" "1 " "$rc $(patches)"
+
+sync_done
+prod_sync "$good" ctx "--terminate=$began"
+verdict "prod-sync --terminate sem operação em curso recusa sem mudar nada" "1 " "$rc $(patches)"
+
+for race in '.status.operationState.startedAt = "2026-01-02T10:00:00Z"' '.status.operationState.phase = "Succeeded"'; do
+  sync_stuck
+  echo "$race" >"$state/on-terminate/race"
+  prod_sync "$good" ctx "--terminate=$began"
+  verdict "prod-sync não encerra a operação que mudou antes do patch ($race)" "1 " "$rc $(patches)"
+done
+
+sync_done
+change app '.operation = {sync: {revision: "x"}}'
+prod_sync "$good" ctx
+verdict "prod-sync com pedido ainda não iniciado sai com 1 sem mudar nada" "1 " "$rc $(patches)"
+
+for args in "main" "$good ctx --terminate" "$good ctx --dry-run --terminate=$began" "$good ctx sobra"; do
+  sync_stuck
+  read -ra words <<<"$args"
+  prod_sync "${words[@]}"
+  verdict "prod-sync ${args//$good/<sha>} sai com 2 sem mudar nada" "2 " "$rc $(patches)"
+done
+
+for kind in dry-run sync; do
+  for result in '.status.operationState.phase = "Failed"' '.status.operationState.syncResult.revision = "'"$bad"'"'; do
+    sync_done
+    echo "$result" >"$state/on-$kind/result"
+    prod_sync "$good" ctx
+    verdict "prod-sync com $result no $kind sai com 1" 1 "$rc"
+    verdict "prod-sync com $result no $kind para ali" "$kind" "$(tail -n 1 "$state/patches" | sed 's/+prune//')"
+  done
+done
+
+sync_done
+echo "$others" >"$state/on-sync/result"
+prod_sync "$good" ctx
+verdict "prod-sync com a operação de outra pessoa na frente sai com 1" 1 "$rc"
+verdict "prod-sync com a operação de outra pessoa na frente diz de quem é" 1 "$(says outra-pessoa)"
+verdict "prod-sync com a operação de outra pessoa na frente não espera o limite" 0 "$(says 'sem resultado')"
+
+sync_done
+echo 3 >"$state/on-sync/flaky"
+echo 2 >"$state/on-sync/polls"
+prod_sync "$good" ctx
+verdict "prod-sync tolera leituras que falham durante o sync" 0 "$rc"
+
+sync_stuck
+echo 3 >"$state/on-terminate/flaky"
+prod_sync "$good" ctx "--terminate=$began"
+verdict "prod-sync tolera leituras que falham no encerramento" 0 "$rc"
+
+for broken in lost flaky; do
+  sync_done
+  echo 999 >"$state/on-sync/$broken"
+  poll_s=1 sync_limit_s=2 prod_sync "$good" ctx
+  verdict "prod-sync sem resposta ($broken) sai com 1 no limite" "1 1" "$rc $(says 'sem resultado em 2 s')"
+  verdict "prod-sync sem resposta ($broken) diz que a operação continua" 1 "$(says "$still_running")"
+done
+
+postgres_stuck
+prod_sync "$good" ctx
+verdict "postgres-0 preso na revisão que falhou: prod-sync manda apagar, uma vez" "0 1" "$rc $(says "$delete_pod")"
+
+postgres_stuck
+change pvc '.metadata.deletionTimestamp = "2026-01-02T09:00:00Z"'
+prod_sync "$good" ctx
+verdict "PVC marcado para remoção: prod-sync não manda apagar o pod" 0 "$(says "$delete_pod")"
+verdict "PVC marcado para remoção: prod-sync diz para não apagar" 1 "$(says 'não apague o postgres-0')"
+
+postgres_stuck
+rm "$state/pvc"
+prod_sync "$good" ctx
+verdict "PVC sem leitura: prod-sync não manda apagar o pod" 0 "$(says "$delete_pod")"
+
+while IFS='|' read -r file filter; do
+  postgres_stuck
+  change "$file" "$filter"
+  prod_sync "$good" ctx
+  verdict "prod-sync não manda apagar o pod com $filter" "0 0" "$rc $(says "$delete_pod")"
+done <<'EOF'
+statefulset|.status.observedGeneration = 2
+pod|.metadata.labels["controller-revision-hash"] = "boa"
+pod|.metadata.deletionTimestamp = "2026-01-02T09:00:00Z"
+pod|.status.conditions[0].status = "True"
+EOF
+
+postgres_stuck
+echo 1 >"$state/on-sync/polls"
+prod_sync "$good" ctx
+verdict "prod-sync não manda apagar o pod que só passou por esse estado" "0 0" "$rc $(says "$delete_pod")"
 
 if [ "$fails" -ne 0 ]; then
   echo "$fails verificação(ões) falharam" >&2

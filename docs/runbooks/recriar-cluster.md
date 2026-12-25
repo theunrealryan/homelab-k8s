@@ -194,7 +194,7 @@ Depois do passo 5 não há volta ao cluster antigo, só para a frente: subir um 
 
 ## Ensaio
 
-O `tests/recreate/run.sh` parte da imagem do K3s em `OLD_K3S_IMAGE`, no `recreate.yml`, e tem como destino a do `cluster/k3d.yaml`. O workflow roda sob demanda e em PR que muda a versão do K3s, o Postgres de `k8s/base` ou um dos scripts deste runbook. Ele leva uns 18 min, porque sobe dois clusters; nos outros PRs, o `from-scratch` do workflow `bootstrap` já cobre a subida do zero. Depois de recriar o cluster de verdade, atualize o `OLD_K3S_IMAGE` para a versão que ficou no ar.
+O `tests/recreate/run.sh` parte da imagem do K3s em `OLD_K3S_IMAGE`, no `recreate.yml`, e tem como destino a do `cluster/k3d.yaml`. O workflow roda no dia 1 de cada mês às 09h37 UTC, sob demanda e em PR que muda a versão do K3s, o Postgres de `k8s/base` ou um dos scripts deste runbook. Ele leva uns 18 min, porque sobe dois clusters; nos outros PRs, o `from-scratch` do workflow `bootstrap` já cobre a subida do zero. Depois de recriar o cluster de verdade, atualize o `OLD_K3S_IMAGE` para a versão que ficou no ar.
 
 O dev e o prod recebem 15 tarefas cada, com textos diferentes, acentos, aspas e barra invertida. As duas últimas criadas são apagadas, para a sequência ficar à frente do maior id. A mesma quantidade nos dois lados faz um dump trocado passar na contagem e falhar na comparação das linhas.
 
