@@ -361,6 +361,11 @@ use_key age1nova
 run_again
 verdict "troca interrompida e desfeita não deixa cópia com a chave abandonada" "age1nova age1nova" "$(key_of "tasks-dev/$first.age") $(key_of "tasks-dev/$recent.age")"
 
+use_key age1terceira
+run_again STUB_EMPTY="$first"
+run_again
+verdict "troca interrompida termina na rodada seguinte" age1terceira "$(key_of "tasks-dev/$first.age")"
+
 : >"$dest/tasks-dev/recipient.sha256"
 run_again
 verdict "impressão com 0 byte recifra os dumps da origem" 2 "$(encryptions)"
@@ -370,6 +375,7 @@ mkdir "$dest/tasks-dev/recipient.sha256"
 run_again
 verdict "impressão que não abre falha a rodada" 1 "$rc"
 verdict "impressão que não abre não cifra nada" 0 "$(encryptions)"
+verdict "impressão que não abre não conta como troca" 0 "$(grep -c 'a chave age mudou' "$work/out.txt" || true)"
 
 namespaces="tasks-dev tasks-prod"
 seed
