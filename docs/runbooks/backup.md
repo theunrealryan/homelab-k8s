@@ -137,10 +137,13 @@ bash scripts/restore.sh <NS> <ARQUIVO.dump>
 
 Com a API parada e antes de apagar qualquer tabela, o `restore.sh` guarda o estado atual com o `backup.sh`, em `backups/` (ou em `BACKUP_DIR`), e mostra o caminho. Essa pasta não tem retenção, então o dump novo não apaga o que está sendo restaurado. Para desfazer o restore, aplique o dump guardado com o mesmo comando.
 
+Antes de parar a API, o script pede ao cluster, em `--dry-run=server`, um pod igual ao dela. Sem internet ou com o policy-controller fora, o `tasks-prod` recusa pods novos, e a API parada não voltaria.
+
 O `--clean` só apaga o que está no dump: se uma migração posterior a ele criou uma tabela, ela continua no banco, a migração refeita falha com `already exists`, e uma chave estrangeira dela para `tasks` faz o Postgres recusar o restore.
 
 | Mensagem | Causa | O que fazer |
 | --- | --- | --- |
+| `o cluster recusou um pod igual ao da tasks-api em <NS>` | O webhook de imagem negou ou não respondeu, ou outra regra de admissão recusou o pod. Nada foi parado. Se a API já estava em zero e `REPLICAS=<n>` foi informado, o script só avisa e restaura | Ler o motivo na mensagem. Sem internet, religar a rede. Se o restore não pode esperar, usar a [quebra de vidro](../entrega.md#quebra-de-vidro) e repetir |
 | `o dump do estado atual falhou; o restore não começou` | O `pg_dump` não terminou; a API voltou e o banco não mudou | Ver o erro logo acima. Se o banco está quebrado e não aceita dump, `SKIP_SAFETY_DUMP=1 bash scripts/restore.sh <NS> <ARQUIVO.dump>` restaura sem guardar o estado atual, que se perde |
 | `a transação foi desfeita e o banco ficou como antes` | O `pg_restore` falhou. A sessão dele terminou e a tabela `tasks` tem o mesmo OID de antes | Corrigir o erro mostrado e repetir |
 | `a transação foi confirmada: o banco tem os dados do dump, apesar do erro` | A conexão caiu ou o script foi interrompido (Ctrl-C) depois de o dump chegar ao pod, e o `pg_restore` foi até o fim. O script já rodou o `app-role.sh` | Conferir a contagem de tarefas. O script sai com erro mesmo assim |
