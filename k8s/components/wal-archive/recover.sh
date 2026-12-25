@@ -46,6 +46,7 @@ $target_conf
 recovery_target_action = 'promote'
 CONF
 touch "$pgdata/recovery.signal"
+newest=$(ls -1 "$root/wal" | sed -n 's/^[0-9A-F]\{8\}\([0-9A-F]\{16\}\)\.gz$/\1/p' | sort | tail -n 1)
 
 if ! pg_ctl -D "$pgdata" -l /tmp/pg.log -w -t 600 start >/dev/null; then
   tail -n 30 /tmp/pg.log >&2
@@ -68,6 +69,15 @@ while :; do
   sleep 0.5
 done
 psql -XAtq -c 'select pg_last_xact_replay_timestamp()' >/tmp/replayed
+
+if [ "$target" = latest ]; then
+  applied=$(psql -XAtq -c 'select substr(pg_walfile_name(pg_last_wal_replay_lsn() - 1), 9)')
+  if [ "$(printf '%s\n%s\n' "$newest" "$applied" | sort | tail -n 1)" != "$applied" ]; then
+    missing=$(psql -XAtq -c "select substr(pg_walfile_name(pg_last_wal_replay_lsn() - 1 + setting::bigint), 9) from pg_settings where name = 'wal_segment_size'")
+    echo "lacuna no arquivo: o segmento $missing falta ou está corrompido, e o arquivo vai até $newest. Último commit recuperado: $(cat /tmp/replayed). Para recuperar até a lacuna, peça um instante anterior a esse commit" >&2
+    exit 1
+  fi
+fi
 
 touch /tmp/ready
 while [ "$stop" = 0 ]; do

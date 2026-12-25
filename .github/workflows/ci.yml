@@ -264,6 +264,8 @@ jobs:
           if docker exec -u 0 pg-check sh -c 'command -v gosu || test -e /etc/ssl/private/ssl-cert-snakeoil.key'; then exit 1; fi
       - name: A write made right after a Postgres restart is archived within the recovery point
         run: bash tests/pitr/restart-rpo.sh postgres-check
+      - name: Recovery to the end of the archive fails on a missing or truncated WAL segment
+        run: bash tests/pitr/gap.sh postgres-check
 
   admission-changes:
     runs-on: ubuntu-latest
