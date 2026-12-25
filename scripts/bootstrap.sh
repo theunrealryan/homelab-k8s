@@ -14,6 +14,18 @@ fresh=
 step "cluster"
 k3d cluster create --config cluster/k3d.yaml
 fresh=1
+
+step "ip fixo dos nós"
+net=k3d-homelab
+addresses=$(docker ps --filter label=k3d.cluster=homelab --format '{{.Names}}' |
+  xargs docker inspect --format "{{slice .Name 1}} {{(index .NetworkSettings.Networks \"$net\").IPAddress}}")
+echo "$addresses"
+k3d cluster stop homelab
+while read -r name ip; do
+  docker network disconnect "$net" "$name"
+  docker network connect --ip "$ip" "$net" "$name"
+done <<<"$addresses"
+k3d cluster start homelab
 kubectl apply -f k8s/overlays/dev/namespace.yaml -f k8s/overlays/prod/namespace.yaml --context "$ctx"
 
 step "terraform"
