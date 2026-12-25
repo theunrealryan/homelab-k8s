@@ -295,8 +295,9 @@ seed() {
   printf '{"version":4}\n' >"$readable_state"
   printf 'age1velha\ndump\n' | tee "$dest/tasks-dev/$gone.age" "$dest/tasks-dev/$first.age" >"$dest/tasks-dev/$recent.age"
   { echo age1velha; cat "$readable_state"; } >"$dest/terraform/$state_name"
-  sha256sum "$readable_state" | cut -d' ' -f1 >"$dest/terraform/last.sha256"
+  echo "$(sha256sum "$readable_state" | cut -d' ' -f1) $state_name" >"$dest/terraform/last.sha256"
 }
+fingerprint_of() { printf '%s\n' "$1" | sha256sum | cut -c1-8; }
 
 seed
 before=$(contents)
@@ -311,6 +312,9 @@ verdict "segunda rodada não repete o aviso" 2 "$(logged 'sem impressão da chav
 printf '# outro comentário\r\n\r\nage1velha\r\n' >"$key"
 run_again
 verdict "comentário e fim de linha da chave pública não contam como troca" 0 "$(encryptions)"
+printf 'age1velha\nage1velha\n' >"$key"
+run_again
+verdict "chave pública repetida no arquivo não conta como troca" 0 "$(encryptions)"
 
 seed
 run_again
@@ -333,6 +337,14 @@ run_again
 verdict "primeira rodada refaz a cópia do state que está com 0 byte" age1velha "$(key_of "terraform/$state_name")"
 
 seed
+cut -d' ' -f1 "$dest/terraform/last.sha256" >"$work/last-without-name"
+mv "$work/last-without-name" "$dest/terraform/last.sha256"
+run_again
+verdict "last.sha256 sem o nome da cópia faz o state ser cifrado uma vez" 1 "$(encryptions)"
+run_again
+verdict "depois disso o state não é cifrado de novo" 0 "$(encryptions)"
+
+seed
 : >"$dest/tasks-dev/$recent.age"
 run_again STUB_RECENT=
 verdict "métrica ignora a cópia com 0 byte" "$(date -u -d 2026-01-01T00:00:00Z +%s)" "$(sed -n 's/^homelab_offsite_backup_newest.*} //p' "$STUB_METRICS")"
@@ -349,10 +361,21 @@ verdict "troca da chave recifra o dump do dia" age1nova "$(key_of "tasks-dev/$re
 verdict "troca da chave recifra o state" age1nova "$(key_of "terraform/$state_name")"
 verdict "troca da chave não toca no dump que saiu da origem" age1velha "$(key_of "tasks-dev/$gone.age")"
 verdict "troca da chave não cria nem apaga cópias" "$before" "$(copies)"
+old=chave-$(fingerprint_of age1velha)
+verdict "troca da chave guarda o dump antigo com a chave antiga" age1velha "$(key_of "tasks-dev/$first.age.$old")"
+verdict "troca da chave guarda o dump do dia com a chave antiga" age1velha "$(key_of "tasks-dev/$recent.age.$old")"
+verdict "troca da chave guarda o state com a chave antiga" age1velha "$(key_of "terraform/$state_name.$old")"
+verdict "troca da chave avisa das cópias guardadas" 1 "$(logged 'tasks-dev: 2 cópia(s) da chave antiga guardada(s)')"
 verdict "troca da chave avisa quantas cópias ficaram com a antiga" 1 "$(logged 'tasks-dev: 1 cópia(s) fora da origem')"
 verdict "troca da chave não avisa do state, que não tem cópia antiga" 0 "$(logged 'terraform: .* fora da origem')"
 run_again
 verdict "rodada depois da troca não cifra nada" 0 "$(encryptions)"
+run_again KEEP=1
+verdict "a retenção não apaga as cópias guardadas" "age1velha age1velha" "$(key_of "tasks-dev/$first.age.$old") $(key_of "tasks-dev/$recent.age.$old")"
+seed
+run_again
+use_key age1nova
+run_again
 
 use_key age1terceira
 run_again STUB_EMPTY="$first"
@@ -365,6 +388,8 @@ use_key age1terceira
 run_again STUB_EMPTY="$first"
 run_again
 verdict "troca interrompida termina na rodada seguinte" age1terceira "$(key_of "tasks-dev/$first.age")"
+old=chave-$(fingerprint_of age1nova)
+verdict "troca interrompida guarda cada cópia com a chave anterior" "age1nova age1nova" "$(key_of "tasks-dev/$first.age.$old") $(key_of "tasks-dev/$recent.age.$old")"
 
 : >"$dest/tasks-dev/recipient.sha256"
 run_again

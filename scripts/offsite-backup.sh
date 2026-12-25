@@ -22,7 +22,7 @@ log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*" | tee -a "$dest/offsite-backup.
 trap 'log "erro na linha $LINENO"' ERR
 
 test -s "$recipients"
-fingerprint=$(tr -d '\r' <"$recipients" | grep -Ev '^(#|$)' | sort | sha256sum | cut -d' ' -f1)
+fingerprint=$(tr -d '\r' <"$recipients" | grep -Ev '^(#|$)' | LC_ALL=C sort -u | sha256sum | cut -d' ' -f1)
 
 hostpath() {
   if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi
@@ -33,7 +33,11 @@ trap 'rm -rf "$tmp"' EXIT
 find "$dest" -type f -name '*.partial' -delete
 
 encrypt() {
-  "$age_bin" -R "$recipients" -o "$2.partial" "$1" && mv "$2.partial" "$2"
+  "$age_bin" -R "$recipients" -o "$2.partial" "$1" || return 1
+  if [ "$rekey" -eq 1 ] && [ -s "$2" ] && [ ! -e "$2.chave-$old_key" ]; then
+    mv "$2" "$2.chave-$old_key" || return 1
+  fi
+  mv "$2.partial" "$2"
 }
 
 prune() {
@@ -55,13 +59,20 @@ check_recipient() {
   saved=$(cat "$file") || return 1
   if [ "$saved" = "$fingerprint" ]; then return 0; fi
   rekey=1
+  saved=${saved#pendente }
+  old_key=${saved:0:8}
+  old_key=${old_key:-sem-nome}
   log "a chave age mudou: cifrando de novo em $1 o que ainda existe na origem"
-  echo pendente >"$file"
+  echo "pendente $saved" >"$file"
 }
 
 finish_rekey() {
-  local left
+  local left kept
   if [ "$rekey" -eq 0 ]; then return 0; fi
+  kept=$(find "$dest/$1" -maxdepth 1 -type f -name "*.age.chave-$old_key" | wc -l)
+  if [ "$kept" -gt 0 ]; then
+    log "$1: $kept cópia(s) da chave antiga guardada(s) como *.age.chave-$old_key; apague à mão depois de abrir uma cópia com a chave nova"
+  fi
   left=$(find "$dest/$1" -maxdepth 1 -type f -name '*.age' ! -empty -printf '%f\n' | grep -cvxF "$2" || true)
   if [ "$left" -gt 0 ]; then
     log "$1: $left cópia(s) fora da origem só abrem com a chave antiga; guarde a chave privada dela"
@@ -83,9 +94,6 @@ backup_state() {
   check_recipient terraform || return 1
   sum=$(sha256sum "$state" | cut -d' ' -f1) || return 1
   read -r last_sum last_name 2>/dev/null <"$dest/terraform/last.sha256" || true
-  if [ -z "$last_name" ]; then
-    last_name=$(find "$dest/terraform" -maxdepth 1 -type f -name 'terraform-*.tfstate.age' -printf '%f\n' | sort | tail -n 1)
-  fi
   if [ "$sum" != "$last_sum" ] || [ -z "$last_name" ]; then
     last_name="terraform-$(date -u +%Y%m%dT%H%M%SZ).tfstate.age"
   fi

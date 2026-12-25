@@ -134,12 +134,12 @@ powershell.exe -NoProfile -Command '$f = Join-Path $env:USERPROFILE ".config\hom
 
 Sem uma cópia da chave fora do notebook, os arquivos do OneDrive não servem para nada se o notebook se perder. Na pasta sincronizada, só os dois logs (`offsite-backup.log` e `task-output.log`), o `last-success`, o sha256 do state com o nome da cópia dele (`last.sha256`) e a impressão da chave pública (`recipient.sha256`) ficam em texto claro.
 
-Cada pasta do destino (`tasks-dev`, `tasks-prod` e `terraform`) guarda em `recipient.sha256` o hash da chave pública usada nas cópias, sem contar comentários e fim de linha. Quando a chave em `AGE_RECIPIENTS_FILE` muda, a rodada seguinte cifra de novo, no mesmo arquivo, os dumps que ainda estão no PVC e o state atual. As cópias que já saíram da origem continuam como estão e só abrem com a chave antiga: o script registra quantas são e a troca não apaga nenhuma. Guarde a chave privada antiga enquanto elas existirem. A impressão nova só é gravada depois que a pasta inteira foi cifrada; uma troca interrompida recomeça na rodada seguinte.
+Cada pasta do destino (`tasks-dev`, `tasks-prod` e `terraform`) guarda em `recipient.sha256` o hash da chave pública usada nas cópias, sem contar comentários e fim de linha. Quando a chave em `AGE_RECIPIENTS_FILE` muda, a rodada seguinte cifra de novo os dumps que ainda estão no PVC e o state atual. A cópia anterior de cada um fica ao lado, com o sufixo `.chave-` e os 8 primeiros caracteres da impressão antiga, porque o script não tem como saber se alguém guarda a chave privada nova. A retenção não alcança esses arquivos: apague à mão depois de abrir uma cópia com a chave nova. Se a troca foi engano, a cópia com o sufixo é a que abre. As cópias que já saíram da origem continuam como estão e só abrem com a chave antiga; o script registra quantas são. Guarde a chave privada antiga enquanto elas existirem. A impressão nova só é gravada depois que a pasta inteira foi cifrada; uma troca interrompida recomeça na rodada seguinte.
 
 Numa pasta sem `recipient.sha256`, como as criadas antes de o script gravar a impressão, a rodada toma as cópias existentes como da chave atual, registra `sem impressão da chave em <pasta>` e não cifra nada de novo. O script não tem como conferir isso, porque a chave privada não entra nele. Se a chave já tinha sido trocada antes, force a cifra do que ainda está na origem e rode o script de novo:
 
 ```bash
-for d in tasks-dev tasks-prod terraform; do echo refazer >"$OFFSITE_DIR/$d/recipient.sha256"; done
+for d in tasks-dev tasks-prod terraform; do echo "$(date +%Y%m%d)-refazer" >"$OFFSITE_DIR/$d/recipient.sha256"; done
 ```
 
 O script não abre os `.age` do destino, só consulta nome e tamanho. Um arquivo que o OneDrive deixou só na nuvem aparece no Git Bash com o tamanho real, conta como cópia presente e não é baixado.
