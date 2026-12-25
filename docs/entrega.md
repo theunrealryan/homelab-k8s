@@ -101,6 +101,7 @@ No `tasks-prod`, só sobe pod com imagem que o CI deste repositório construiu e
 | `ghcr.io/<OWNER>/homelab-k8s/tasks-api` | Atestado SLSA de proveniência em formato *bundle*, com certificado do Fulcio emitido para `.github/workflows/ci.yml@refs/heads/main` deste repositório e entrada no Rekor |
 | `ghcr.io/<OWNER>/homelab-k8s/postgres` | Mesma regra da API, na `ClusterImagePolicy` `postgres-provenance` ([ADR 0016](adr/0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)). A política não guarda digest: um bump do Postgres não exige `terraform apply`. Na primeira troca, a política vem antes do sync do Argo, porque o StatefulSet apaga o `postgres-0` antes de criar o novo e o pod novo seria barrado; o `prod-preflight.sh` recusa o sync se a política do cluster não cobre o repositório da imagem pedida |
 | Qualquer outra | Negada (`no-match-policy: deny`) |
+| Qualquer imagem usada como volume (`volumes[].image`) | Negada, mesmo atestada, pela `ValidatingAdmissionPolicy` `deny-image-volumes`: a v0.15.1 do policy-controller só confere as imagens dos containers. A correção entrou na `main` do projeto ([#1976](https://github.com/sigstore/policy-controller/pull/1976)) e ainda não saiu em release |
 
 O `actions/attest` publica o bundle no GHCR com `push-to-registry: true`. O GHCR não tem a API de *referrers* do OCI 1.1, então o bundle fica na tag `sha256-<digest>`, e o policy-controller o encontra pelo caminho do cosign, com `enable-oci11` desligado. Ligada, essa flag faz a v0.15.1 aceitar como atestado um *referrer* `in-toto` sem verificar a assinatura; num registry local, uma imagem com um DSSE de assinatura inválida passou com a flag ligada e foi negada com ela desligada ([ADR 0010](adr/0010-verificacao-de-imagem-no-prod.md)).
 
@@ -108,6 +109,7 @@ Medido com pods em `--dry-run=server`, que passam pela admissão sem criar nada:
 
 - A imagem que roda no prod foi admitida. Trocando a identidade exigida para `@refs/heads/nope`, a mesma imagem foi negada com `no matching CertificateIdentity found`.
 - `sha-9484d6d`, uma imagem antiga do próprio CI sem bundle no registry, foi negada com `no valid bundles exist in registry`. `busybox` foi negada por não ter política.
+- Antes da `deny-image-volumes`, um pod com a imagem do prod no container e a `sha-9484d6d` num volume de imagem foi admitido.
 - O webhook também cobre `pods/ephemeralcontainers`, o subrecurso que o `kubectl debug` usa. Num pod da API do prod, um container efêmero com busybox foi barrado primeiro pelo Pod Security `restricted`; com o securityContext que o `restricted` exige, o webhook negou `busybox:1.36` por não ser digest e, com o digest, por não ter política.
 - Um `rollout restart` da API no prod com a política ligada: 231 requisições pela sonda, nenhuma falha.
 - O webhook roda com 2 réplicas, que somavam 204 MiB em 20/12/2026 ([Consumo medido](medicoes.md#consumo-medido)). O PDB do chart exige 1 disponível, e com uma réplica só o drain do nó dela travaria.
