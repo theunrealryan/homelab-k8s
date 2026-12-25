@@ -101,4 +101,4 @@ O K3s embute os dois componentes no próprio binário, então a correção vem c
 | containerd | 2.2.3 | 2.2.10 |
 | runc | 1.4.2 | 1.6.0 |
 
-O workflow `rescan` avisa toda semana quando sai um patch novo do mesmo minor ([Job rescan](seguranca.md#job-rescan)).
+O workflow `rescan` avisa toda semana quando sai um patch novo do mesmo minor ou quando o minor chega ao fim do suporte ([Job rescan](seguranca.md#job-rescan)).
