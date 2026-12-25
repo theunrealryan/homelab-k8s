@@ -195,7 +195,36 @@ Só a rodada 1 passou de 300 ms. Nela, uma das duas réplicas novas foi para o `
 
 Durante a rodada 1, o `TasksApiLatencyBudgetBurnFast` (`critical`) disparou às 13:00:29 UTC e resolveu às 13:07:59 UTC (`startsAt` e `endsAt` no log do `alert-sink`); o sink recebeu o `firing` às 13:01:03 e o `resolved` às 13:11:03. Foi queima planejada, como prevê a [ADR 0013](adr/0013-politica-de-orcamento-de-erro.md): teste de carga no prod, registrado aqui com o horário, sem silenciar o alerta. As rodadas 2 a 5 não geraram alerta de SLO no sink.
 
-A validação do `policy.sigstore.dev` levou em média de 5,1 a 5,7 s por rodada, pela métrica do apiserver, nas criações de pod e nas atualizações do Deployment e do ReplicaSet, e de 2,5 a 3,1 s por imagem no log do webhook. Do `SuccessfulRescale` ao `PodScheduled` passaram 10 a 18 s, de 20% a 44% do degrau até `Ready`. As fases estão na [ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md).
+O tempo de cada fase, com a verificação de imagem, está logo abaixo.
+
+#### Fases do scale-up
+
+O atraso foi dividido em fases em 20/12/2026, com o mesmo `loadtest/hpa.js` no prod, cada rodada com o HPA começando em 2 réplicas, em k3d no notebook, sem VM do VirtualBox rodando e com a verificação de imagem na admissão. Foram dois conjuntos: três rodadas (seis réplicas novas) e cinco rodadas (dez), estas das 12:56 às 13:39 UTC. Os horários do Kubernetes têm resolução de 1 s, e o degrau começa 30 s depois do início do k6, pelo aquecimento a 10 req/s. Contado do início do k6, as três rodadas tiveram detecção de 41 a 56 s e total de 59 a 77 s.
+
+| Fase | 3 rodadas, mín a máx (s) | 5 rodadas, mín a máx (s) |
+|---|---|---|
+| Degrau de 300 req/s até o `SuccessfulRescale` do HPA | 11 a 26 | 15 a 39 |
+| `SuccessfulRescale` até `ScalingReplicaSet` | | 5 a 6 |
+| `ScalingReplicaSet` até `SuccessfulCreate` | | 5 a 12 |
+| `creationTimestamp` até `PodScheduled` | | 5 a 6 |
+| `SuccessfulRescale` até `PodScheduled` | 9 a 18 | 10 a 18 |
+| `PodScheduled` até `Initialized` (imagem e `initContainer` `migrate`) | 3 a 10 | 2 a 13 |
+| `Initialized` até `Ready` | 2 a 6 | 2 a 8 |
+| Degrau até `Ready` | 29 a 47 | 31 a 60 |
+
+Nas cinco rodadas, o `SuccessfulCreate` e o `PodScheduled` caem no mesmo segundo nas dez réplicas, e o `creationTimestamp` vem de 5 a 6 s antes deles. A réplica 4 é criada de 5 a 6 s depois da 3.
+
+O `policy.sigstore.dev`, o webhook da verificação de imagem ([ADR 0010](adr/0010-verificacao-de-imagem-no-prod.md)), está nesse caminho. Pela métrica do apiserver, a validação levou em média de 5,1 a 5,7 s por rodada, nas 2 criações de pod (CREATE) e nas 3 a 4 atualizações do Deployment e do ReplicaSet (UPDATE), com o p99 no bucket de 2,5 a 10 s e nenhuma rejeição nova durante as rodadas; a mutação levou em média de 8 a 47 ms. No log do webhook, cada pod tem duas validações da mesma imagem, a do container `api` e a do `initContainer` `migrate`, de 2,5 a 3,1 s uma depois da outra.
+
+Pelos horários, cada rodada passa por uma validação do ReplicaSet (os 5 a 6 s entre o `SuccessfulRescale` e o `ScalingReplicaSet`) e por uma validação de CREATE por pod, em série: o CREATE da réplica 4 começou depois do retorno do CREATE da réplica 3. Do `SuccessfulRescale` ao `PodScheduled` passaram 10 a 12 s na réplica 3 e 16 a 18 s na réplica 4, de 20% a 32% e de 27% a 44% do degrau até `Ready`. A leitura vem dos horários do log do webhook e dos eventos.
+
+A partida do pod, do `PodScheduled` até `Ready`, levou 4 a 6 s nas rodadas 2 a 5. Na rodada 1 levou 13 e 21 s: a réplica de 21 s foi para o `k3d-homelab-agent-1` e baixou a imagem (10 s entre `Pulling` e `Pulled`), e a de 13 s já tinha a imagem no nó.
+
+A detecção do HPA (15 a 39 s) foi a maior fase em 9 das 10 réplicas. A admissão (10 a 18 s do `SuccessfulRescale` ao `PodScheduled`) foi a segunda em 8 delas, a maior na réplica 4 da rodada 4 e, na réplica da rodada 1 que baixou a imagem, ficou atrás da partida do pod (12 contra 21 s). O p99 do k6 ficou entre 59 e 94 ms nas três rodadas do primeiro conjunto, sem falha (0 de 54.000 requisições em cada), e uma descartou 2 iterações.
+
+#### Por que a mesma imagem é verificada duas vezes
+
+A leitura do código da v0.15.1 do policy-controller (com o cosign v3.0.5 que ele usa), em 20/12/2026, explicou a repetição. O cache por imagem, UID e `ResourceVersion` da política é consultado em `ValidatePolicy`, em `pkg/webhook/validator.go`, mas `FromContext`, em `pkg/webhook/cache.go`, devolve o `NoCache` (`pkg/webhook/nocache.go`, cujo `Get` retorna sempre `nil`) quando o contexto não traz um cache, e nenhum código do repositório chama `webhook.ToContext`; a única implementação de `ResultCache` é o `NoCache`. Cada validação refaz o caminho do atestado: com `enable-oci11`, `validAttestations` (`pkg/webhook/validation.go`) tenta `discoverAttestationsOCI11` e, se falhar ou não achar, cai em `VerifyImageAttestations` do cosign. Com `signatureFormat: bundle` na política, os dois listam os referrers do digest. A raiz do TUF não se repete a cada validação, porque `GetTrustedRoot` (`pkg/tuf/repo.go`) a guarda em memória até o período de resync. `validatePodSpec` verifica `initContainers` e depois `containers`, uma lista de cada vez, e só dentro de cada lista os containers vão em paralelo. Por isso o `migrate` e o `api`, com a mesma imagem, pagam a validação inteira duas vezes em série. No log do webhook, as duas validações do mesmo pod ficaram de 2,5 a 3,1 s uma da outra, e a política `static` do Postgres levou 4 ms. A leitura não separou quanto dos 2,5 s vai para a rede até o `ghcr.io` e quanto para a verificação do bundle, porque o log em nível `info` não marca o tempo por etapa.
 
 ### Uma rodada de 300 s em 20/12, sem controle
 
