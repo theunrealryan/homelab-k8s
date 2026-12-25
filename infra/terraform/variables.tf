@@ -52,7 +52,7 @@ variable "chart_versions" {
     # renovate: datasource=helm depName=alloy registryUrl=https://grafana.github.io/helm-charts
     alloy = "1.16.0"
     # renovate: datasource=helm depName=argo-cd registryUrl=https://argoproj.github.io/argo-helm
-    argo_cd = "10.20.9"
+    argo_cd = "10.20.13"
     # renovate: datasource=helm depName=argocd-apps registryUrl=https://argoproj.github.io/argo-helm
     argocd_apps = "2.0.10"
     # renovate: datasource=helm depName=cert-manager registryUrl=https://charts.jetstack.io
