@@ -67,3 +67,5 @@ repoServer:
 redis:
   networkPolicy:
     create: true
+  image:
+    repository: docker.io/library/redis
