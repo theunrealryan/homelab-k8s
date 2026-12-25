@@ -38,6 +38,14 @@
   ],
   "packageRules": [
     {
+      "description": "tests/argocd-health/run.sh fails when its image and the chart carry different Argo CD versions, so both go in one PR.",
+      "matchDepNames": [
+        "argo-cd",
+        "quay.io/argoproj/argocd"
+      ],
+      "groupName": "argo-cd"
+    },
+    {
       "description": "k3d, k6, kubeconform and the ServiceMonitor CRD of prometheus-operator are checked against a SHA256 next to the version. The update PR fails in CI until that hash is replaced.",
       "matchDepNames": [
         "k3d-io/k3d",
