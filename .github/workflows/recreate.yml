@@ -1,6 +1,8 @@
 name: recreate
 
 on:
+  schedule:
+    - cron: "37 9 1 * *"
   workflow_dispatch:
     inputs:
       fault:
