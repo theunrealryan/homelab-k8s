@@ -4,6 +4,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -46,6 +47,22 @@ def test_crud_against_postgres(pg_store):
     assert [t["id"] for t in client.get("/tasks?limit=1&after=1").get_json()] == [2]
     assert client.delete("/tasks/1").status_code == 200
     assert client.put("/tasks/1", json={"done": False}).status_code == 404
+
+
+def test_first_request_after_every_pooled_connection_dies_is_served(pg_store):
+    size = pg_store.pool.max_size
+    barrier = threading.Barrier(size, timeout=10)
+
+    def hold(_):
+        with pg_store.pool.connection(timeout=10) as conn:
+            barrier.wait()
+            return conn.info.backend_pid
+
+    with ThreadPoolExecutor(size) as threads:
+        pids = list(threads.map(hold, range(size)))
+    with psycopg.connect(autocommit=True) as conn:
+        conn.execute("SELECT pg_terminate_backend(pid, 5000) FROM unnest(%s::int[]) AS pid", (pids,))
+    assert create_app(pg_store).test_client().get("/tasks").status_code == 200
 
 
 def test_pool_connections_cancel_slow_queries_and_probe_idle_sockets(pg_store):
