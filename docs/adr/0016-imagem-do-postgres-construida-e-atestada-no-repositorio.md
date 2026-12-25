@@ -4,6 +4,8 @@ Status: Aceita. Substitui a [ADR 0014](0014-digest-do-postgres-fixado-na-politic
 
 Data: 2026-12-20
 
+> Atualizada depois (24/12/2026): uma troca de major muda também o `PGDATA`, que o `images/postgres/Dockerfile` fixa em `/var/lib/postgresql/18/docker`, além do `PATH` e do `PG_MAJOR` citados nas Consequências.
+
 ## Contexto
 
 O Postgres rodava com a imagem oficial fixada por digest, sem atestado do CI, e o prod a admitia por uma política estática ([ADR 0014](0014-digest-do-postgres-fixado-na-politica-de-admissao.md)). A [ADR 0002](0002-postgres-em-statefulset-sem-operador.md) aceitava os HIGH dessa imagem até 15/01/2027 e previa construí-la aqui se o upstream não corrigisse.
