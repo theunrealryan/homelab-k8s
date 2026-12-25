@@ -343,6 +343,28 @@ jobs:
           fi
           printf '%s\n' "$out" | tail -n 3
           printf '%s\n' "$out" | grep -q 'no valid bundles exist in registry'
+      - name: Each policy is tied to this repository's CI on main
+        run: |
+          tester="$RUNNER_TEMP/tester/tester-linux-amd64"
+          policies="$RUNNER_TEMP/policies"
+          rendered=$(kubectl kustomize k8s/overlays/prod)
+          want="[{\"issuer\":\"https://token.actions.githubusercontent.com\",\"subject\":\"https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main\"}]"
+          for name in tasks-api postgres; do
+            got=$(yq -o=json -I=0 '[.spec.authorities[].keyless.identities[]]' "$policies/$name.yaml")
+            if [ "$got" != "$want" ]; then
+              echo "$name-provenance accepts $got, expected $want" >&2
+              exit 1
+            fi
+            image=$(printf '%s\n' "$rendered" | grep -oE "ghcr\.io/$GITHUB_REPOSITORY/$name:[^ ]+@sha256:[0-9a-f]{64}" | sort -u)
+            sed 's#@refs/heads/main$#@refs/heads/nope#' "$policies/$name.yaml" > "$policies/$name-nope.yaml"
+            if out=$("$tester" -policy "$policies/$name-nope.yaml" -image "$image" 2>&1); then
+              echo "$out"
+              echo "$name-provenance admits an image that main did not sign" >&2
+              exit 1
+            fi
+            printf '%s\n' "$out" | tail -n 3
+            printf '%s\n' "$out" | grep -q 'no matching CertificateIdentity found'
+          done
 
   e2e:
     needs: [app, manifests]

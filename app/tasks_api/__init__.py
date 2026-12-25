@@ -15,6 +15,7 @@ MAX_BODY_BYTES = 16 * 1024
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 100
 MAX_TASK_ID = 2**63 - 1
+METRIC_METHODS = {"GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"}
 
 log = logging.getLogger(__name__)
 
@@ -94,6 +95,11 @@ def create_app(store=None, registry=None):
         registry=registry,
         excluded_paths=["/health", "/ready"],
     )
+
+    @app.before_request
+    def bound_method_label():
+        if request.method not in METRIC_METHODS:
+            request.method = "OTHER"
 
     @app.after_request
     def harden_headers(response):

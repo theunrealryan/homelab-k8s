@@ -110,6 +110,29 @@ def test_migrate_gives_up_when_the_lock_is_held(empty_db, monkeypatch):
         assert conn.execute("SELECT to_regclass('schema_migrations') IS NULL").fetchone()[0]
 
 
+def test_migration_waiting_for_a_table_lock_does_not_fail_reads(pg_store, empty_db, tmp_path):
+    (tmp_path / "0003_note.sql").write_text("ALTER TABLE tasks ADD COLUMN note TEXT;", encoding="utf-8")
+    app = create_app(pg_store)
+    with (
+        psycopg.connect(empty_db) as reader,
+        psycopg.connect(empty_db, autocommit=True) as observer,
+        ThreadPoolExecutor(max_workers=5) as pool,
+    ):
+        reader.execute("SELECT id FROM tasks")
+        pending = pool.submit(migrate, empty_db, tmp_path)
+        deadline = time.monotonic() + 5
+        while not observer.execute(
+            "SELECT 1 FROM pg_locks WHERE relation = 'tasks'::regclass AND NOT granted"
+        ).fetchone():
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        reads = [pool.submit(app.test_client().get, "/tasks") for _ in range(4)]
+        assert [read.result().status_code for read in reads] == [200] * 4
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            pending.result()
+    assert migrate(empty_db, tmp_path) == ["0003_note.sql"]
+
+
 def test_migrate_retries_while_postgres_refuses_connections(empty_db, monkeypatch, caplog):
     real_connect = psycopg.connect
     refused = f"host=127.0.0.1 port={free_port()}"

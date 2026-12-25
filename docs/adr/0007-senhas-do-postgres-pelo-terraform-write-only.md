@@ -6,6 +6,8 @@ Data: 2026-12-13
 
 > Atualizada depois (21/12/2026): o Terraform passou a gravar também o Secret `postgres-api`, com a senha do papel `tasks_app` que a API usa, por campo write-only como o `postgres` ([ADR 0018](0018-api-com-papel-so-dml.md)). O e2e do CI e o `up.sh` criam os dois com `kubectl create secret`.
 
+> Atualizada depois (24/12/2026): o restart da API citado na tabela do Contexto e nas Consequências ("só a API reinicia") vale só até a ADR 0018. Desde ela, a rotação de `tasks` e `postgres` não reinicia a API, e só a de `tasks_app` pede o restart.
+
 ## Contexto
 
 As senhas do Postgres vinham de um `postgres.env` local, fora do Git, que o `secretGenerator` do Kustomize transformava no Secret `postgres-<hash>`. O arquivo existia só na máquina de quem aplicava, e um cluster novo dependia de alguém gerá-lo antes do primeiro apply. O repositório é público, então uma senha cifrada no Git deixaria o ciphertext no histórico para sempre. A senha do Grafana já era gerada pelo Terraform com `ephemeral "random_password"` e gravada num Secret pelo campo `data_wo`.
