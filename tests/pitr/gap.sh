@@ -8,7 +8,7 @@ name="pitr-gap-$$"
 fails=0
 
 cleanup() {
-  docker rm -f "$name" "$name-recover" >/dev/null 2>&1 || true
+  docker rm -fv "$name" "$name-recover" >/dev/null 2>&1 || true
   docker volume rm "$name" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -40,13 +40,17 @@ echo "segmentos: ${segments[*]}"
 recover() {
   local target="${1%|*}" epoch=0 state
   [ "$target" = latest ] || epoch="${1#*|}"
-  docker rm -f "$name-recover" >/dev/null 2>&1 || true
+  docker rm -fv "$name-recover" >/dev/null 2>&1 || true
   docker run -d --name "$name-recover" --network none -v "$name:/wal-archive" -v "$comp:/wal-scripts:ro" --tmpfs /restore:uid=999,gid=999 \
-    -e SYSID="$sysid" -e TARGET="$target" -e TARGET_EPOCH="$epoch" -e PGHOST=/tmp -e PGUSER=postgres -e PGDATABASE=postgres \
+    -e SYSID="$sysid" -e TARGET="$target" -e TARGET_EPOCH="$epoch" -e ALLOW_GAP="${allow:-}" -e PGHOST=/tmp -e PGUSER=postgres -e PGDATABASE=postgres \
     --entrypoint sh "$image" -c "${2:-exec sh /wal-scripts/recover.sh}" >/dev/null
   for _ in $(seq 1 120); do
     if docker exec "$name-recover" sh -c 'test -f /tmp/ready' 2>/dev/null; then
-      result="pronto com $(docker exec "$name-recover" psql -XAtqc 'select count(*) from t') linhas"
+      if [ -z "$(docker exec "$name-recover" psql -XAtqc "select to_regclass('t')")" ]; then
+        result="pronto com a base"
+      else
+        result="pronto com $(docker exec "$name-recover" psql -XAtqc 'select count(*) from t') linhas"
+      fi
       return
     fi
     state=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$name-recover")
@@ -62,8 +66,8 @@ recover() {
 verdict() {
   if [ "$2" = "$result" ]; then echo "ok    $1: $result"; else echo "FAIL  $1: esperado '$2', obtido '$result'"; fails=$((fails + 1)); fi
 }
-names_gap() {
-  if grep -q "lacuna.*${1:8}" < <(docker logs "$name-recover" 2>&1); then echo "ok    $2"; else echo "FAIL  $2"; fails=$((fails + 1)); fi
+says() {
+  if grep -qE "$1" < <(docker logs "$name-recover" 2>&1); then echo "ok    $2"; else echo "FAIL  $2"; fails=$((fails + 1)); fi
 }
 
 recover latest
@@ -93,9 +97,31 @@ verdict "segmento do meio truncado, latest" "saiu com 1"
 in_archive "rm ${segments[1]}.gz"
 recover latest
 verdict "segmento do meio ausente, latest" "saiu com 1"
-names_gap "${segments[1]}" "a mensagem diz qual segmento falta"
+says "lacuna.*${segments[1]:8}.*ALLOW_GAP=1" "a mensagem diz qual segmento falta e como seguir"
+allow=1 recover latest
+verdict "segmento do meio ausente, latest com ALLOW_GAP=1" "pronto com 100 linhas"
+says "AVISO.*lacuna.*${segments[1]:8}" "o aviso diz qual segmento falta"
 recover "${instants[2]}"
 verdict "instante depois da lacuna" "saiu com 1"
+in_archive "mv /tmp/middle.gz ${segments[1]}.gz"
+
+in_archive "mv ${segments[0]}.gz /tmp/first.gz"
+recover latest
+verdict "lacuna logo depois da base, latest" "saiu com 1"
+says "lacuna.*${segments[0]:8}.*nenhum depois da base" "sem commit depois da base, a mensagem diz isso"
+allow=1 recover latest
+verdict "lacuna logo depois da base, latest com ALLOW_GAP=1" "pronto com a base"
+in_archive "mv /tmp/first.gz ${segments[0]}.gz"
+
+recover "${instants[0]}"
+docker exec "$name-recover" sh -c 'set -eu
+psql -XAtqc "insert into t select generate_series(1, 50)"
+segment=$(psql -XAtqc "select pg_walfile_name(pg_current_wal_insert_lsn())")
+psql -XAtqc "select pg_switch_wal()" >/dev/null
+for f in 00000002.history "$segment"; do gzip -c "/restore/data/pg_wal/$f" >"/wal-archive/$SYSID/wal/$f.gz"; done'
+recover latest
+verdict "segmentos de uma timeline abandonada não são lacuna" "pronto com 150 linhas"
+in_archive "ls 00000002*; rm 00000002*"
 
 [ "$fails" -eq 0 ] || { echo "$fails verificação(ões) falharam" >&2; exit 1; }
 echo "todas as verificações passaram"
