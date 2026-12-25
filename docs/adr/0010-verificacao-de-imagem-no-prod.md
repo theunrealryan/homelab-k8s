@@ -6,6 +6,8 @@ Data: 2026-12-14
 
 > Atualizada depois (24/12/2026): o webhook passou a rodar com `disable-tuf` ligado (`webhook.extraArgs`). Sem a flag, ele baixava a raiz TUF do Sigstore ao iniciar e saía com erro se não conseguisse. No boot de 24/12, sem DNS, as duas réplicas caíram, e a API do Kubernetes recusou 150 atualizações de status no `tasks-prod`, porque o webhook de mutação também cobre `pods/status`, `jobs/status` e `deployments/status` com `failurePolicy: Fail`. Com a flag, a raiz é buscada na primeira verificação. Sem ela a imagem continua negada ([Consequências](#consequências)).
 
+> Atualizada depois (24/12/2026): o chart `image-policies` ganhou a `ValidatingAdmissionPolicy` `deny-image-volumes`. A v0.15.1 confere só as imagens de containers, e o Kubernetes 1.35 monta uma imagem como volume: um pod com a imagem atestada da API e a `sha-9484d6d` em `volumes[].image` foi admitido no `tasks-prod` com `--dry-run=server`. A regra nega qualquer volume de imagem nos namespaces com o label `policy.sigstore.dev/include`, que este projeto não usa. Ela sai quando uma release do policy-controller trouxer a conferência de volumes ([#1976](https://github.com/sigstore/policy-controller/pull/1976), já na `main` deles).
+
 ## Contexto
 
 O CI publica a imagem da API no GHCR com proveniência SLSA assinada pelo Sigstore, e a promoção do prod confere essa proveniência com `gh attestation verify` antes do PR. Nada no cluster impedia rodar no `tasks-prod` uma imagem sem essa origem. Por exemplo, um `kubectl set image` ou uma imagem local importada no k3d.

@@ -132,7 +132,7 @@ flowchart TB
   graf --> loki
 
   ops -->|"kubectl apply -k overlays/dev"| kapi
-  ops -->|"terraform: charts, Argo CD, NetworkPolicies do monitoring,<br/>Secrets do Grafana, do Argo CD e do Postgres"| kapi
+  ops -->|"terraform: charts, Argo CD, NetworkPolicies da plataforma,<br/>Secrets do Grafana, do Argo CD e do Postgres"| kapi
   argocd -->|"prod: sync manual de overlays/prod da main"| kapi
   ops -.->|"teste antes do PR: docker build + k3d image import"| dep
   ci -->|"push na main"| ghcr
@@ -144,7 +144,7 @@ flowchart TB
 | Host | Containers do k3d (1 server, 2 agents, load balancer); portas 8080, 8443 e 6550 só em `127.0.0.1` | `k3d cluster create --config cluster/k3d.yaml` |
 | `kube-system` | Traefik, CoreDNS e o provisionador local-path, que já vêm no K3s | K3s |
 | `tasks-dev` | API, Postgres com o contêiner `wal-archiver` e o PVC do arquivo de WAL, Ingress, Middleware, NetworkPolicies, ServiceMonitor | `kubectl apply -k k8s/overlays/dev` |
-| `tasks-prod` | O mesmo do dev, mais HPA e PDB | Namespace por `kubectl apply -f`; o resto pelo Argo CD, sync manual da `main` |
+| `tasks-prod` | O mesmo do dev, sem o arquivamento de WAL e sem a quota, mais HPA e PDB | Namespace por `kubectl apply -f`; o resto pelo Argo CD, sync manual da `main` |
 | `argocd` | Argo CD (controller, server, repo-server, redis), AppProjects e o Application `tasks-prod`; Roles do Argo no `tasks-prod` | Terraform (`argocd.tf`) |
 | Secret `postgres` | Senhas dos papéis `tasks` e `postgres`, em campo *write-only* | Terraform (`app-secrets.tf`) |
 | Secret `postgres-api` | Senha do papel `tasks_app`, só com DML, que a API usa; o papel vem do `scripts/app-role.sh` | Terraform (`app-secrets.tf`) |
@@ -159,7 +159,7 @@ flowchart TB
 | --- | --- | --- |
 | Cluster | K3s via [k3d](https://k3d.io) (K3s em containers Docker), criado por `scripts/bootstrap.sh` com `cluster/k3d.yaml` | Sobe em cerca de um minuto e roda igual no CI. Já traz Traefik, metrics-server, local-path e controlador de NetworkPolicy |
 | Ingress | Traefik embutido no K3s | Mesmo proxy da fase Swarm; as *labels* viraram objetos `Ingress` |
-| Manifests | Kustomize com `base`, `overlays/dev`, `overlays/prod` e *components* de monitoramento e TLS | Overlays de dev e prod sem template; o `kubectl` já aplica com `-k` ([ADR 0001](adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)) |
+| Manifests | Kustomize com `base`, `overlays/dev`, `overlays/prod` e *components* de monitoramento, TLS e arquivamento de WAL | Overlays de dev e prod sem template; o `kubectl` já aplica com `-k` ([ADR 0001](adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)) |
 | Deploy do prod | Argo CD lendo `k8s/overlays/prod` da `main`, sync manual | O sync parte da `main`, que só recebe PR com CI verde; o dev segue com `kubectl apply` antes do PR ([ADR 0008](adr/0008-argo-cd-so-no-prod-com-sync-manual.md)) |
 | Add-ons | Terraform com os providers `helm` e `kubernetes`, dentro do cluster que o k3d já criou | Versões de chart fixadas e `plan` antes de mudar ([ADR 0001](adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)) |
 | Métricas | kube-prometheus-stack | Prometheus Operator descobre a API por `ServiceMonitor` |
@@ -191,7 +191,7 @@ O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubern
 ├─ docs/adr/                # Decisões de arquitetura
 ├─ docs/runbooks/           # O que fazer quando cada alerta chega e como recriar o cluster com os dados
 ├─ images/postgres/         # Dockerfile da imagem do Postgres (a oficial sem o gosu nem a chave snakeoil)
-├─ infra/terraform/         # kube-prometheus-stack, Loki, Alloy, Argo CD, cert-manager, policy-controller, alertas, Secrets, NetworkPolicies do monitoring e dashboard
+├─ infra/terraform/         # kube-prometheus-stack, Loki, Alloy, Argo CD, cert-manager, policy-controller, alertas, Secrets, NetworkPolicies da plataforma e dashboard
 │  ├─ charts/               # Charts locais: CA do cert-manager (homelab-ca) e políticas de imagem (image-policies)
 │  ├─ values/               # Values dos charts
 │  ├─ tests/                # terraform test: validações de variáveis e invariantes de segurança, com providers simulados
@@ -213,7 +213,6 @@ O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubern
 - Mandar os alertas para o celular por um receiver do Telegram no Alertmanager. Hoje todos caem num receiver de log, e o Alertmanager está sem saída para a internet desde o PR #71.
 - Levar a cópia do backup e a chave do age para fora do notebook. Hoje a cópia cifrada vai para uma pasta sincronizada pelo próprio notebook, e a chave privada só existe nele ([ADR 0012](adr/0012-copia-do-backup-fora-do-cluster-com-age.md)).
 - Aplicar os add-ons do Terraform e o overlay prod num cluster kubeadm no host Ubuntu, que a [ADR 0015](adr/0015-cluster-kubeadm-em-vms.md) deixou de fora. Nas VMs do VirtualBox eles não entram por três motivos: o Traefik é configurado por `HelmChartConfig`, uma CRD do K3s (`infra/terraform/traefik.tf`); o `node_cidr` é a rede do k3d (`infra/terraform/variables.tf`); e cada VM tem 2,5 GiB e 1 vCPU.
-- Conferir se a chave do `pkgs.k8s.io`, que expira em 29/12/2026, foi renovada com o mesmo fingerprint. Se trocar de chave, o `up.sh` falha no preparo dos nós até o fingerprint do script ser atualizado ([ADR 0015](adr/0015-cluster-kubeadm-em-vms.md)).
 - Migrar o host para Linux nativo, com Ubuntu em dual boot.
 - Na fase do Ubuntu, usar Ansible só no playbook do host.
 - Criar uma StorageClass com `reclaimPolicy: Retain` para o prod ao recriar o cluster no Ubuntu, no lugar do `kubectl patch` dos PVs em `scripts/bootstrap.sh`. A recriação é necessária porque o `storageClassName` do PVC e os `volumeClaimTemplates` do StatefulSet são imutáveis.

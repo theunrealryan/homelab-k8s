@@ -134,7 +134,7 @@ bash scripts/bootstrap.sh
 kubectl get nodes --context "$ctx"
 ```
 
-O script termina com `pronto`, o smoke do prod e os nós na versão do `cluster/k3d.yaml`. Ele não continua de onde parou: se falhar, corrija a causa, repita o passo 5 e rode de novo. Um registry que recusa downloads aparece como `ImagePullBackOff` no `kubectl get pods -A` e, no Terraform, como `context deadline exceeded` depois de 10 min; espere a cota voltar antes de repetir. Aconteceu em dois ensaios, com o `429 Too Many Requests` do ECR público na imagem do Redis do Argo CD ([exemplo](https://github.com/theunrealryan/homelab-k8s/actions/runs/51662661427/job/159695449321)). Se a versão nova do K3s for a causa, ponha a imagem antiga no `cluster/k3d.yaml` só no clone e suba com ela; os dumps servem às duas.
+O script termina com `pronto`, o smoke do prod e os nós na versão do `cluster/k3d.yaml`. Ele não continua de onde parou: se falhar, corrija a causa, rode `k3d cluster delete homelab`, mova o state da tentativa para outra pasta, sem gravar por cima do que está em `$state_antigo`, e rode de novo. Um registry que recusa downloads aparece como `ImagePullBackOff` no `kubectl get pods -A` e, no Terraform, como `context deadline exceeded` depois de 10 min; espere a cota voltar antes de repetir. Aconteceu em dois ensaios, com o `429 Too Many Requests` do ECR público na imagem do Redis do Argo CD ([exemplo](https://github.com/theunrealryan/homelab-k8s/actions/runs/51662661427/job/159695449321)). Se a versão nova do K3s for a causa, ponha a imagem antiga no `cluster/k3d.yaml` só no clone e suba com ela; os dumps servem às duas.
 
 ### 7. Restaurar e comparar
 
