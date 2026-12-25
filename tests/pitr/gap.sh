@@ -63,7 +63,7 @@ verdict() {
   if [ "$2" = "$result" ]; then echo "ok    $1: $result"; else echo "FAIL  $1: esperado '$2', obtido '$result'"; fails=$((fails + 1)); fi
 }
 names_gap() {
-  if docker logs "$name-recover" 2>&1 | grep -q "lacuna.*${1:8}"; then echo "ok    $2"; else echo "FAIL  $2"; fails=$((fails + 1)); fi
+  if grep -q "lacuna.*${1:8}" < <(docker logs "$name-recover" 2>&1); then echo "ok    $2"; else echo "FAIL  $2"; fails=$((fails + 1)); fi
 }
 
 recover latest
