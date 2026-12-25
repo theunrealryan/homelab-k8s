@@ -35,6 +35,34 @@ kubectl apply -f k8s/overlays/prod/namespace.yaml -f k8s/overlays/dev/namespace.
 
 O alerta lê `kube_namespace_labels` do kube-state-metrics, que só exporta esses dois labels (`metricLabelsAllowlist`). Sem o kube-state-metrics, ele também dispara.
 
+## PolicyControllerWebhookDown
+
+O Deployment `policy-controller-webhook` está sem réplica disponível há 5 min. O webhook tem `failurePolicy: Fail`, então até ele voltar o `tasks-prod` não recebe pod novo, e a API do Kubernetes recusa atualizar o status dos pods, Jobs, Deployments e StatefulSets de lá ([Quebra de vidro](../entrega.md#quebra-de-vidro)). O que o `kubectl get` mostra do prod pode ser de antes da queda. O `TasksApiNoReplicasAvailable` lê esse mesmo status e não dispara nem com a API parada.
+
+Veja primeiro se o prod responde. O `/ready` consulta o Postgres, e o `up` vem da coleta de cada pod da API:
+
+```bash
+curl -sk -o /dev/null -w '%{http_code}\n' -H 'Host: tasks.localhost' https://127.0.0.1:8443/ready
+kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'up{job="tasks-api", namespace="tasks-prod"}'
+```
+
+Depois, a causa. O status dos pods do `cosign-system` continua valendo, porque o webhook não cobre esse namespace:
+
+```bash
+kubectl get pods -n cosign-system --context k3d-homelab -o wide
+kubectl describe deploy policy-controller-webhook -n cosign-system --context k3d-homelab
+kubectl logs deploy/policy-controller-webhook -n cosign-system --context k3d-homelab --tail=50
+```
+
+Se o prod está fora e o webhook não volta, a quebra de vidro tira o `tasks-prod` do webhook: pods novos sobem e o status volta a ser atualizado, sem a verificação de imagem. Devolva o label depois:
+
+```bash
+kubectl label namespace tasks-prod policy.sigstore.dev/include- --context k3d-homelab
+kubectl apply -f k8s/overlays/prod/namespace.yaml --context k3d-homelab
+```
+
+O alerta espera 5 min porque o webhook também fica sem réplica num boot. No de 24/12/2026, o Prometheus registrou 0 réplicas às 14:19:30 e às 14:20:00 UTC, e 2 às 14:20:30.
+
 ## CertificateExpiringSoon
 
 Um `Certificate` do cert-manager vence em menos de 20 dias. Os certificados da API valem 90 dias e o cert-manager os renova quando faltam 30, então esse alerta indica renovação travada.

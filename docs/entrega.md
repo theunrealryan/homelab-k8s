@@ -56,7 +56,7 @@ O Prometheus coleta as métricas do controller do Argo. `ArgoAppOutOfSync` avisa
 
 ## TLS
 
-O cert-manager (v1.21.3, instalado pelo Terraform em `tls.tf`) emite os certificados do Ingress a partir de uma CA local ([ADR 0009](adr/0009-tls-com-ca-local-na-porta-8443.md)). A CA raiz é autoassinada, vale 10 anos e mantém a mesma chave na renovação (`rotationPolicy: Never`). Ela tem *name constraints* críticas: só vale para `localhost` e seus subdomínios, `127.0.0.0/8` e `::1`. Cada ambiente tem um Certificate de 90 dias para o próprio host, renovado 30 dias antes do fim.
+O cert-manager (v1.21.4, instalado pelo Terraform em `tls.tf`) emite os certificados do Ingress a partir de uma CA local ([ADR 0009](adr/0009-tls-com-ca-local-na-porta-8443.md)). A CA raiz é autoassinada, vale 10 anos e mantém a mesma chave na renovação (`rotationPolicy: Never`). Ela tem *name constraints* críticas: só vale para `localhost` e seus subdomínios, `127.0.0.0/8` e `::1`. Cada ambiente tem um Certificate de 90 dias para o próprio host, renovado 30 dias antes do fim.
 
 A API responde em HTTPS em `127.0.0.1:8443`. Em HTTP, na `8080`, um `IngressRoute` com o Middleware `redirectScheme` devolve 302 para `https://<host>:8443`, com o mesmo caminho e a mesma query, sem HSTS. O Grafana continua em HTTP. O TLS mora no component `k8s/components/tls`; no dev, o component `k8s/overlays/dev/tls` troca o host, e o e2e do CI tira essa linha do overlay para continuar em HTTP sem cert-manager.
 
@@ -101,6 +101,7 @@ No `tasks-prod`, só sobe pod com imagem que o CI deste repositório construiu e
 | `ghcr.io/<OWNER>/homelab-k8s/tasks-api` | Atestado SLSA de proveniência em formato *bundle*, com certificado do Fulcio emitido para `.github/workflows/ci.yml@refs/heads/main` deste repositório e entrada no Rekor |
 | `ghcr.io/<OWNER>/homelab-k8s/postgres` | Mesma regra da API, na `ClusterImagePolicy` `postgres-provenance` ([ADR 0016](adr/0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)). A política não guarda digest: um bump do Postgres não exige `terraform apply`. Na primeira troca, a política vem antes do sync do Argo, porque o StatefulSet apaga o `postgres-0` antes de criar o novo e o pod novo seria barrado; o `prod-preflight.sh` recusa o sync se a política do cluster não cobre o repositório da imagem pedida |
 | Qualquer outra | Negada (`no-match-policy: deny`) |
+| Qualquer imagem usada como volume (`volumes[].image`) | Negada, mesmo atestada, pela `ValidatingAdmissionPolicy` `deny-image-volumes`: a v0.15.1 do policy-controller só confere as imagens dos containers. A correção entrou na `main` do projeto ([#1976](https://github.com/sigstore/policy-controller/pull/1976)) e ainda não saiu em release |
 
 O `actions/attest` publica o bundle no GHCR com `push-to-registry: true`. O GHCR não tem a API de *referrers* do OCI 1.1, então o bundle fica na tag `sha256-<digest>`, e o policy-controller o encontra pelo caminho do cosign, com `enable-oci11` desligado. Ligada, essa flag faz a v0.15.1 aceitar como atestado um *referrer* `in-toto` sem verificar a assinatura; num registry local, uma imagem com um DSSE de assinatura inválida passou com a flag ligada e foi negada com ela desligada ([ADR 0010](adr/0010-verificacao-de-imagem-no-prod.md)).
 
@@ -108,6 +109,7 @@ Medido com pods em `--dry-run=server`, que passam pela admissão sem criar nada:
 
 - A imagem que roda no prod foi admitida. Trocando a identidade exigida para `@refs/heads/nope`, a mesma imagem foi negada com `no matching CertificateIdentity found`.
 - `sha-9484d6d`, uma imagem antiga do próprio CI sem bundle no registry, foi negada com `no valid bundles exist in registry`. `busybox` foi negada por não ter política.
+- Antes da `deny-image-volumes`, um pod com a imagem do prod no container e a `sha-9484d6d` num volume de imagem foi admitido.
 - O webhook também cobre `pods/ephemeralcontainers`, o subrecurso que o `kubectl debug` usa. Num pod da API do prod, um container efêmero com busybox foi barrado primeiro pelo Pod Security `restricted`; com o securityContext que o `restricted` exige, o webhook negou `busybox:1.36` por não ser digest e, com o digest, por não ter política.
 - Um `rollout restart` da API no prod com a política ligada: 231 requisições pela sonda, nenhuma falha.
 - O webhook roda com 2 réplicas, que somavam 204 MiB em 20/12/2026 ([Consumo medido](medicoes.md#consumo-medido)). O PDB do chart exige 1 disponível, e com uma réplica só o drain do nó dela travaria.
