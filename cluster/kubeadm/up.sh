@@ -406,6 +406,8 @@ trap 'stop_seed; rm -rf "$tmp"' EXIT
 cp -R "$root/k8s" "$tmp/k8s"
 sed -i '/^  - tls$/d' "$tmp/k8s/overlays/dev/kustomization.yaml"
 ! grep -qE '^[[:space:]]*- \.?/?tls$' "$tmp/k8s/overlays/dev/kustomization.yaml" || die "component tls não foi removido"
+sed -i '/^  - postgres-backup\.yaml$/d' "$tmp/k8s/base/kustomization.yaml"
+! grep -q 'postgres-backup\.yaml' "$tmp/k8s/base/kustomization.yaml" || die "o CronJob de backup não foi removido"
 crd="$work/servicemonitors.yaml"
 curl -fsSL --retry 3 -o "$(wp "$crd")" "https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/$prometheus_operator_version/example/prometheus-operator-crd/monitoring.coreos.com_servicemonitors.yaml"
 echo "$servicemonitor_crd_sha256  $crd" | sha256sum -c -
