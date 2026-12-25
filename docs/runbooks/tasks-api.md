@@ -36,7 +36,7 @@ Causas já vistas:
 | Pods novos em `CreateContainerConfigError` com `secret "postgres-api" not found` nos eventos | O Secret `postgres-api`, que o Terraform cria, não existe no namespace. O `maxUnavailable: 0` mantém os pods antigos e o rollout fica parado | `kubectl get secret postgres-api -n <NS> --context k3d-homelab`. Se faltar, `terraform apply` em `infra/terraform`, depois `bash scripts/app-role.sh <NS>` |
 | Pods novos sem ficar prontos, `/ready` em 503 e erro de autenticação do `tasks_app` nos logs da API | O papel `tasks_app` não existe (volume novo, ou restore sem o `app-role.sh`) ou a senha dele no banco difere da do Secret `postgres-api` | `bash scripts/app-role.sh <NS>`. O log do `postgres-0` diz `role "tasks_app" does not exist` quando é o papel que falta. Depois, `kubectl rollout restart deployment/tasks-api -n <NS> --context k3d-homelab` se os pods antigos também perderam a conexão |
 | `permission denied for table` nos logs da API, com o `/ready` em 200 | Tabela criada por outro papel que não `tasks` (por exemplo um `pg_restore` como `postgres`) não herda os `GRANT` do `tasks_app` | `bash scripts/app-role.sh <NS>`, que concede de novo nas tabelas existentes e nas sequências |
-| 5xx logo depois de um sync | Versão nova com erro | Sincronizar o Application na revisão anterior da `main` com o comando da seção [Argo CD](../entrega.md#argo-cd) ([Promover de dev para prod](../entrega.md#promover-de-dev-para-prod)); no ensaio, 88 s até o rollout terminar, sem requisição perdida. Depois, o PR que reverte `newTag` e `digest`, para a `main` voltar a descrever o que roda |
+| 5xx logo depois de um sync | Versão nova com erro | `bash scripts/prod-sync.sh <SHA anterior da main>` ([Promover de dev para prod](../entrega.md#promover-de-dev-para-prod)). Se o script recusar por haver um sync em curso, [Volta com um sync preso](#volta-com-um-sync-preso). No ensaio com a API, 88 s até o rollout terminar, sem requisição perdida. Depois, o PR que reverte `newTag` e `digest`, para a `main` voltar a descrever o que roda |
 
 Para o Deployment a zero e para a imagem negada:
 
@@ -48,6 +48,23 @@ kubectl get events -n tasks-prod --field-selector involvedObject.kind=ReplicaSet
 Com o Deployment a zero, o HPA para de ajustar as réplicas até alguém escalar de novo. O `restore.sh` também recusa rodar com o Deployment a zero (uma execução anterior pode ter morrido sem devolver as réplicas); depois de escalar, ou com `REPLICAS=<n>`, ele segue. Uma imagem negada aparece como `FailedCreate`, com o motivo do policy-controller, por exemplo `no matching CertificateIdentity found` ([Verificação de imagem](../entrega.md#verificação-de-imagem)).
 
 O alerta some quando nenhum dos dois pares vale mais. A janela de 5 min do par de 1 h limpa 5 min depois da volta. Se o par de 6 h também ficou verdadeiro (queda longa, ou outra queda nas últimas 6 h), o alerta só some quando a janela de 30 min limpa, uns 30 min depois da volta: nas duas quedas medidas no prod, 29,5 min.
+
+### Volta com um sync preso
+
+Um sync que quebra o Postgres não termina sozinho e impede a volta. Veja o que está em curso e volte para o SHA anterior da `main`:
+
+```bash
+bash scripts/prod-sync.sh <SHA anterior>
+bash scripts/prod-sync.sh <SHA anterior> --terminate
+```
+
+O primeiro comando recusa e mostra o recurso que segura a operação. O segundo encerra a operação e sincroniza. Se ele avisar que o `postgres-0` quebrado não é trocado sozinho, apague o pod em outro terminal, sem interromper o script:
+
+```bash
+kubectl delete pod postgres-0 -n tasks-prod --context k3d-homelab
+```
+
+Só o pod sai; os dados ficam no PVC `data-postgres-0`. O script termina com `Succeeded` no SHA pedido. No ensaio, foram 51 s do `--terminate` ao `/ready` em 200, com as mesmas tarefas de antes ([Entrega](../entrega.md#voltar-com-um-sync-preso)).
 
 ## TasksApiAvailabilityBudgetBurnSlow
 

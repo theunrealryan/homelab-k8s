@@ -174,7 +174,7 @@ O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubern
 
 `git ls-files '*.sh'` lista os scripts do repositório. A maioria fica em `scripts/`, e o maior é o `cluster/kubeadm/up.sh`.
 
-- O bash cuida da orquestração linear de um host com k3d: criar o cluster, esperar os rollouts, rodar backup e restore, disparar o sync do Argo CD. Cuida também das verificações: `prod-preflight.sh`, `smoke.sh` e `slo-gate.sh`.
+- O bash cuida da orquestração linear de um host com k3d: criar o cluster, esperar os rollouts, rodar backup e restore, disparar o sync do Argo CD (`prod-sync.sh`). Cuida também das verificações: `prod-preflight.sh`, `smoke.sh` e `slo-gate.sh`.
 - O que é estado declarativo já está em Terraform (add-ons, Secrets, Argo CD) e em Kustomize (aplicação). O bash liga as duas pontas e faz o que não tem forma declarativa aqui, como o `kubectl patch` dos PVs do prod para `Retain`.
 - O `shellcheck` roda no job `manifests` do CI, com `--severity=warning`, sobre todos os `.sh` versionados. O `bootstrap.sh` roda do zero, num runner vazio, no job `from-scratch` do workflow `bootstrap`.
 - O `up.sh` é o ponto em que o bash pesa: ele orquestra o VirtualBox e o `cloud-init` só prepara os nós. O Ansible entra só no playbook do host, na fase do Ubuntu, como dizem os [próximos passos](#próximos-passos).

@@ -10,7 +10,7 @@
 | k3d | 5.9.0 |
 | kubectl | 1.34.1 (com Kustomize 5.7.1 embutido); o K3s do `cluster/k3d.yaml` é o v1.35.12, uma minor acima, dentro da diferença que o kubectl aceita ([Versão do K3s](#versão-do-k3s)) |
 | Terraform | 1.17 |
-| curl e jq | para o `smoke.sh` |
+| curl e jq | para o `smoke.sh`; o `prod-sync.sh` também usa o jq |
 | GitHub CLI (`gh`) | 2.105, autenticado, para o `gh attestation verify` do `prod-preflight.sh` |
 | k6 | 2.4, só para os testes de carga |
 
