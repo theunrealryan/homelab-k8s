@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+  echo "recusado: o teste cria pods de sonda no default, no tasks-dev, no monitoring e no argocd; só roda no runner do CI" >&2
+  exit 2
+fi
+
 ctx="${CONTEXT:-k3d-homelab}"
 limit="${CONTROLS_LIMIT_S:-60}"
 pod="controls-probe-$$"
@@ -145,7 +150,7 @@ unattested="${prod_image%%:*}:sha-9484d6d@sha256:c955d232b193d2349c95c29990a86ba
 start_probe default api "$api_labels"
 start_probe monitoring grafana '{app.kubernetes.io/name: grafana}'
 start_probe monitoring no-label '{}'
-start_probe argocd server '{app.kubernetes.io/name: argocd-server, app.kubernetes.io/instance: argocd}'
+start_probe argocd controller '{app.kubernetes.io/name: argocd-application-controller, app.kubernetes.io/instance: argocd}'
 start_probe argocd repo-server '{app.kubernetes.io/name: argocd-repo-server}'
 start_probe tasks-dev other '{app.kubernetes.io/name: controls-probe}'
 for probe_pod in "${probes[@]}"; do
@@ -162,7 +167,7 @@ expect_connection aberto 1 "pod no monitoring com o label do Grafana -> Loki" mo
 read -r _ loki_ip <<<"$answer"
 expect_connection aberto 1 "pod no monitoring com o label do Grafana -> Prometheus" monitoring "$pod-grafana" kube-prometheus-stack-prometheus 9090
 read -r _ prometheus_ip <<<"$answer"
-expect_connection aberto 1 "pod no argocd com os labels do argocd-server -> Redis do Argo CD" argocd "$pod-server" argocd-redis 6379
+expect_connection aberto 1 "pod no argocd com os labels do controller -> Redis do Argo CD" argocd "$pod-controller" argocd-redis 6379
 read -r _ redis_ip <<<"$answer"
 expect_connection aberto 1 "pod no argocd com o label do repo-server -> github.com" argocd "$pod-repo-server" github.com 443
 read -r _ github_ip <<<"$answer"
@@ -176,7 +181,14 @@ expect_connection bloqueado 3 "pod no default -> Loki" default "$pod-api" "$loki
 expect_connection bloqueado 3 "pod no default -> Prometheus" default "$pod-api" "$prometheus_ip" 9090 || failed=1
 expect_connection bloqueado 3 "pod no default -> Redis do Argo CD" default "$pod-api" "$redis_ip" 6379 || failed=1
 expect_connection bloqueado 3 "pod no monitoring sem label -> github.com" monitoring "$pod-no-label" "$github_ip" 443 || failed=1
-expect_connection aberto 1 "API do tasks-prod -> Postgres do tasks-prod, depois dos bloqueios" tasks-prod deployment/tasks-api "$postgres_ip" 5432 || failed=1
+
+echo "== rede: depois dos bloqueios, os mesmos IPs ainda respondem a quem pode"
+expect_connection aberto 1 "API do tasks-prod -> Postgres do tasks-prod" tasks-prod deployment/tasks-api "$postgres_ip" 5432 || failed=1
+expect_connection aberto 1 "pod no default com o label da API -> API do Kubernetes" default "$pod-api" "$kubernetes_ip" 443 || failed=1
+expect_connection aberto 1 "pod no monitoring com o label do Grafana -> Loki" monitoring "$pod-grafana" "$loki_ip" 3100 || failed=1
+expect_connection aberto 1 "pod no monitoring com o label do Grafana -> Prometheus" monitoring "$pod-grafana" "$prometheus_ip" 9090 || failed=1
+expect_connection aberto 1 "pod no argocd com os labels do controller -> Redis do Argo CD" argocd "$pod-controller" "$redis_ip" 6379 || failed=1
+expect_connection aberto 1 "pod no argocd com o label do repo-server -> github.com" argocd "$pod-repo-server" "$github_ip" 443 || failed=1
 
 echo "== admissão no tasks-prod: o mesmo pod com --dry-run=server, só mudam a imagem e o volume"
 expect_admission admitida "${prod_image##*/}" "$no_attestation" tasks-prod "$prod_image" || failed=1
