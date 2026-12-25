@@ -125,6 +125,23 @@ kubectl rollout status statefulset/postgres -n tasks-prod --context k3d-homelab
 bash scripts/prod-preflight.sh <REVISÃO> k3d-homelab data-postgres-0,postgres-backups
 ```
 
+## Restaurar um dump
+
+```bash
+bash scripts/restore.sh <NS> <ARQUIVO.dump>
+```
+
+Com a API parada e antes de apagar qualquer tabela, o `restore.sh` guarda o estado atual com o `backup.sh`, em `backups/` (ou em `BACKUP_DIR`), e mostra o caminho. Essa pasta não tem retenção, então o dump novo não apaga o que está sendo restaurado. Para desfazer o restore, aplique o dump guardado com o mesmo comando.
+
+O `--clean` só apaga o que está no dump: se uma migração posterior a ele criou uma tabela, ela continua no banco, a migração refeita falha com `already exists`, e uma chave estrangeira dela para `tasks` faz o Postgres recusar o restore.
+
+| Mensagem | Causa | O que fazer |
+| --- | --- | --- |
+| `o dump do estado atual falhou; o restore não começou` | O `pg_dump` não terminou; a API voltou e o banco não mudou | Ver o erro logo acima. Se o banco está quebrado e não aceita dump, `SKIP_SAFETY_DUMP=1 bash scripts/restore.sh <NS> <ARQUIVO.dump>` restaura sem guardar o estado atual, que se perde |
+| `a transação foi desfeita e o banco ficou como antes` | O `pg_restore` falhou. A sessão dele terminou e a tabela `tasks` tem o mesmo OID de antes | Corrigir o erro mostrado e repetir |
+| `a transação foi confirmada: o banco tem os dados do dump, apesar do erro` | A conexão caiu depois de o dump chegar ao pod, e o `pg_restore` foi até o fim. O script já rodou o `app-role.sh` | Conferir a contagem de tarefas. O script sai com erro mesmo assim |
+| `não foi possível saber se o banco ficou com os dados antigos ou com os do dump` | O `postgres-0` não respondeu, ou a sessão do `pg_restore` seguiu aberta, durante as 60 tentativas | Rodar no `postgres-0` as duas consultas que a mensagem mostra. Se o OID mudou, rodar `bash scripts/app-role.sh <NS>`, senão a API fica sem permissão nas tabelas |
+
 ## Recuperar o dev para um instante (PITR)
 
 Só o `tasks-dev` arquiva WAL ([ADR 0020](../adr/0020-arquivamento-de-wal-e-pitr-no-dev.md)). Serve para erro lógico, como um `DELETE` sem `WHERE`, quando o dump das 21h já não tem os dados. Não serve para perda do notebook: o arquivo fica no mesmo disco do banco.
@@ -149,13 +166,21 @@ Só o `tasks-dev` arquiva WAL ([ADR 0020](../adr/0020-arquivamento-de-wal-e-pitr
    ```
 
    Repita com outros instantes até a contagem bater com o que se espera. O pod pede 0,5 CPU de limite, e um rollout da API com o job de backup no ar já usa os 4 da quota do dev: nesse caso o `kubectl apply` do pod `postgres-pitr` falha com `exceeded quota`; espere o rollout ou o backup terminar e rode de novo.
-4. A troca do banco em uso é manual. Guarde o estado atual, gere o dump do instante certo e aplique com o `restore.sh`, que para a API, restaura em transação e repõe as permissões:
+4. A troca do banco em uso é manual. Guarde o estado atual, gere o dump do instante certo e aplique com o `restore.sh`, que para a API, restaura em transação e repõe as permissões. Os comandos estão encadeados: se um falha, os seguintes não rodam.
 
    ```bash
-   kubectl create job pitr-antes-da-troca --from=cronjob/postgres-backup -n tasks-dev --context k3d-homelab
-   DUMP=backups/tasks-dev-pitr.dump bash scripts/pitr-restore.sh tasks-dev "<INSTANTE>"
-   bash scripts/restore.sh tasks-dev backups/tasks-dev-pitr.dump
+   mkdir -p backups
+   id=$(date +%Y%m%d-%H%M%S)
+   job=pitr-antes-da-troca-$id
+   dump=backups/tasks-dev-pitr-$id.dump
+   kubectl create job "$job" --from=cronjob/postgres-backup -n tasks-dev --context k3d-homelab &&
+     kubectl wait --for=jsonpath='{.status.conditions[0].type}' "job/$job" -n tasks-dev --context k3d-homelab --timeout=960s &&
+     kubectl wait --for=condition=complete "job/$job" -n tasks-dev --context k3d-homelab --timeout=60s &&
+     DUMP=$dump bash scripts/pitr-restore.sh tasks-dev "<INSTANTE>" &&
+     bash scripts/restore.sh tasks-dev "$dump"
    ```
+
+   O primeiro `kubectl wait` espera o job terminar, com sucesso ou não, e o segundo só passa com sucesso. Se o primeiro passa e o segundo dá `timed out`, o backup falhou: veja `kubectl logs "job/$job" -n tasks-dev --context k3d-homelab`.
 
    O que foi gravado depois do instante se perde. O dump do job fica em `postgres-backups` e permite desfazer a troca.
 
@@ -179,7 +204,9 @@ Erros do `pitr-restore.sh`:
 | Mensagem | Causa | O que fazer |
 | --- | --- | --- |
 | `nenhuma base verificada em /wal-archive/<ID> termina antes de <instante>`, seguida de `identificadores no arquivo` | O instante é anterior à base mais antiga guardada (2 bases, uma a cada 24 h), ou o diretório do banco em uso não é o que tem os dados (volume recriado) | Escolher um identificador da lista e repetir com `SYSID=<ID>`; se nenhum serve, usar um dump de `postgres-backups` |
-| `recovery ended before configured recovery target was reached` | Nenhum commit arquivado depois do instante | Passo 2 e repetir |
+| `recovery ended before configured recovery target was reached` | Nenhum commit arquivado depois do instante, ou um segmento anterior a ele falta no arquivo | Passo 2 e repetir. Se continuar, rodar com `latest`, que mostra o segmento que falta |
+| `lacuna no arquivo: o segmento <X> falta ou está corrompido` | Com `latest`, a recuperação parou antes do último segmento que havia no arquivo | Pedir um instante anterior ao último commit que a mensagem mostra. Esse commit e o que veio depois da lacuna só voltam por um dump |
+| `<ARQUIVO> já existe e pode ser de outra recuperação` | O arquivo de `DUMP=` é de uma execução anterior | Escolher outro nome |
 | `o pod postgres-pitr já existe` | Execução anterior interrompida ou `KEEP=1` | `kubectl delete pod postgres-pitr -n tasks-dev --context k3d-homelab` |
 
 ## Arquivamento de WAL falhando ou cheio (dev)

@@ -9,6 +9,7 @@ fails=0
 
 mkdir -p "$work/bin" "$work/scripts" "$work/infra/terraform"
 cp "$repo/scripts/restore.sh" "$repo/scripts/offsite-backup.sh" "$work/scripts/"
+cp "$repo/scripts/backup.sh" "$work/scripts/"
 printf '#!/usr/bin/env bash\nexit 0\n' >"$work/scripts/app-role.sh"
 
 cat >"$work/bin/kubectl" <<'EOF'
@@ -19,6 +20,7 @@ if [ "$(grep -c '^kubectl ' "$STUB_LOG")" -le "${STUB_API_DOWN:-0}" ]; then exit
 case "$*" in
   *"pg_restore --list"*) cat >/dev/null ;;
   *"pg_restore -U postgres"*) cat >/dev/null ;;
+  *"pg_dump -U postgres"*) echo dump ;;
   *psql*) echo 3 ;;
   *"get deploy tasks-api"*) printf '%s' "$STUB_REPLICAS" ;;
   *"get secret postgres-api"*) echo secret/postgres-api ;;
@@ -95,7 +97,7 @@ run_restore() {
   rc=0
   local extra=()
   if [ -n "${2:-}" ]; then extra=(REPLICAS="$2"); fi
-  env -u REPLICAS PATH="$work/bin:$PATH" STUB_REPLICAS="$1" "${extra[@]}" \
+  env -u REPLICAS PATH="$work/bin:$PATH" BACKUP_DIR="$work/dumps" STUB_REPLICAS="$1" "${extra[@]}" \
     bash "$work/scripts/restore.sh" tasks-dev "$work/restore.dump" ctx >"$work/out.txt" 2>&1 || rc=$?
 }
 
@@ -246,6 +248,138 @@ for value in abc 08 -1 12345678901234567890; do
   run_offsite TF_STATE= WAIT_MINUTES="$value"
   verdict "WAIT_MINUTES=$value é recusado com a mensagem" 1 "$(grep -c 'WAIT_MINUTES deve ser' "$work/out.txt" || true)"
 done
+
+rs="$work/restore-safety"
+mkdir -p "$rs/bin" "$rs/scripts"
+cp "$repo/scripts/restore.sh" "$repo/scripts/backup.sh" "$repo/scripts/pitr-restore.sh" "$rs/scripts/"
+printf '#!/usr/bin/env bash\necho app-role >>"$STUB_LOG"\n' >"$rs/scripts/app-role.sh"
+cat >"$rs/bin/kubectl" <<'EOF'
+#!/usr/bin/env bash
+echo "kubectl $*" >>"$STUB_LOG"
+gone() { [ "${STUB_RESTORE:-}" = pod-gone ] && grep -q 'pg_restore -U postgres' "$STUB_LOG"; }
+case "$*" in
+  *statefulset*volumes*) echo wal-scripts ;;
+  *statefulset*.image*) echo image ;;
+  *"statefulset postgres"*) echo "postgres wal-archiver" ;;
+  *"pod postgres-pitr -o name"*) exit 1 ;;
+  *"pod postgres-pitr -o jsonpath"*) echo "Running True" ;;
+  *system_identifier*) echo 111 ;;
+  *"pg_dump -Fc"*) echo novo; [ "${STUB_DUMP:-ok}" = ok ] || exit 1 ;;
+  *"pg_dump -U postgres"*) echo estado-atual; [ "${STUB_DUMP:-ok}" = ok ] || exit 1 ;;
+  *"pg_restore --list"*) cat >/dev/null ;;
+  *"pg_restore -U postgres"*)
+    cat >/dev/null
+    case "${STUB_RESTORE:-ok}" in
+      ok) echo 200 >"$STUB_OID" ;;
+      committed) echo 200 >"$STUB_OID"; exit 137 ;;
+      *) exit 137 ;;
+    esac
+    ;;
+  *pg_stat_activity*)
+    if gone; then exit 1; fi
+    case "${STUB_RESTORE:-ok}" in
+      hung) echo 1 ;;
+      commits-later)
+        if [ "$(grep -c pg_stat_activity "$STUB_LOG")" -le 2 ]; then echo 1; else echo 200 >"$STUB_OID"; echo 0; fi
+        ;;
+      *) echo 0 ;;
+    esac
+    ;;
+  *to_regclass*) if gone; then exit 1; fi; cat "$STUB_OID" ;;
+  *psql*) echo 3 ;;
+  *"get deploy tasks-api"*) printf 2 ;;
+esac
+exit 0
+EOF
+chmod +x "$rs/bin/kubectl"
+
+run_safe_restore() {
+  : >"$log"
+  rc=0
+  rm -rf "$rs/dumps"
+  mkdir -p "$rs/dumps"
+  for n in $(seq 10 40); do echo "dump $n" >"$rs/dumps/tasks-dev-202601$n-210000.dump"; done
+  echo 100 >"$rs/oid"
+  env -u REPLICAS -u SKIP_SAFETY_DUMP "$@" PATH="$rs/bin:$work/bin:$PATH" STUB_OID="$rs/oid" BACKUP_DIR="$rs/dumps" \
+    bash "$rs/scripts/restore.sh" tasks-dev "$rs/dumps/tasks-dev-20260110-210000.dump" ctx >"$rs/out.txt" 2>&1 || rc=$?
+}
+said() { grep -cE "$1" "$rs/out.txt" || true; }
+called() { grep -cE "$1" "$log" || true; }
+in_order() {
+  local previous=0 current
+  for pattern in "$@"; do
+    current=$(grep -nE "$pattern" "$log" | head -n 1 | cut -d: -f1 || true)
+    [ "${current:-0}" -gt "$previous" ] || { echo 0; return; }
+    previous=$current
+  done
+  echo 1
+}
+dumps_with() { { grep -l "$1" "$rs/dumps/"*.dump || true; } | wc -l | tr -d ' '; }
+
+run_safe_restore
+verdict "restore com dump de segurança termina com 0" 0 "$rc"
+verdict "o dump de segurança sai com a API parada e antes do --clean" 1 "$(in_order 'scale .*--replicas=0' 'wait --for=delete' 'pg_dump -U postgres' 'pg_restore -U postgres .*--clean')"
+verdict "o estado anterior fica guardado" 1 "$(dumps_with '^estado-atual$')"
+verdict "o dump de segurança não apaga nenhum dos 31 dumps que já existiam" 31 "$(dumps_with '^dump ')"
+verdict "o dump restaurado continua igual" "dump 10" "$(cat "$rs/dumps/tasks-dev-20260110-210000.dump")"
+
+run_safe_restore STUB_DUMP=fail
+verdict "sem dump de segurança o restore falha" 1 "$rc"
+verdict "sem dump de segurança o pg_restore --clean não roda" 0 "$(called 'pg_restore -U postgres')"
+verdict "sem dump de segurança a API volta" 1 "$(called 'scale deploy/tasks-api --replicas=2')"
+verdict "sem dump de segurança a mensagem diz como seguir" 1 "$(said 'SKIP_SAFETY_DUMP=1')"
+
+run_safe_restore STUB_DUMP=fail SKIP_SAFETY_DUMP=1
+verdict "SKIP_SAFETY_DUMP=1 restaura um banco que não aceita dump" "0 1" "$rc $(called 'pg_restore -U postgres')"
+
+run_safe_restore STUB_DUMP=fail SKIP_SAFETY_DUMP=0
+verdict "SKIP_SAFETY_DUMP=0 não dispensa o dump" "1 0" "$rc $(called 'pg_restore -U postgres')"
+
+for how in committed commits-later; do
+  run_safe_restore STUB_RESTORE="$how"
+  verdict "conexão perdida, $how: falha" 137 "$rc"
+  verdict "conexão perdida, $how: não diz que foi desfeita" 0 "$(said 'foi desfeita')"
+  verdict "conexão perdida, $how: diz que foi confirmada" 1 "$(said 'foi confirmada')"
+  verdict "conexão perdida, $how: repõe as permissões antes de a API voltar" 1 "$(in_order 'pg_restore -U postgres' '^app-role' 'scale .*--replicas=2')"
+done
+
+run_safe_restore STUB_RESTORE=rolled-back
+verdict "restore recusado pelo banco: falha" 137 "$rc"
+verdict "restore recusado pelo banco: confere a sessão e depois o OID" 1 "$(in_order 'pg_restore -U postgres' 'pg_stat_activity')"
+verdict "restore recusado pelo banco: diz que foi desfeita" 1 "$(said 'foi desfeita')"
+verdict "restore recusado pelo banco: a API volta" 1 "$(called 'scale deploy/tasks-api --replicas=2')"
+
+for how in hung pod-gone; do
+  run_safe_restore STUB_RESTORE="$how"
+  verdict "estado desconhecido, $how: falha" 137 "$rc"
+  verdict "estado desconhecido, $how: não afirma nada sobre a transação" 0 "$(said 'foi (desfeita|confirmada)')"
+  verdict "estado desconhecido, $how: diz que não sabe" 1 "$(said 'não foi possível saber')"
+  verdict "estado desconhecido, $how: aponta o dump do estado anterior" 1 "$(tail -n 2 "$rs/out.txt" | grep -cE "estado anterior.*tasks-dev-[0-9]+-[0-9]+\.dump" || true)"
+  verdict "estado desconhecido, $how: a API volta" 1 "$(called 'scale deploy/tasks-api --replicas=2')"
+done
+
+run_pitr() {
+  : >"$log"
+  rc=0
+  env -u KEEP -u SYSID "$@" PATH="$rs/bin:$work/bin:$PATH" bash "$rs/scripts/pitr-restore.sh" tasks-dev latest ctx >"$rs/out.txt" 2>&1 || rc=$?
+}
+pitr_files() { find "$rs" -maxdepth 1 -name 'pitr.dump*' | wc -l | tr -d ' '; }
+
+echo antigo >"$rs/pitr.dump"
+run_pitr DUMP="$rs/pitr.dump"
+verdict "pitr-restore.sh recusa um DUMP que já existe" 1 "$rc"
+verdict "pitr-restore.sh não toca no DUMP que já existe" antigo "$(cat "$rs/pitr.dump")"
+verdict "pitr-restore.sh recusa antes de criar o pod" 0 "$(called '^kubectl apply ')"
+
+rm -f "$rs/pitr.dump"
+run_pitr DUMP="$rs/pitr.dump" STUB_DUMP=fail
+verdict "pg_dump interrompido no pitr-restore.sh falha" 1 "$rc"
+verdict "pg_dump interrompido não deixa arquivo" 0 "$(pitr_files)"
+
+rm -f "$rs/pitr.dump"
+run_pitr DUMP="$rs/pitr.dump"
+verdict "pitr-restore.sh grava o DUMP e termina com 0" "0 novo" "$rc $(cat "$rs/pitr.dump" 2>/dev/null || true)"
+verdict "pitr-restore.sh não deixa o parcial" 1 "$(pitr_files)"
 
 if [ "$fails" -ne 0 ]; then
   echo "$fails verificação(ões) falharam" >&2

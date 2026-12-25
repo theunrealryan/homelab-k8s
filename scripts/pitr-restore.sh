@@ -12,6 +12,11 @@ if [ "$instant" != latest ] && ! [[ $instant =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}[\ T]
   exit 2
 fi
 
+if [ -n "${DUMP:-}" ] && [ -e "$DUMP" ]; then
+  echo "$DUMP já existe e pode ser de outra recuperação; escolha outro nome" >&2
+  exit 1
+fi
+
 k() {
   local sub="$1"
   shift
@@ -48,6 +53,7 @@ image=$(k get statefulset postgres -o jsonpath='{.spec.template.spec.containers[
 scripts=$(k get statefulset postgres -o jsonpath='{.spec.template.spec.volumes[?(@.name=="wal-scripts")].configMap.name}')
 
 cleanup() {
+  [ -z "${DUMP:-}" ] || rm -f "$DUMP.partial"
   if [ "${KEEP:-}" = 1 ]; then
     echo "pod $pod mantido; apague com: kubectl delete pod $pod -n $ns --context $ctx" >&2
   else
@@ -160,7 +166,9 @@ echo "recuperado até o último commit em: $(k exec "$pod" -- sh -c 'cat /tmp/re
 echo "recuperação em ${elapsed} s" >&2
 echo "tarefas em $instant (arquivo $sysid): $count" >&2
 if [ -n "${DUMP:-}" ]; then
-  k exec "$pod" -- pg_dump -Fc >"$DUMP"
+  k exec "$pod" -- pg_dump -Fc >"$DUMP.partial"
+  test -s "$DUMP.partial"
+  mv "$DUMP.partial" "$DUMP"
   echo "dump do banco recuperado em $DUMP" >&2
 fi
 echo "$count"

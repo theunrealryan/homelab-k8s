@@ -13,6 +13,9 @@ if [ "$ns" != "tasks-dev" ] && [ "${CONFIRM:-}" != "$ns" ]; then
 fi
 
 k() { kubectl --context "$ctx" -n "$ns" "$@"; }
+sql() { timeout 20 kubectl --context "$ctx" -n "$ns" exec postgres-0 -- psql -X -U postgres -d tasks -tAc "$1"; }
+sessions="select count(*) from pg_stat_activity where datname = 'tasks' and application_name = 'pg_restore'"
+tasks_oid="select coalesce(to_regclass('public.tasks')::oid, 0)"
 
 k exec -i postgres-0 -- pg_restore --list <"$file" >/dev/null || { echo "$file não é um dump legível pelo pg_restore; a API não foi parada" >&2; exit 1; }
 
@@ -23,10 +26,32 @@ if ! [[ $replicas =~ ^[1-9][0-9]*$ ]]; then
   echo "réplicas da tasks-api em $ns: '$replicas'. Uma execução anterior pode ter morrido sem devolvê-las. Nada foi parado; rode de novo com REPLICAS=<n> (no prod, 2 é o mínimo do HPA)" >&2
   exit 1
 fi
+safety="nenhum, por SKIP_SAFETY_DUMP=1"
+before=""
+explain_failure() {
+  local after=""
+  echo "o pg_restore falhou ou perdeu a conexão; conferindo no banco se a transação foi até o fim" >&2
+  for _ in $(seq 1 60); do
+    if [ "$(sql "$sessions" 2>/dev/null)" = 0 ] && after=$(sql "$tasks_oid" 2>/dev/null); then break; fi
+    after=""
+    sleep 2
+  done
+  if [ -z "$before" ] || [ -z "$after" ]; then
+    echo "não foi possível saber se o banco ficou com os dados antigos ou com os do dump. Quando o postgres-0 responder, rode nele:" >&2
+    echo "  $sessions;  (0: o pg_restore terminou)" >&2
+    echo "  $tasks_oid;  (${before:-valor não lido} antes do restore; outro valor: o dump foi aplicado, e falta rodar bash scripts/app-role.sh $ns $ctx)" >&2
+  elif [ "$after" = "$before" ]; then
+    echo "a transação foi desfeita e o banco ficou como antes" >&2
+  else
+    echo "a transação foi confirmada: o banco tem os dados do dump, apesar do erro. Confira a contagem de tarefas" >&2
+    APP_ROLE_WAIT_TRIES=5 bash "$(dirname "$0")/app-role.sh" "$ns" "$ctx" || echo "o app-role.sh falhou; a API volta sem permissões. Rode: bash scripts/app-role.sh $ns $ctx" >&2
+  fi
+  echo "dump do estado anterior: $safety" >&2
+}
 bring_back() {
   status=$?
   if [ "$status" -ne 0 ] && [ -n "${restoring:-}" ]; then
-    echo "restore falhou; a transação foi desfeita e o banco ficou como antes" >&2
+    explain_failure
   fi
   k scale deploy/tasks-api --replicas="$replicas" >/dev/null
   k rollout status deploy/tasks-api --timeout=180s >/dev/null
@@ -43,6 +68,15 @@ if ! k wait --for=delete pod -l app.kubernetes.io/name=tasks-api --timeout=90s >
   fi
 fi
 echo "tasks-api parada durante o restore"
+
+if [ "${SKIP_SAFETY_DUMP:-}" != 1 ]; then
+  safety=$(bash "$(dirname "$0")/backup.sh" "$ns" "$ctx") || {
+    echo "o dump do estado atual falhou; o restore não começou. Se o banco está quebrado e não aceita dump, rode de novo com SKIP_SAFETY_DUMP=1: o estado atual se perde" >&2
+    exit 1
+  }
+fi
+echo "dump do estado anterior: $safety"
+before=$(sql "$tasks_oid") || before=""
 
 restoring=1
 k exec -i postgres-0 -- pg_restore -U postgres -d tasks --clean --if-exists --single-transaction --no-acl <"$file"
