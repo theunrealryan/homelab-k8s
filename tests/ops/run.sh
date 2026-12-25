@@ -32,6 +32,17 @@ case "$*" in
   "get clusterimagepolicy postgres-provenance "*mode*) reply mode ;;
   "get namespace tasks-prod "*) reply label ;;
   "get pv "*) reply volumes ;;
+  "get application tasks-prod "*) reply app ;;
+  "patch application tasks-prod "*)
+    payload="${!#}"
+    echo "$payload" >>"$STUB/patches"
+    if [ ! -e "$STUB/lost" ]; then
+      jq --argjson p "$payload" '.operation = null | $p[-1].value as $v | if $p[-1].path == "/operation"
+        then .status.operationState = {phase: "Succeeded", startedAt: "2026-01-02T10:00:00Z", message: "ok", operation: $v, syncResult: {revision: $v.sync.revision, resources: [{kind: "ConfigMap", name: "antigo", status: "Pruned"}, {kind: "Service", name: "postgres", status: "Synced"}]}}
+        else .status.operationState += {phase: "Failed", message: "Operation terminated"} end' "$STUB/app" >"$STUB/app.new"
+      mv "$STUB/app.new" "$STUB/app"
+    fi
+    ;;
   *) echo "simulado: chamada desconhecida: kubectl $*" >&2; exit 1 ;;
 esac
 EOF
@@ -304,6 +315,54 @@ printf '%s\n' 'pv-data Delete data-postgres-0 Bound' 'pv-backups Retain postgres
 preflight
 verdict "preflight com um PV em Delete sai com 1" 1 "$rc"
 verdict "preflight com um PV em Delete diz qual" 1 "$(says 'reclaimPolicy Delete: pv-data')"
+
+good=$(printf 'a%.0s' {1..40})
+bad=$(printf 'b%.0s' {1..40})
+
+sync_done() {
+  rm -rf "$state"
+  mkdir -p "$state"
+  : >"$state/patches"
+  echo '{"status":{"operationState":{"phase":"Succeeded","startedAt":"2026-01-02T09:00:00Z","operation":{"sync":{"revision":"'"$good"'"}},"syncResult":{"revision":"'"$good"'"}}}}' >"$state/app"
+}
+
+sync_stuck() {
+  sync_done
+  echo '{"operation":{"sync":{"revision":"'"$bad"'"}},"status":{"operationState":{"phase":"Running","startedAt":"2026-01-02T09:00:00Z","message":"waiting for healthy state of apps/StatefulSet/postgres","operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"'"$bad"'"}}}}}' >"$state/app"
+}
+
+prod_sync() { run env POLL_S=1 DRY_RUN_LIMIT_S=2 SYNC_LIMIT_S=2 TERMINATE_LIMIT_S=2 bash "$repo/scripts/prod-sync.sh" "$@"; }
+patches() { jq -rs '[.[] | .[-1] | if .path == "/operation" then (if .value.sync.dryRun then "dry-run" else "sync" end) else .value end] | join(" ")' "$state/patches"; }
+
+sync_done
+prod_sync "$good" ctx
+verdict "prod-sync sem operação em curso sai com 0" 0 "$rc"
+verdict "prod-sync faz o dry-run antes do sync" "dry-run sync" "$(patches)"
+verdict "prod-sync mostra o que o prune remove" 1 "$(says '  ConfigMap/antigo')"
+
+sync_done
+prod_sync "$good" ctx --dry-run
+verdict "prod-sync --dry-run para depois do dry-run" "0 dry-run" "$rc $(patches)"
+
+sync_stuck
+prod_sync "$good" ctx
+verdict "prod-sync com operação em curso sai com 1 sem mudar nada" "1 " "$rc $(patches)"
+verdict "prod-sync com operação em curso diz a revisão" 1 "$(says "rev=$bad")"
+verdict "prod-sync não escreve CR no terminal" 0 "$(grep -c $'\r' "$out" || true)"
+verdict "prod-sync com operação em curso diz o recurso" 1 "$(says 'apps/StatefulSet/postgres')"
+
+sync_stuck
+prod_sync "$good" ctx --terminate
+verdict "prod-sync --terminate encerra a operação e sincroniza" "0 Terminating dry-run sync" "$rc $(patches)"
+
+sync_done
+: >"$state/lost"
+prod_sync "$good" ctx
+verdict "prod-sync com o pedido perdido sai com 1, mesmo com a última operação em Succeeded no mesmo SHA" "1 dry-run" "$rc $(patches)"
+
+sync_done
+prod_sync main ctx
+verdict "prod-sync sem o SHA completo sai com 2" "2 " "$rc $(patches)"
 
 if [ "$fails" -ne 0 ]; then
   echo "$fails verificação(ões) falharam" >&2

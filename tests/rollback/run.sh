@@ -8,6 +8,8 @@ fi
 
 ctx=k3d-homelab
 host=tasks.localhost
+ignored_for="${IGNORED_FOR_S:-45}"
+repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -61,10 +63,44 @@ wait_for 180 "postgres-0 em CrashLoopBackOff e a operação presa nele" broken_a
 state
 echo "/ready: $(ready_code)"
 
-echo "== kubectl patch com o SHA anterior"
-request merge '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"'"$good"'","source":null,"prune":true,"syncOptions":["ServerSideApply=true"]}}}'
-wait_for 120 "StatefulSet de volta ao template anterior" template_is_good || { state; fail "o pedido de volta não foi atendido em 120 s"; }
-wait_for 120 "/ready do prod em 200" prod_is_back || { state; fail "o prod não voltou"; }
+echo "== só o kubectl patch com o SHA anterior"
+held=$(app '{.status.operationState.startedAt}')
+request merge '{"operation":{"initiatedBy":{"username":"patch"},"sync":{"revision":"'"$good"'","source":null,"prune":true,"syncOptions":["ServerSideApply=true"]}}}'
+if wait_for "$ignored_for" "StatefulSet de volta ao template anterior" template_is_good; then
+  fail "o patch voltou a versão com um sync em curso; o prod-sync.sh e os docs partem do contrário"
+fi
+state
+[ "$(app '{.status.operationState.startedAt}')" = "$held" ] || fail "a operação em curso não é mais a que quebrou o Postgres"
+echo "ok: $ignored_for s depois do patch, a operação em curso ainda é a que quebrou o Postgres"
+
+echo "== prod-sync.sh sem --terminate"
+rc=0
+bash "$repo/scripts/prod-sync.sh" "$good" "$ctx" >"$work/refused" 2>&1 || rc=$?
+cat "$work/refused"
+if [ "$rc" -ne 1 ] || ! grep -q 'StatefulSet/postgres' "$work/refused"; then
+  fail "esperada a recusa com o recurso que segura a operação, veio $rc"
+fi
+
+echo "== prod-sync.sh --terminate"
+back=$SECONDS
+bash "$repo/scripts/prod-sync.sh" "$good" "$ctx" --terminate >"$work/sync" 2>&1 &
+sync=$!
+if ! wait_for 120 "pedido para apagar o postgres-0" grep -q 'kubectl delete pod postgres-0' "$work/sync"; then
+  cat "$work/sync"
+  state
+  fail "o script não pediu para apagar o postgres-0"
+fi
+template_is_good || fail "o template do StatefulSet não voltou"
+state
+kubectl delete pod postgres-0 -n tasks-prod --context "$ctx"
+rc=0
+wait "$sync" || rc=$?
+cat "$work/sync"
+[ "$rc" -eq 0 ] || { state; fail "prod-sync.sh saiu com $rc"; }
+wait_for 60 "/ready do prod em 200" prod_is_back || { state; fail "o prod não voltou"; }
+echo "ok: do --terminate ao /ready em 200, $((SECONDS - back)) s"
 after=$(count_tasks)
 [ "$after" = "$before" ] || fail "tarefas antes: $before; depois: $after"
 echo "ok: $after tarefas, as mesmas de antes"
+kubectl exec -n tasks-prod postgres-0 -c postgres --context "$ctx" -- psql -X -U postgres -d tasks -tAqc "delete from tasks where title like 'rollback %'"
+echo "volta com um sync preso ensaiada em $SECONDS s"
