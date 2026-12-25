@@ -410,7 +410,9 @@ jobs:
       - name: Deploy dev overlay
         run: |
           crd="$(mktemp)"
-          curl -fsSL --retry 3 -o "$crd" "https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/${PROMETHEUS_OPERATOR_VERSION}/example/prometheus-operator-crd/monitoring.coreos.com_servicemonitors.yaml"
+          src="$(mktemp -d)"
+          git clone -q --depth 1 --filter=blob:none --no-checkout -c advice.detachedHead=false --branch "$PROMETHEUS_OPERATOR_VERSION" https://github.com/prometheus-operator/prometheus-operator "$src"
+          git -C "$src" show HEAD:example/prometheus-operator-crd/monitoring.coreos.com_servicemonitors.yaml > "$crd"
           echo "${SERVICEMONITOR_CRD_SHA256}  $crd" | sha256sum -c -
           kubectl apply --server-side -f "$crd"
           timeout 180 bash -c 'until kubectl get crd middlewares.traefik.io >/dev/null 2>&1; do sleep 2; done'
