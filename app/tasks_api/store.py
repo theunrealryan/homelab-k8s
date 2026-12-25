@@ -20,12 +20,19 @@ class PostgresStore:
                 "connect_timeout": 2,
                 "tcp_user_timeout": 5000,
             },
-            check=ConnectionPool.check_connection,
+            check=self.check_connection,
             timeout=1,
             reconnect_timeout=1,
             open=True,
         )
         self.expected_version = latest_version()
+
+    def check_connection(self, conn):
+        try:
+            ConnectionPool.check_connection(conn)
+        except Exception:
+            self.pool.drain()
+            raise
 
     def check(self):
         with self.pool.connection(timeout=2) as conn:
