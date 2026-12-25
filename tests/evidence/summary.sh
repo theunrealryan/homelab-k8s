@@ -50,7 +50,7 @@ proof=(
   -e '^atestado de proveniência verificado '
   -e '^PVs do tasks-prod: '
   -e '^Succeeded '
-  -e '^bloqueios de rede e de imagem '
+  -e '^controles de rede, '
   -e '^cluster sem internet conferido '
   -e '^[0-9]+ consultas, '
   -e '^[0-9]+ sem exceção, '

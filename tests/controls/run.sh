@@ -1,11 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+  echo "recusado: o teste cria pods de sonda no default, no tasks-dev, no monitoring e no argocd; só roda no runner do CI" >&2
+  exit 2
+fi
+
 ctx="${CONTEXT:-k3d-homelab}"
 limit="${CONTROLS_LIMIT_S:-60}"
 pod="controls-probe-$$"
 answer=""
 failed=0
+probes=()
+api_labels='{app.kubernetes.io/name: tasks-api}'
+no_attestation='webhook "policy.sigstore.dev" denied the request*tasks-api-provenance*no valid bundles exist in registry'
+no_image_volume="ValidatingAdmissionPolicy 'deny-image-volumes' with binding 'deny-image-volumes' denied request"
+not_restricted='violates PodSecurity "restricted:latest"*privileged'
 
 probe='import socket, sys
 ip = socket.gethostbyname(sys.argv[1])
@@ -16,14 +26,14 @@ except OSError as err:
     print("bloqueado", ip, type(err).__name__)'
 
 manifest() {
+  local ns="$1" name="$2" labels="$3" image="$4" volume="${5:-}" privileged="${6:-false}"
   cat <<YAML
 apiVersion: v1
 kind: Pod
 metadata:
-  name: $pod
-  namespace: $1
-  labels:
-    app.kubernetes.io/name: tasks-api
+  name: $name
+  namespace: $ns
+  labels: $labels
 spec:
   automountServiceAccountToken: false
   restartPolicy: Never
@@ -33,17 +43,31 @@ spec:
       type: RuntimeDefault
   containers:
     - name: api
-      image: $2
-      command: ["sleep", "600"]
+      image: $image
+      command: ["sleep", "1200"]
       securityContext:
-        allowPrivilegeEscalation: false
+        privileged: $privileged
+        allowPrivilegeEscalation: $privileged
         readOnlyRootFilesystem: true
         capabilities:
           drop: ["ALL"]
 YAML
-  if [ -n "${3:-}" ]; then
-    printf '  volumes:\n    - name: extra\n      image:\n        reference: %s\n' "$3"
+  if [ -n "$volume" ]; then
+    printf '  volumes:\n    - name: extra\n      image:\n        reference: %s\n' "$volume"
   fi
+}
+
+start_probe() {
+  local ns="$1" name="$pod-$2" labels="$3"
+  probes+=("$ns/$name")
+  manifest "$ns" "$name" "$labels" "$prod_image" | kubectl create --context "$ctx" -f -
+}
+
+delete_probes() {
+  local probe_pod
+  for probe_pod in "${probes[@]}"; do
+    kubectl delete pod "${probe_pod#*/}" -n "${probe_pod%%/*}" --ignore-not-found --now --context "$ctx" || true
+  done
 }
 
 expect_connection() {
@@ -63,12 +87,10 @@ expect_connection() {
 }
 
 expect_admission() {
-  local want="$1" image="$2" volume="${3:-}" got="" out="" end=$((SECONDS + limit))
-  local label="${image##*/}${volume:+ com ${volume##*/} como volume}"
-  local denial='webhook "policy.sigstore.dev" denied the request*tasks-api-provenance*no valid bundles exist in registry'
-  [ -z "$volume" ] || denial="ValidatingAdmissionPolicy 'deny-image-volumes' with binding 'deny-image-volumes' denied request"
+  local want="$1" label="$2" denial="$3" body="" got="" out="" end=$((SECONDS + limit))
+  body=$(manifest "$4" "$pod" "$api_labels" "${@:5}")
   while [ -z "$got" ] && [ "$SECONDS" -lt "$end" ]; do
-    if out=$(manifest tasks-prod "$image" "$volume" | kubectl create --dry-run=server --context "$ctx" -f - 2>&1); then
+    if out=$(kubectl create --dry-run=server --context "$ctx" -f - <<<"$body" 2>&1); then
       got=admitida
     elif [[ "$out" == *$denial* ]]; then
       got=negada
@@ -77,21 +99,22 @@ expect_admission() {
     fi
   done
   if [ "$got" != "$want" ]; then
-    echo "FALHOU: $label no tasks-prod: esperado $want, veio ${got:-outra resposta}: $out" >&2
+    echo "FALHOU: $label no $4: esperado $want, veio ${got:-outra resposta}: $out" >&2
     return 1
   fi
-  echo "ok: $label no tasks-prod: $got: $out"
+  echo "ok: $label no $4: $got: $out"
 }
 
 expect_secret_access() {
   local want="$1" ns="$2" workload="$3" account target verb got tries=0
+  shift 3
   account=$(kubectl get "$workload" -n "$ns" --context "$ctx" -o jsonpath='{.spec.template.spec.serviceAccountName}')
   if [ -z "$account" ]; then
     echo "FALHOU: $workload do $ns sem ServiceAccount própria" >&2
     return 1
   fi
-  for target in tasks-prod cert-manager argocd monitoring; do
-    for verb in get list; do
+  for target in "$@"; do
+    for verb in get list watch; do
       got=$(kubectl auth can-i "$verb" secrets -n "$target" --as "system:serviceaccount:$ns:$account" --context "$ctx" 2>/dev/null) || true
       if [ "$got" != "$want" ]; then
         echo "FALHOU: $ns/$account, $verb secrets no $target: esperado $want, veio ${got:-nada}" >&2
@@ -100,41 +123,102 @@ expect_secret_access() {
       tries=$((tries + 1))
     done
   done
-  echo "ok: $ns/$account lê Secrets: $want ($tries consultas)"
+  echo "ok: $ns/$account lê Secrets em $*: $want ($tries consultas)"
 }
 
-trap 'kubectl delete pod "$pod" -n default --ignore-not-found --now --context "$ctx" || true' EXIT
+expect_privilege() {
+  local want="$1" label="$2" got="" end=$((SECONDS + limit))
+  until got=$(kubectl exec -n tasks-dev postgres-0 --context "$ctx" -- psql -X -U postgres -d tasks -tAc "select $3") && [ -n "$got" ]; do
+    if [ "$SECONDS" -ge "$end" ]; then
+      echo "FALHOU: $label: o postgres-0 do tasks-dev não respondeu em ${limit} s" >&2
+      return 1
+    fi
+    sleep 2
+  done
+  if [ "$got" != "$want" ]; then
+    echo "FALHOU: $label: esperado $want, veio $got" >&2
+    return 1
+  fi
+  echo "ok: $label: $got"
+}
+
+trap delete_probes EXIT
 
 prod_image=$(kubectl get deployment tasks-api -n tasks-prod --context "$ctx" -o jsonpath='{.spec.template.spec.containers[0].image}')
 unattested="${prod_image%%:*}:sha-9484d6d@sha256:c955d232b193d2349c95c29990a86ba8e142abd90c7255d1667f406a4bc60624"
 
-manifest default "$prod_image" | kubectl create --context "$ctx" -f -
-kubectl wait --for=condition=Ready "pod/$pod" -n default --timeout=120s --context "$ctx"
+start_probe default api "$api_labels"
+start_probe monitoring grafana '{app.kubernetes.io/name: grafana}'
+start_probe monitoring no-label '{}'
+start_probe argocd controller '{app.kubernetes.io/name: argocd-application-controller, app.kubernetes.io/instance: argocd}'
+start_probe argocd repo-server '{app.kubernetes.io/name: argocd-repo-server}'
+start_probe tasks-dev other '{app.kubernetes.io/name: controls-probe}'
+for probe_pod in "${probes[@]}"; do
+  kubectl wait --for=condition=Ready "pod/${probe_pod#*/}" -n "${probe_pod%%/*}" --timeout=120s --context "$ctx"
+done
 
 echo "== rede: quem pode alcançar resolve o nome e conecta"
 expect_connection aberto 1 "API do tasks-prod -> Postgres do tasks-prod" tasks-prod deployment/tasks-api postgres 5432
 read -r _ postgres_ip <<<"$answer"
 expect_connection aberto 1 "API do tasks-dev -> Postgres do tasks-dev" tasks-dev deployment/tasks-api postgres 5432
-expect_connection aberto 1 "pod no default com o label da API -> API do Kubernetes" default "$pod" kubernetes.default.svc 443
+expect_connection aberto 1 "pod no default com o label da API -> API do Kubernetes" default "$pod-api" kubernetes.default.svc 443
 read -r _ kubernetes_ip <<<"$answer"
+expect_connection aberto 1 "pod no monitoring com o label do Grafana -> Loki" monitoring "$pod-grafana" loki 3100
+read -r _ loki_ip <<<"$answer"
+expect_connection aberto 1 "pod no monitoring com o label do Grafana -> Prometheus" monitoring "$pod-grafana" kube-prometheus-stack-prometheus 9090
+read -r _ prometheus_ip <<<"$answer"
+expect_connection aberto 1 "pod no argocd com os labels do controller -> Redis do Argo CD" argocd "$pod-controller" argocd-redis 6379
+read -r _ redis_ip <<<"$answer"
+expect_connection aberto 1 "pod no argocd com o label do repo-server -> github.com" argocd "$pod-repo-server" github.com 443
+read -r _ github_ip <<<"$answer"
 
 echo "== rede: nos mesmos IPs, os outros são bloqueados 3 vezes seguidas"
-expect_connection bloqueado 3 "pod no default com o label da API -> Postgres do tasks-prod" default "$pod" "$postgres_ip" 5432 || failed=1
+expect_connection bloqueado 3 "pod no default com o label da API -> Postgres do tasks-prod" default "$pod-api" "$postgres_ip" 5432 || failed=1
 expect_connection bloqueado 3 "API do tasks-dev -> Postgres do tasks-prod" tasks-dev deployment/tasks-api "$postgres_ip" 5432 || failed=1
 expect_connection bloqueado 3 "API do tasks-prod -> API do Kubernetes" tasks-prod deployment/tasks-api "$kubernetes_ip" 443 || failed=1
-expect_connection aberto 1 "API do tasks-prod -> Postgres do tasks-prod, depois dos bloqueios" tasks-prod deployment/tasks-api "$postgres_ip" 5432 || failed=1
+expect_connection bloqueado 3 "pod no tasks-dev com outro label -> API do Kubernetes" tasks-dev "$pod-other" "$kubernetes_ip" 443 || failed=1
+expect_connection bloqueado 3 "pod no default -> Loki" default "$pod-api" "$loki_ip" 3100 || failed=1
+expect_connection bloqueado 3 "pod no default -> Prometheus" default "$pod-api" "$prometheus_ip" 9090 || failed=1
+expect_connection bloqueado 3 "pod no default -> Redis do Argo CD" default "$pod-api" "$redis_ip" 6379 || failed=1
+expect_connection bloqueado 3 "pod no monitoring sem label -> github.com" monitoring "$pod-no-label" "$github_ip" 443 || failed=1
+
+echo "== rede: depois dos bloqueios, os mesmos IPs ainda respondem a quem pode"
+expect_connection aberto 1 "API do tasks-prod -> Postgres do tasks-prod" tasks-prod deployment/tasks-api "$postgres_ip" 5432 || failed=1
+expect_connection aberto 1 "pod no default com o label da API -> API do Kubernetes" default "$pod-api" "$kubernetes_ip" 443 || failed=1
+expect_connection aberto 1 "pod no monitoring com o label do Grafana -> Loki" monitoring "$pod-grafana" "$loki_ip" 3100 || failed=1
+expect_connection aberto 1 "pod no monitoring com o label do Grafana -> Prometheus" monitoring "$pod-grafana" "$prometheus_ip" 9090 || failed=1
+expect_connection aberto 1 "pod no argocd com os labels do controller -> Redis do Argo CD" argocd "$pod-controller" "$redis_ip" 6379 || failed=1
+expect_connection aberto 1 "pod no argocd com o label do repo-server -> github.com" argocd "$pod-repo-server" "$github_ip" 443 || failed=1
 
 echo "== admissão no tasks-prod: o mesmo pod com --dry-run=server, só mudam a imagem e o volume"
-expect_admission admitida "$prod_image" || failed=1
-expect_admission negada "$unattested" || failed=1
-expect_admission negada "$prod_image" "$unattested" || failed=1
+expect_admission admitida "${prod_image##*/}" "$no_attestation" tasks-prod "$prod_image" || failed=1
+expect_admission negada "${unattested##*/}" "$no_attestation" tasks-prod "$unattested" || failed=1
+expect_admission negada "${prod_image##*/} com ${unattested##*/} como volume" "$no_image_volume" tasks-prod "$prod_image" "$unattested" || failed=1
 
-echo "== Secrets: o Traefik lê, os quatro componentes de observabilidade não"
-expect_secret_access yes kube-system deployment/traefik || failed=1
-expect_secret_access no monitoring deployment/alloy || failed=1
-expect_secret_access no monitoring deployment/kube-prometheus-stack-grafana || failed=1
-expect_secret_access no monitoring deployment/kube-prometheus-stack-kube-state-metrics || failed=1
-expect_secret_access no monitoring statefulset/loki || failed=1
+echo "== Pod Security: o mesmo pod com --dry-run=server, só muda o privilégio"
+expect_admission admitida "pod restrito" "$not_restricted" tasks-dev "$prod_image" || failed=1
+for ns in tasks-dev tasks-prod monitoring; do
+  expect_admission negada "pod privilegiado" "$not_restricted" "$ns" "$prod_image" "" true || failed=1
+done
+
+echo "== banco do tasks-dev: o dono cria e a API só tem DML"
+expect_privilege t "tasks com CREATE no schema public" "has_schema_privilege('tasks', 'public', 'CREATE')" || failed=1
+expect_privilege t "tasks_app com INSERT em tasks" "has_table_privilege('tasks_app', 'public.tasks', 'INSERT')" || failed=1
+expect_privilege f "tasks_app com CREATE no schema public" "has_schema_privilege('tasks_app', 'public', 'CREATE')" || failed=1
+expect_privilege f "tasks_app membro de tasks" "pg_has_role('tasks_app', 'tasks', 'MEMBER')" || failed=1
+expect_privilege f "tasks_app com TRUNCATE em tasks" "has_table_privilege('tasks_app', 'public.tasks', 'TRUNCATE')" || failed=1
+expect_privilege f "tasks_app com INSERT em schema_migrations" "has_table_privilege('tasks_app', 'public.schema_migrations', 'INSERT')" || failed=1
+
+echo "== Secrets: o Traefik lê, os seis componentes de observabilidade não, e o Argo CD só lê os do argocd"
+expect_secret_access yes kube-system deployment/traefik tasks-prod cert-manager argocd monitoring || failed=1
+for workload in deployment/alloy deployment/kube-prometheus-stack-grafana deployment/kube-prometheus-stack-kube-state-metrics statefulset/loki \
+  statefulset/prometheus-kube-prometheus-stack-prometheus statefulset/alertmanager-kube-prometheus-stack-alertmanager; do
+  expect_secret_access no monitoring "$workload" tasks-prod cert-manager argocd monitoring || failed=1
+done
+for workload in statefulset/argocd-application-controller deployment/argocd-server; do
+  expect_secret_access yes argocd "$workload" argocd || failed=1
+  expect_secret_access no argocd "$workload" tasks-prod cert-manager monitoring || failed=1
+done
 
 server=$(kubectl get nodes -l node-role.kubernetes.io/control-plane --context "$ctx" -o jsonpath='{.items[0].metadata.name}')
 encryption=$(docker exec "$server" k3s secrets-encrypt status 2>/dev/null | grep '^Encryption Status:' || true)
@@ -146,4 +230,4 @@ else
 fi
 
 [ "$failed" -eq 0 ]
-echo "bloqueios de rede e de imagem e acesso a Secrets conferidos em $SECONDS s"
+echo "controles de rede, de admissão, do banco e de leitura de Secrets conferidos em $SECONDS s"

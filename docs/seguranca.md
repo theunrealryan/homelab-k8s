@@ -10,11 +10,11 @@
 | Transporte | HTTPS na API com certificado de 90 dias de uma CA local restrita a `localhost` e `127.0.0.0/8`; HTTP redireciona para HTTPS ([TLS](entrega.md#tls)) |
 | Pods | Pod Security Standard `restricted` nos dois namespaces da aplicação; containers sem root, sem capabilities, com `seccomp` `RuntimeDefault` e sistema de arquivos raiz somente leitura (API e Postgres); sem token de ServiceAccount montado |
 | Pods da plataforma | `enforce` do Pod Security por namespace, no Terraform: `restricted` em `argocd`, `cert-manager`, `cosign-system` e `monitoring`, e `privileged` só em `node-exporter`. O chart do policy-controller 0.10.8 não define `runAsNonRoot` nem `seccomp` por padrão, então os values preenchem os dois. [Detalhes](#pods-da-plataforma) |
-| Rede do cluster | Entrada e saída bloqueadas por padrão nos namespaces da aplicação e em `argocd`, `cert-manager`, `cosign-system` e `monitoring`, com as aberturas listadas no detalhe. A API recebe do Traefik e do Prometheus e só sai para o Postgres e o DNS. Na plataforma, só o `argocd-repo-server` e o webhook do policy-controller saem para a internet, pela 443. [Detalhes](#rede-do-cluster) |
+| Rede do cluster | Entrada e saída bloqueadas por padrão nos namespaces da aplicação e em `argocd`, `cert-manager`, `cosign-system` e `monitoring`, com as aberturas listadas no detalhe. A API recebe do Traefik e do Prometheus e só sai para o Postgres e o DNS. Nesses quatro da plataforma, só o `argocd-repo-server` e o webhook do policy-controller saem para a internet, pela 443. O `kube-system` não tem NetworkPolicy. [Detalhes](#rede-do-cluster) |
 | Entrada | *Rate limit* no Traefik (`Middleware` `tasks-api-ratelimit`): média de 400 req/s com *burst* de 200 por host; o excedente recebe 429. O limite corta uma enxurrada, mas não mantém o SLO de latência. O Traefik só repassa a requisição depois de receber o corpo inteiro (`tasks-api-buffering`, até 32 KiB). [Detalhes](#entrada) |
 | Banco | A API conecta com o papel `tasks_app`, sem superuser e só com DML nas tabelas do `public`: `SELECT`, `INSERT`, `UPDATE` e `DELETE`, sem `CREATE` no schema e sem permissão de escrita em `schema_migrations`. O initContainer `migrate` conecta com o papel `tasks`, dono do banco e das tabelas ([ADR 0018](adr/0018-api-com-papel-so-dml.md)) |
 | Aplicação | SQL parametrizado, validação de entrada, limite de 16 KiB por requisição, erros de banco viram 503 sem detalhe interno, métricas fora do Ingress |
-| Segredos | Nenhuma senha no Git nem no state do Terraform (campos *write-only*); Secrets cifrados no datastore do K3s (`--secrets-encryption`). As ServiceAccounts do Alloy, do Grafana, do Loki e do kube-state-metrics tiveram a leitura de Secrets cortada; Traefik, cert-manager e outros componentes continuam lendo Secrets em todo o cluster. O gitleaks não achou segredo em 15/12/2026. [Detalhes](#segredos) |
+| Segredos | Nenhuma senha no Git nem no state do Terraform (campos *write-only*); Secrets cifrados no datastore do K3s (`--secrets-encryption`). As ServiceAccounts do Alloy, do Grafana, do Loki e do kube-state-metrics tiveram a leitura de Secrets cortada, e o Argo CD só lê os do `argocd`; Traefik, cert-manager e outros componentes continuam lendo Secrets em todo o cluster. O gitleaks não achou segredo em 15/12/2026. [Detalhes](#segredos) |
 | Imagem | No `tasks-prod`, a API e o Postgres só entram com a proveniência do CI deste repositório ([Verificação de imagem](entrega.md#verificação-de-imagem)). As 25 imagens da plataforma ficam fora dessa política de admissão. A base é fixada por digest, e as dependências Python têm hash. [Detalhes](#imagem) |
 | Repositório | Actions fixadas por SHA; `GITHUB_TOKEN` só leitura, com exceções nos jobs de imagem e atestado; Dependabot e `renovate.json` com 3 dias de espera (o app do Renovate ainda não está instalado); CodeQL pelo *default setup*; secret scanning com push protection e `main` protegida. [Detalhes](#repositório) |
 
@@ -42,6 +42,8 @@ Conferido com dry-run no servidor dos templates dos charts, hooks incluídos, e 
 
 ### Rede do cluster
 
+O bloqueio por padrão vale para os seis namespaces citados aqui. `kube-system` (Traefik, CoreDNS, metrics-server e local-path), `node-exporter` e `default` não têm NetworkPolicy. A saída dos pods deles só para no bloqueio de entrada do destino.
+
 Entrada e saída bloqueadas por padrão nos namespaces da aplicação. A API recebe do Traefik e do Prometheus e só sai para o Postgres e o DNS; o Postgres só recebe da API e do job de backup, que só sai para o Postgres e o DNS. No `monitoring`, Loki, Prometheus e Grafana só aceitam os pods que precisam deles.
 
 Em `argocd`, `cert-manager`, `cosign-system` e `monitoring`, a entrada é bloqueada por padrão (`infra/terraform/platform-netpol.tf`). Ficam abertas:
@@ -58,7 +60,17 @@ Uma `precondition` no Terraform falha o plan se algum IP de nó ficar fora do `n
 
 Em 14/12/2026, depois de reiniciar todos os pods da plataforma: 29 de 29 targets `up`, refresh do Argo sem erro, imagem assinada admitida, imagem sem política recusada e 284 linhas no Loki em 2 min. Do `argocd-server`, o GitHub na 443 e o Postgres do prod ficam bloqueados; o repo-server não sai pela 22.
 
-O job `from-scratch` confere três desses bloqueios no cluster recém-criado, com `tests/controls/run.sh`: um pod no `default` com o label da API e a API do `tasks-dev` não alcançam o Postgres do `tasks-prod`, e a API do `tasks-prod` não alcança a API do Kubernetes. Antes de cada bloqueio, um pod autorizado conecta no mesmo IP e porta.
+O job `from-scratch` confere estes bloqueios no cluster recém-criado, com `tests/controls/run.sh`. Antes e depois deles, um pod autorizado conecta no mesmo IP e porta:
+
+| Destino | Quem fica bloqueado | Quem conecta |
+| --- | --- | --- |
+| Postgres do `tasks-prod` | Pod no `default` com o label da API; API do `tasks-dev` | API do `tasks-prod` |
+| API do Kubernetes | API do `tasks-prod`; pod com outro label no `tasks-dev` | Pod no `default` |
+| Loki (3100) e Prometheus (9090) | Pod no `default` | Pod no `monitoring` com o label do Grafana |
+| Redis do Argo CD (6379) | Pod no `default` | Pod no `argocd` com os labels do `argocd-application-controller` |
+| `github.com` (443) | Pod sem label no `monitoring` | Pod no `argocd` com o label do repo-server |
+
+O `terraform test` fixa quem sai para a internet: os seletores, a porta e as faixas excluídas do `platform-internet-egress.tf`.
 
 ### Entrada
 
@@ -98,7 +110,9 @@ Os charts do Alloy, do Grafana, do Loki e do kube-state-metrics davam às suas S
 - o Loki ficou sem o sidecar de regras, que este projeto não usa;
 - o kube-state-metrics ficou sem os coletores de Secrets e ConfigMaps.
 
-Conferido com `kubectl auth can-i get secrets` e `list secrets` nos namespaces `tasks-prod`, `cert-manager`, `argocd` e `monitoring`: `no` para os quatro; para o Alloy, `no` também em `nodes`, `nodes/metrics`, `nodes/proxy` e `/metrics`. O `tests/controls/run.sh` repete a consulta de Secrets para os quatro a cada `from-scratch`, com o Traefik como controle positivo, e confere que o K3s responde `Encryption Status: Enabled`.
+Conferido com `kubectl auth can-i get secrets` e `list secrets` nos namespaces `tasks-prod`, `cert-manager`, `argocd` e `monitoring`: `no` para os quatro; para o Alloy, `no` também em `nodes`, `nodes/metrics`, `nodes/proxy` e `/metrics`. O `tests/controls/run.sh` consulta `get`, `list` e `watch` de Secrets a cada `from-scratch`: `no` nesses namespaces para os quatro, o Prometheus e o Alertmanager, e `yes` para o Traefik, o controle positivo. Também confere que o K3s responde `Encryption Status: Enabled`.
+
+O controller e o server do Argo CD leem os Secrets do `argocd` e não os do `tasks-prod`, do `cert-manager` e do `monitoring`, na mesma consulta. O controller ainda chega ao Secret do Postgres por um caminho indireto: quem o comprometer pode criar no `tasks-prod` um Deployment com a imagem atestada e montar o Secret nele.
 
 Continuam lendo Secrets em todo o cluster os componentes que dependem deles:
 
@@ -162,7 +176,7 @@ Os binários baixados no CI (k3d, k6, kubeconform, age e o tester do policy-cont
 
 ### Exceções e limites
 
-- As exceções do Trivy ficam em `.trivyignore.yaml`, com o motivo, presas a um arquivo e com validade até 14/06/2027: o `KSV-0109` no ConfigMap do initdb e o `KUBE-0002` no `platform-internet-egress.tf`. A exceção vale para o arquivo todo: outro ConfigMap com `PASSWORD` nos overlays, ou outra saída para `0.0.0.0/0` naquele `.tf`, também passaria até a validade.
+- As exceções do Trivy ficam em `.trivyignore.yaml`, com o motivo, presas a um arquivo e com validade até 14/06/2027: o `KSV-0109` no ConfigMap do initdb e o `KUBE-0002` no `platform-internet-egress.tf`. A exceção vale para o arquivo todo: outro ConfigMap com `PASSWORD` nos overlays também passaria até a validade. Outra saída para `0.0.0.0/0` naquele `.tf` passa no Trivy, mas reprova no `terraform test`.
 - O tester da política roda sem cluster e lê o GHCR sem credencial: com o pacote privado, o `admission-policy` falha. A imagem sem atestado é negada por não ter bundle, qualquer que seja a identidade exigida; quem testa a identidade é a troca da branch e a comparação do `issuer` e do `subject` com os deste repositório.
 - Num PR, o `from-scratch` testa o commit da branch, sem a `main` por baixo. O run do push testa o resultado do merge, que é o commit que o prod sincroniza.
 - O `manifests` reprova se o `enable-oci11` do policy-controller for ligado: com ele, a v0.15.1 aceita como atestado um arquivo sem assinatura.
@@ -173,14 +187,22 @@ Os binários baixados no CI (k3d, k6, kubeconform, age e o tester do policy-cont
 
 O job `from-scratch` roda o `bootstrap.sh` num runner vazio, com backup, restore, recuperação a um instante no dev e sync do prod ([Subir do zero](bootstrap.md#subir-do-zero)). No cluster de pé, roda:
 
-- `tests/controls/run.sh`: bloqueios de rede, de imagem e de leitura de Secrets, cada um com um controle positivo;
+- `tests/controls/run.sh`: bloqueios de rede, de imagem, de Pod Security, do papel da API no banco e de leitura de Secrets, cada grupo com um controle positivo;
 - `tests/controls/offline.sh`: sem internet, o webhook sobe, o status do prod continua mudando e o prod não admite pod novo;
 - `tests/signals/run.sh`: os seletores das regras e dos dashboards acham séries;
 - `tests/rotation/run.sh`: troca da senha da API no dev sob carga;
 - `tests/rollback/run.sh`: o prod volta de um sync que quebra o Postgres e fica preso ([Voltar com um sync preso](entrega.md#voltar-com-um-sync-preso));
 - `tests/reboot/run.sh`: os nós voltam em outra ordem com o mesmo IP.
 
-Têm teste de bloqueio a rede do cluster, a admissão de imagem no `tasks-prod`, com e sem internet, e a leitura de Secrets pelos componentes de observabilidade. O resultado, com as linhas que o comprovam, aparece no resumo de cada run do [`bootstrap`](https://github.com/theunrealryan/homelab-k8s/actions/workflows/bootstrap.yml?query=branch%3Amain) em que o `from-scratch` roda; o GitHub só mostra o resumo a quem está logado.
+Têm teste de bloqueio no cluster:
+
+- os [caminhos de rede da tabela](#rede-do-cluster); as outras aberturas e bloqueios não têm;
+- a admissão de imagem no `tasks-prod`, com e sem internet;
+- o pod privilegiado em `tasks-dev`, `tasks-prod` e `monitoring`, negado pelo nível `restricted`. Em `argocd`, `cert-manager` e `cosign-system`, o `terraform test` confere só o label;
+- o papel `tasks_app` no `tasks-dev`: sem `CREATE` no schema `public`, fora do papel `tasks`, sem `TRUNCATE` em `tasks` e sem `INSERT` em `schema_migrations`;
+- a leitura de Secrets por Alloy, Grafana, Loki, kube-state-metrics, Prometheus, Alertmanager e pelo controller e o server do Argo CD.
+
+O resultado, com as linhas que o comprovam, aparece no resumo de cada run do [`bootstrap`](https://github.com/theunrealryan/homelab-k8s/actions/workflows/bootstrap.yml?query=branch%3Amain) em que o `from-scratch` roda; o GitHub só mostra o resumo a quem está logado.
 
 ### Atestado
 
