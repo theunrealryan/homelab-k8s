@@ -163,7 +163,7 @@ Em PR e push, só quando mudam `infra/terraform/charts/image-policies/`, `infra/
 
 O job baixa o `tester-linux-amd64` da v0.15.1 do policy-controller, confere o sha256 fixado no workflow e o do `policy-controller_checksums.txt` da release, renderiza o chart com `helm template` para este repositório e roda o tester sem `-enable-oci11`: a imagem da API e a do Postgres fixadas no overlay do prod passam, e a `tasks-api` `sha-9484d6d`, sem bundle, é negada com `no valid bundles exist in registry`.
 
-Esse caso sozinho não testa a identidade: com `issuer` e `subject` trocados por `.*`, a `sha-9484d6d` continua negada com a mesma mensagem, porque não tem bundle nenhum. Por isso o job troca `@refs/heads/main` por `@refs/heads/nope` nas duas políticas e exige que as imagens do prod sejam negadas com `no matching CertificateIdentity found`. Com o `subject` frouxo, a troca não muda nada, a imagem passa e o job reprova.
+Esse caso sozinho não testa a identidade: com `issuer` e `subject` trocados por `.*`, a `sha-9484d6d` continua negada com a mesma mensagem, porque não tem bundle nenhum. Por isso o job troca `@refs/heads/main` por `@refs/heads/nope` nas duas políticas e exige que as imagens do prod sejam negadas com `no matching CertificateIdentity found`. A troca só alcança a branch: um `subjectRegExp` que aceitasse o `ci.yml` de qualquer repositório ainda seria negado por ela. Por isso o job também exige que cada política tenha uma identidade só, igual ao `issuer` do GitHub Actions e ao `ci.yml` deste repositório na `main`.
 
 O tester lê o GHCR público sem credencial. Só `contents: read`.
 
