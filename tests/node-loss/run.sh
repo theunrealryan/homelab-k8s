@@ -34,8 +34,15 @@ fail() {
   exit 1
 }
 
+selector() {
+  case "$1" in
+    coredns) echo k8s-app=kube-dns ;;
+    *) echo "app.kubernetes.io/name=$1" ;;
+  esac
+}
+
 nodes_of() {
-  kubectl get pods -n "$1" -l "app.kubernetes.io/name=$2" --context "$ctx" -o json |
+  kubectl get pods -n "$1" -l "$(selector "$2")" --context "$ctx" -o json |
     jq -r '.items[] | select(.metadata.deletionTimestamp == null and (.status.phase == "Running" or .status.phase == "Pending")) | .spec.nodeName // "-"'
 }
 
@@ -59,7 +66,7 @@ place() {
     [[ " $* " == *" $node "* ]] || kubectl cordon "$node" --context "$ctx" >/dev/null
   done
   for _ in 1 2 3; do
-    kubectl delete pod -n "$ns" -l "app.kubernetes.io/name=$app" --context "$ctx" --timeout=120s >/dev/null
+    kubectl delete pod -n "$ns" -l "$(selector "$app")" --context "$ctx" --timeout=120s >/dev/null
     kubectl rollout status "deployment/$app" -n "$ns" --context "$ctx" --timeout=180s >/dev/null
     if placed "$ns" "$app" "$@"; then break; fi
   done
@@ -67,17 +74,6 @@ place() {
     kubectl uncordon "$node" --context "$ctx" >/dev/null
   done
   placed "$ns" "$app" "$@" || fail "$ns/$app não ficou em: $*"
-}
-
-move_coredns() {
-  local node current
-  current=$(kubectl get pods -n kube-system -l k8s-app=kube-dns --context "$ctx" -o jsonpath='{.items[0].spec.nodeName}')
-  [ "$current" = "$1" ] || return 0
-  echo "movendo kube-system/coredns para fora do $1"
-  kubectl cordon "$1" --context "$ctx" >/dev/null
-  kubectl delete pod -n kube-system -l k8s-app=kube-dns --context "$ctx" --timeout=120s >/dev/null
-  kubectl rollout status deployment/coredns -n kube-system --context "$ctx" --timeout=180s >/dev/null
-  kubectl uncordon "$1" --context "$ctx" >/dev/null
 }
 
 move_postgres_off_server() {
@@ -103,7 +99,7 @@ evicted() {
   while read -r ns app; do
     kubectl get deployment "$app" -n "$ns" --context "$ctx" --request-timeout=5s -o json |
       jq -e '(.status.availableReplicas // 0) >= .spec.replicas' >/dev/null || return 1
-  done <<<"$movable"
+  done <<<"$2"
 }
 
 unavailable() {
@@ -112,8 +108,30 @@ unavailable() {
     | "\(.kind) \(.metadata.namespace)/\(.metadata.name): \(.status.availableReplicas // 0) de \(.spec.replicas)"'
 }
 
+ready_code() {
+  curl -s -o /dev/null -w '%{http_code}' --max-time 5 --cacert "$work/ca.crt" --resolve "$host:8443:127.0.0.1" "https://$host:8443/ready" || true
+}
+
+serves_without_the_node() {
+  for _ in 1 2 3; do
+    [ "$(ready_code)" = 200 ] && return 0
+    sleep 2
+  done
+  return 1
+}
+
+balancer_errors() {
+  echo "erros do load balancer do k3d desde a morte do nó às $(date -u -d "@$1" +%T):"
+  docker logs --since "$1" k3d-homelab-serverlb 2>&1 | awk '
+    match($0, /no live upstreams|upstream timed out|connect\(\) failed \([0-9]+: [^)]*\)/) {
+      what = substr($0, RSTART, RLENGTH); count[what]++; last[what] = $2
+      if (!(what in first)) first[what] = $2
+    }
+    END { for (what in count) print "  " what ": " count[what] ", de " first[what] " a " last[what] }'
+}
+
 lose() {
-  local name="$1" victim="$2" killed returned rc start
+  local name="$1" victim="$2" movable="$3" killed returned rc start
   local log="$work/$name"
   echo "== $name: docker kill no $victim"
   kubectl get pods -n tasks-prod -o wide --context "$ctx"
@@ -124,12 +142,13 @@ lose() {
   logs+=("$log.traffic")
   sleep "$warmup"
 
-  docker kill "$victim" >/dev/null
   killed=$(date +%s.%N)
+  docker kill "$victim" >/dev/null
   start=$SECONDS
-  until evicted "$victim"; do
+  until evicted "$victim" "$movable"; do
     if [ $((SECONDS - start)) -ge "$down_limit" ]; then
-      echo "os pods do $victim não foram todos recriados em $down_limit s"
+      echo "FALHOU: $name: os pods do $victim não foram todos despejados e recriados em $down_limit s" >&2
+      failed=1
       break
     fi
     sleep 3
@@ -139,8 +158,18 @@ lose() {
   unavailable
   kubectl get pods -A --field-selector "spec.nodeName=$victim" --context "$ctx"
 
-  docker start "$victim" >/dev/null
+  balancer_errors "$killed"
+  if [ "$name" != postgres ]; then
+    if serves_without_the_node; then
+      echo "ok: $name: prod responde 200 no /ready com o nó ainda fora"
+    else
+      echo "FALHOU: $name: prod não responde 200 no /ready com o nó fora há $((SECONDS - start)) s" >&2
+      failed=1
+    fi
+  fi
+
   returned=$(date +%s.%N)
+  docker start "$victim" >/dev/null
   start=$SECONDS
   rc=1
   while [ $((SECONDS - start)) -lt "$back_limit" ]; do
@@ -165,9 +194,6 @@ lose() {
   python3 "$drill" verify "$host" "$work/ca.crt" "${logs[@]}" || failed=1
 }
 
-movable='kube-system traefik
-kube-system coredns
-tasks-prod tasks-api'
 kubectl get secret homelab-ca -n cert-manager --context "$ctx" -o jsonpath='{.data.ca\.crt}' | base64 -d >"$work/ca.crt"
 mapfile -t nodes < <(kubectl get nodes --context "$ctx" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
 [ "${#nodes[@]}" -eq 3 ] || fail "esperado 3 nós, vieram ${#nodes[@]}"
@@ -182,20 +208,25 @@ for node in "${nodes[@]}"; do
 done
 echo "== Postgres do prod no $database; o outro agente é o $other"
 
+ingress='kube-system traefik
+kube-system coredns'
+everything="$ingress
+tasks-prod tasks-api"
+
 place tasks-prod tasks-api "$server" "$database"
 place kube-system traefik "$other"
-move_coredns "$other"
-lose traefik "$other"
+place kube-system coredns "$server" "$database"
+lose traefik "$other" "$everything"
 
 place kube-system traefik "$server"
-move_coredns "$other"
+place kube-system coredns "$server" "$database"
 place tasks-prod tasks-api "$server" "$other"
-lose api "$other"
+lose api "$other" "$everything"
 
-place tasks-prod tasks-api "$server" "$other"
 place kube-system traefik "$server"
-move_coredns "$database"
-lose postgres "$database"
+place kube-system coredns "$server" "$other"
+place tasks-prod tasks-api "$server" "$other"
+lose postgres "$database" "$ingress"
 
 [ "$failed" -eq 0 ]
 echo "perda de nó ensaiada em $SECONDS s"
