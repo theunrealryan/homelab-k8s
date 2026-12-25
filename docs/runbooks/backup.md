@@ -57,11 +57,11 @@ kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prom
 | Nenhuma linha em nenhum dos dois logs e resultado diferente de 0 no `schtasks /Query` | A pasta de destino sumiu (OneDrive desvinculado ou movido), e o wrapper não consegue abrir o `task-output.log` | Conferir a pasta; o script rodado à mão mostra `OFFSITE_DIR não existe` |
 | Rodadas recentes com `failed=0` e nenhuma linha `<ns>/tasks-...dump.age` copiada | A tarefa roda, mas o PVC do namespace não tem dump novo. O `PostgresBackupTooOld` do mesmo namespace também dispara, a não ser que um backup manual tenha rodado depois da tarefa | Seguir o [PostgresBackupTooOld](#postgresbackuptooold); com o dump novo no PVC, rodar a tarefa à mão |
 | `esperando o dump do dia em <ns>` sem uma linha `copied=` depois, ou `sem o dump do dia em <ns>` | O cluster ainda não subiu ou o CronJob não rodou desde as últimas 21h. O que já existia foi copiado antes da espera, que dura até 60 min | `kubectl get nodes --context k3d-homelab`; com o cluster de pé, seguir o [PostgresBackupTooOld](#postgresbackuptooold) |
-| `falha ao copiar <ns>/<dump>` | O dump está vazio ou a cifra dele falhou; os outros foram copiados. A rodada segue terminando com código 1 enquanto o arquivo estiver no PVC | Conferir o tamanho do dump no nó e apagar só ele se estiver vazio |
+| `falha ao copiar <ns>/<dump>` | O dump está vazio ou a cifra dele falhou; os outros foram copiados. A rodada segue terminando com código 1 enquanto o arquivo estiver no PVC. Se todos os dumps novos e o state falham, o `age` está fora do caminho em `AGE` | Conferir o tamanho do dump no nó e apagar só ele se estiver vazio; se todos falham, conferir `AGE` no wrapper |
 | `falha em <ns>` | PVC `postgres-backups` ausente, container do nó parado ou `kubectl` sem o contexto | `kubectl get pvc postgres-backups -n <ns> --context k3d-homelab` |
 | `state do Terraform ausente ou vazio: <caminho>` | O arquivo `infra/terraform/terraform.tfstate` (ou o de `TF_STATE`) não existe ou está vazio; o script não grava `last-success` nem a métrica | Restaurar o state, ou apontar `TF_STATE` no wrapper para ele; com `TF_STATE=` vazio a cópia do state fica desligada |
 | `falha no state do Terraform` | A cifra ou a escrita do state no destino falhou | Conferir `AGE` e `AGE_RECIPIENTS_FILE` no wrapper e o espaço livre no destino |
-| `erro na linha N` | Falha fora da cópia: `age` fora do caminho em `AGE` ou chave pública vazia | Conferir `AGE` e `AGE_RECIPIENTS_FILE` no wrapper da tarefa |
+| `erro na linha N` | Falha fora da cópia. Na linha do `test -s "$recipients"`, o arquivo da chave pública não existe ou está vazio | Conferir `AGE_RECIPIENTS_FILE` no wrapper da tarefa; em outra linha, ver o comando dela em `scripts/offsite-backup.sh` |
 | `cópia concluída, mas a métrica não foi gravada em <nó>` | A cópia terminou, mas o container do nó tem outro nome ou está parado; o `last-success` fica no horário antigo | `docker ps --filter name=k3d-` e `METRICS_NODE` no wrapper |
 
 Depois da correção, rode a tarefa e confira a idade dos dumps no Prometheus:
@@ -211,7 +211,7 @@ Erros do `pitr-restore.sh`:
 
 ## Arquivamento de WAL falhando ou cheio (dev)
 
-O `archive_command` que falha deixa o `pg_wal` do banco crescer, no volume de dados de 1 Gi, até o Postgres parar com `PANIC`; com escrita a cada minuto são cerca de 64 min. Não há alerta: o repositório não tem `postgres_exporter`, então a verificação é manual. O contêiner `wal-archiver` registra `ERRO archive_command está falhando` e `ERRO arquivo acima do orçamento` e `ERRO ... só resta uma base` no log, que o Alloy envia ao Loki como o dos outros pods (label `container="wal-archiver"`):
+O `archive_command` que falha deixa o `pg_wal` do banco crescer. Com escrita a cada minuto, são 16 MiB por minuto, ou 1 GiB a cada 64 min. O `local-path` não aplica o 1 Gi do PVC, então o `pg_wal` cresce até encher o disco do nó, e aí o Postgres para com `PANIC`. Não há alerta: o repositório não tem `postgres_exporter`, então a verificação é manual. O contêiner `wal-archiver` registra `ERRO archive_command está falhando` e `ERRO arquivo acima do orçamento` e `ERRO ... só resta uma base` no log, que o Alloy envia ao Loki como o dos outros pods (label `container="wal-archiver"`):
 
 ```bash
 kubectl logs postgres-0 -c wal-archiver -n tasks-dev --context k3d-homelab --tail=20

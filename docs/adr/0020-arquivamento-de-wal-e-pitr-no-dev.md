@@ -4,6 +4,8 @@ Status: Aceita
 
 Data: 2026-12-21
 
+> Atualizada depois (24/12/2026): os 64 min até o `PANIC`, na seção Disco, são o tempo para o `pg_wal` crescer 1 GiB. O `local-path` não aplica o 1 Gi do PVC de dados, então o Postgres só para quando o disco do nó enche.
+
 ## Contexto
 
 O backup é um `pg_dump` por dia, às 21h ([ADR 0011](0011-backup-agendado-com-restore-verificado.md)), então o RPO é de 24 h. Um `DELETE` errado às 20h perde o dia inteiro: o dump mais novo é o da noite anterior. O Postgres consegue voltar a um instante qualquer se guardar o WAL e uma cópia física de partida (PITR).
