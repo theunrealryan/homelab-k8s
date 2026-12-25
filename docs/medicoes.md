@@ -61,7 +61,7 @@ As rodadas desta seção e as de [HPA sob carga](#hpa-sob-carga) foram por HTTP 
 
 ## Upgrade e queda do banco no e2e
 
-`tests/resilience/` roda no job `e2e` do CI, depois do smoke, contra o dev com 1 réplica. O k6 (`traffic.js`) faz 20 iterações por segundo de `POST`, `GET`, `PUT` e `DELETE` em `/tasks` pelo Traefik. Conta como falha qualquer resposta fora de 2xx, qualquer timeout e qualquer iteração descartada; na queda do banco, o 503 deixa de contar como falha.
+`tests/resilience/` roda no job `e2e` do CI, depois do smoke, contra o dev com 1 réplica. O k6 (`traffic.js`) faz 20 iterações por segundo de `POST`, `GET`, `PUT` e `DELETE` em `/tasks` pelo Traefik. Conta como falha qualquer resposta fora de 2xx, qualquer timeout e qualquer iteração descartada; na queda do banco, o 503 e a iteração descartada deixam de contar.
 
 Upgrade (`rollout.sh`): o dev sobe com o digest do overlay (`sha256:3a5c538d...`, o mesmo do prod), o k6 liga, e aos 10 s o script troca a imagem pela do build com `kubectl apply -k`. O rollout usa `maxSurge: 1` e `maxUnavailable: 0`, o dev não tem PDB e o pod a mais coube na quota. Em todas as rodadas com `preStop` o rollout terminou 4 a 5 s depois do `apply` e o pod antigo saiu aos 28 ou 29 s, depois do `preStop` de 10 s. Na run 50947777064 a imagem promovida (`sha-19cccf4`) tinha só a migration 0001 e o build tem a 0002, que o `initContainer` do pod novo aplica enquanto o antigo atende. Na run 50948645207 o overlay já apontava para uma imagem com a 0002 (`sha-dbd5712`) e o `initContainer` registrou `schema up to date`.
 
