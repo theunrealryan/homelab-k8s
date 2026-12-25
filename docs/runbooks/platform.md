@@ -36,7 +36,7 @@ Sem internet o prod também não escala. O webhook cobre a atualização do Repl
 
 ## KubeStateMetricsDown
 
-O Prometheus não coleta o kube-state-metrics há 5 min. É dele que vem o estado dos objetos do Kubernetes, e sem ele ficam mudos o `TasksApiNoReplicasAvailable`, o `PolicyControllerWebhookDown`, o `PodStuckCreateContainerError` e os três do backup no cluster, além das regras `Kube*` do chart que leem as mesmas métricas. Já o `NamespaceAdmissionLabelMissing` dispara para os dois namespaces sem que falte label, porque não acha a série deles. Até ele voltar, olhe o prod e o último backup direto na API do Kubernetes:
+O Prometheus não coleta o kube-state-metrics há 5 min. É dele que vem o estado dos objetos do Kubernetes, e sem ele ficam mudos o `TasksApiNoReplicasAvailable`, o `PolicyControllerWebhookDown`, o `PolicyControllerWebhookMissing`, o `PodStuckCreateContainerError` e os três do backup no cluster, além das regras `Kube*` do chart que leem as mesmas métricas. Já o `NamespaceAdmissionLabelMissing` dispara para os dois namespaces sem que falte label, porque não acha a série deles. Até ele voltar, olhe o prod e o último backup direto na API do Kubernetes:
 
 ```bash
 kubectl get deploy,statefulset,cronjob -n tasks-prod --context k3d-homelab
@@ -65,7 +65,7 @@ O alerta lê `kube_namespace_labels` do kube-state-metrics, que só exporta esse
 
 ## PolicyControllerWebhookDown
 
-O Deployment `policy-controller-webhook` está sem réplica disponível há 5 min. O webhook tem `failurePolicy: Fail`, então até ele voltar o `tasks-prod` não recebe pod novo, e a API do Kubernetes recusa atualizar o status dos pods, Jobs, Deployments e StatefulSets de lá ([Quebra de vidro](../entrega.md#quebra-de-vidro)). O que o `kubectl get` mostra do prod pode ser de antes da queda. O `TasksApiNoReplicasAvailable` lê esse mesmo status e não dispara nem com a API parada.
+O Deployment `policy-controller-webhook` está sem réplica disponível há 5 min, ou foi apagado com o webhook ainda registrado na API do Kubernetes. O webhook tem `failurePolicy: Fail`, então até ele voltar o `tasks-prod` não recebe pod novo, e a API do Kubernetes recusa atualizar o status dos pods, Jobs, Deployments e StatefulSets de lá ([Quebra de vidro](../entrega.md#quebra-de-vidro)). O que o `kubectl get` mostra do prod pode ser de antes da queda. O `TasksApiNoReplicasAvailable` lê esse mesmo status e não dispara nem com a API parada.
 
 Veja primeiro se o prod responde. O `/ready` consulta o Postgres, e o `up` vem da coleta de cada pod da API:
 
@@ -90,6 +90,32 @@ kubectl apply -f k8s/overlays/prod/namespace.yaml --context k3d-homelab
 ```
 
 O alerta espera 5 min porque o webhook também fica sem réplica num boot. No de 24/12/2026, o Prometheus registrou 0 réplicas às 14:19:30 e às 14:20:00 UTC, e 2 às 14:20:30.
+
+## PolicyControllerWebhookMissing
+
+O `ValidatingWebhookConfiguration` `policy.sigstore.dev` não existe há 30 min. Sem ele a API do Kubernetes não consulta o policy-controller, e o `tasks-prod` aceita pod novo com qualquer imagem de container. O Pod Security continua valendo. É o contrário do [PolicyControllerWebhookDown](#policycontrollerwebhookdown), em que o webhook continua registrado e o prod recusa pod novo. A causa provável é o release do policy-controller destruído, ou o objeto apagado à mão:
+
+```bash
+kubectl get validatingwebhookconfiguration,mutatingwebhookconfiguration policy.sigstore.dev --context k3d-homelab
+helm list -n cosign-system --kube-context k3d-homelab
+kubectl get clusterimagepolicies --context k3d-homelab
+```
+
+Recrie pelo Terraform. Com o release destruído, as políticas sumiram junto, e entre os dois comandos o prod nega todo pod novo. Se só o objeto foi apagado, o `plan` não mostra diferença; troque o release com `-replace=helm_release.policy_controller` no primeiro comando:
+
+```bash
+terraform -chdir=infra/terraform apply
+terraform -chdir=infra/terraform apply -replace=helm_release.image_policies
+```
+
+Depois, confira a proveniência das imagens que entraram na janela sem verificação, com cada `imageID` da lista:
+
+```bash
+kubectl get pods -n tasks-prod --context k3d-homelab \
+  -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[*].imageID}{"\n"}{end}'
+gh attestation verify "oci://<imageID>" --repo theunrealryan/homelab-k8s \
+  --signer-workflow theunrealryan/homelab-k8s/.github/workflows/ci.yml --source-ref refs/heads/main
+```
 
 ## CertificateExpiringSoon
 
