@@ -171,7 +171,7 @@ run_offsite
 sum=$(sha256sum "$state" | cut -d' ' -f1)
 verdict "state presente termina com 0" 0 "$rc"
 verdict "state presente é copiado uma vez" 1 "$(state_copies)"
-verdict "state presente grava o sha256" "$sum" "$(cat "$dest/terraform/last.sha256" 2>/dev/null || true)"
+verdict "state presente grava o sha256" "$sum" "$(cut -d' ' -f1 "$dest/terraform/last.sha256" 2>/dev/null || true)"
 verdict "state presente copia o dump" 1 "$(test -e "$dest/tasks-dev/tasks-20260101T000000Z.dump.age" && echo 1 || echo 0)"
 verdict "state presente grava last-success" 1 "$(test -e "$dest/last-success" && echo 1 || echo 0)"
 verdict "state presente atualiza a métrica" 1 "$(metric_writes)"
@@ -248,6 +248,172 @@ for value in abc 08 -1 12345678901234567890; do
   run_offsite TF_STATE= WAIT_MINUTES="$value"
   verdict "WAIT_MINUTES=$value é recusado com a mensagem" 1 "$(grep -c 'WAIT_MINUTES deve ser' "$work/out.txt" || true)"
 done
+
+mkdir -p "$work/bin-readable"
+cat >"$work/bin-readable/age" <<'STUB'
+#!/usr/bin/env bash
+echo "age $*" >>"$STUB_LOG"
+while [ "$#" -gt 1 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -R) recipient="$2"; shift 2 ;;
+    *) break ;;
+  esac
+done
+{ grep -m 1 '^age1' "$recipient" | tr -d '\r'; cat "$1"; } >"$out"
+STUB
+cat >"$work/bin-readable/docker" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1 $2" = "exec -i" ]; then exec cat >"$STUB_METRICS"; fi
+exec "$STUB_DOCKER" "$@"
+STUB
+chmod +x "$work/bin-readable/"*
+export STUB_DOCKER="$work/bin/docker" STUB_METRICS="$work/metrics.prom"
+
+dest="$work/readable"
+key="$work/readable-recipient.txt"
+readable_state="$work/readable.tfstate"
+first=tasks-20260101T000000Z.dump
+gone=tasks-20251231T000000Z.dump
+state_name=terraform-20260101T000000Z.tfstate.age
+
+run_again() {
+  : >"$log"
+  rc=0
+  env WAIT_MINUTES=0 TF_STATE="$readable_state" STUB_RECENT="$recent" "$@" PATH="$work/bin-readable:$work/bin:$PATH" \
+    OFFSITE_DIR="$dest" AGE="$work/bin-readable/age" AGE_RECIPIENTS_FILE="$key" \
+    bash "$work/scripts/offsite-backup.sh" $namespaces >"$work/out.txt" 2>&1 || rc=$?
+}
+use_key() { printf '# chave\n%s\n' "$1" >"$key"; }
+key_of() { head -n 1 "$dest/$1" 2>/dev/null || true; }
+encryptions() { grep -c '^age ' "$log" || true; }
+copies() { (cd "$dest" && find . -type f -name '*.age' | sort); }
+contents() { (cd "$dest" && find . -type f -name '*.age' -exec sha256sum {} + | sort); }
+logged() { grep -c "$1" "$dest/offsite-backup.log" || true; }
+seed() {
+  rm -rf "$dest"
+  mkdir -p "$dest/tasks-dev" "$dest/terraform"
+  use_key age1velha
+  printf '{"version":4}\n' >"$readable_state"
+  printf 'age1velha\ndump\n' | tee "$dest/tasks-dev/$gone.age" "$dest/tasks-dev/$first.age" >"$dest/tasks-dev/$recent.age"
+  { echo age1velha; cat "$readable_state"; } >"$dest/terraform/$state_name"
+  echo "$(sha256sum "$readable_state" | cut -d' ' -f1) $state_name" >"$dest/terraform/last.sha256"
+}
+fingerprint_of() { printf '%s\n' "$1" | sha256sum | cut -c1-8; }
+
+seed
+before=$(contents)
+run_again
+verdict "primeira rodada sem impressão da chave termina com 0" 0 "$rc"
+verdict "primeira rodada sem impressão da chave não cifra nada" 0 "$(encryptions)"
+verdict "primeira rodada sem impressão da chave não muda nenhuma cópia" "$before" "$(contents)"
+verdict "primeira rodada avisa que tomou as cópias como da chave atual" 2 "$(logged 'sem impressão da chave')"
+run_again
+verdict "segunda rodada não cifra nada" 0 "$(encryptions)"
+verdict "segunda rodada não repete o aviso" 2 "$(logged 'sem impressão da chave')"
+printf '# outro comentário\r\n\r\nage1velha\r\n' >"$key"
+run_again
+verdict "comentário e fim de linha da chave pública não contam como troca" 0 "$(encryptions)"
+printf 'age1velha\nage1velha\n' >"$key"
+run_again
+verdict "chave pública repetida no arquivo não conta como troca" 0 "$(encryptions)"
+
+seed
+run_again
+: >"$dest/tasks-dev/$first.age"
+: >"$dest/terraform/$state_name"
+run_again
+verdict "cópias com 0 byte: a rodada termina com 0" 0 "$rc"
+verdict "cópia do dump com 0 byte é refeita" age1velha "$(key_of "tasks-dev/$first.age")"
+verdict "cópia do state com 0 byte é refeita" age1velha "$(key_of "terraform/$state_name")"
+verdict "cópias com 0 byte: só as duas são cifradas de novo" 2 "$(encryptions)"
+
+cp "$dest/terraform/$state_name" "$dest/terraform/terraform-20251231T000000Z.tfstate.age"
+rm -f "$dest/terraform/$state_name"
+run_again
+verdict "cópia do state que sumiu é refeita mesmo com outra mais antiga na pasta" age1velha "$(key_of "terraform/$state_name")"
+
+seed
+: >"$dest/terraform/$state_name"
+run_again
+verdict "primeira rodada refaz a cópia do state que está com 0 byte" age1velha "$(key_of "terraform/$state_name")"
+
+seed
+cut -d' ' -f1 "$dest/terraform/last.sha256" >"$work/last-without-name"
+mv "$work/last-without-name" "$dest/terraform/last.sha256"
+run_again
+verdict "last.sha256 sem o nome da cópia faz o state ser cifrado uma vez" 1 "$(encryptions)"
+run_again
+verdict "depois disso o state não é cifrado de novo" 0 "$(encryptions)"
+
+seed
+: >"$dest/tasks-dev/$recent.age"
+run_again STUB_RECENT=
+verdict "métrica ignora a cópia com 0 byte" "$(date -u -d 2026-01-01T00:00:00Z +%s)" "$(sed -n 's/^homelab_offsite_backup_newest.*} //p' "$STUB_METRICS")"
+
+seed
+: >"$dest/tasks-dev/tasks-20251230T000000Z.dump.age"
+run_again
+before=$(copies)
+use_key age1nova
+run_again
+verdict "troca da chave termina com 0" 0 "$rc"
+verdict "troca da chave recifra o dump antigo que está na origem" age1nova "$(key_of "tasks-dev/$first.age")"
+verdict "troca da chave recifra o dump do dia" age1nova "$(key_of "tasks-dev/$recent.age")"
+verdict "troca da chave recifra o state" age1nova "$(key_of "terraform/$state_name")"
+verdict "troca da chave não toca no dump que saiu da origem" age1velha "$(key_of "tasks-dev/$gone.age")"
+verdict "troca da chave não cria nem apaga cópias" "$before" "$(copies)"
+old=chave-$(fingerprint_of age1velha)
+verdict "troca da chave guarda o dump antigo com a chave antiga" age1velha "$(key_of "tasks-dev/$first.age.$old")"
+verdict "troca da chave guarda o dump do dia com a chave antiga" age1velha "$(key_of "tasks-dev/$recent.age.$old")"
+verdict "troca da chave guarda o state com a chave antiga" age1velha "$(key_of "terraform/$state_name.$old")"
+verdict "troca da chave avisa das cópias guardadas" 1 "$(logged 'tasks-dev: 2 cópia(s) da chave antiga guardada(s)')"
+verdict "troca da chave avisa quantas cópias ficaram com a antiga" 1 "$(logged 'tasks-dev: 1 cópia(s) fora da origem')"
+verdict "troca da chave não avisa do state, que não tem cópia antiga" 0 "$(logged 'terraform: .* fora da origem')"
+run_again
+verdict "rodada depois da troca não cifra nada" 0 "$(encryptions)"
+run_again KEEP=1
+verdict "a retenção não apaga as cópias guardadas" "age1velha age1velha" "$(key_of "tasks-dev/$first.age.$old") $(key_of "tasks-dev/$recent.age.$old")"
+seed
+run_again
+use_key age1nova
+run_again
+
+use_key age1terceira
+run_again STUB_EMPTY="$first"
+verdict "troca da chave com falha num dump termina com 1" 1 "$rc"
+use_key age1nova
+run_again
+verdict "troca interrompida e desfeita não deixa cópia com a chave abandonada" "age1nova age1nova" "$(key_of "tasks-dev/$first.age") $(key_of "tasks-dev/$recent.age")"
+
+use_key age1terceira
+run_again STUB_EMPTY="$first"
+run_again
+verdict "troca interrompida termina na rodada seguinte" age1terceira "$(key_of "tasks-dev/$first.age")"
+old=chave-$(fingerprint_of age1nova)
+verdict "troca interrompida guarda cada cópia com a chave anterior" "age1nova age1nova" "$(key_of "tasks-dev/$first.age.$old") $(key_of "tasks-dev/$recent.age.$old")"
+
+: >"$dest/tasks-dev/recipient.sha256"
+run_again
+verdict "impressão com 0 byte recifra os dumps da origem" 2 "$(encryptions)"
+
+rm -f "$dest/tasks-dev/recipient.sha256"
+mkdir "$dest/tasks-dev/recipient.sha256"
+run_again
+verdict "impressão que não abre falha a rodada" 1 "$rc"
+verdict "impressão que não abre não cifra nada" 0 "$(encryptions)"
+verdict "impressão que não abre não conta como troca" 0 "$(grep -c 'a chave age mudou' "$work/out.txt" || true)"
+
+namespaces="tasks-dev tasks-prod"
+seed
+run_again
+use_key age1nova
+namespaces=tasks-dev
+run_again
+namespaces="tasks-dev tasks-prod"
+run_again
+verdict "troca da chave feita só no dev ainda alcança o prod na rodada seguinte" age1nova "$(key_of "tasks-prod/$first.age")"
+namespaces=tasks-dev
 
 rs="$work/restore-safety"
 mkdir -p "$rs/bin" "$rs/scripts"
