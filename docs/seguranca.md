@@ -98,7 +98,7 @@ Os charts do Alloy, do Grafana, do Loki e do kube-state-metrics davam às suas S
 - o Loki ficou sem o sidecar de regras, que este projeto não usa;
 - o kube-state-metrics ficou sem os coletores de Secrets e ConfigMaps.
 
-Conferido com `kubectl auth can-i get secrets` e `list secrets` nos namespaces `tasks-prod`, `cert-manager`, `argocd` e `monitoring`: `no` para os quatro; para o Alloy, `no` também em `nodes`, `nodes/metrics`, `nodes/proxy` e `/metrics`.
+Conferido com `kubectl auth can-i get secrets` e `list secrets` nos namespaces `tasks-prod`, `cert-manager`, `argocd` e `monitoring`: `no` para os quatro; para o Alloy, `no` também em `nodes`, `nodes/metrics`, `nodes/proxy` e `/metrics`. O `tests/controls/run.sh` repete a consulta de Secrets para os quatro a cada `from-scratch`, com o Traefik como controle positivo, e confere que o K3s responde `Encryption Status: Enabled`.
 
 Continuam lendo Secrets em todo o cluster os componentes que dependem deles:
 
