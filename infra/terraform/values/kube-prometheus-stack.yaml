@@ -312,7 +312,7 @@ additionalPrometheusRulesMap:
             labels:
               severity: warning
             annotations:
-              summary: "Application {{ $labels.name }} diferente da main há mais de 1 h; falta o sync manual ou alguém mudou o cluster à mão"
+              summary: "Application {{ $labels.name }} fora de Synced há mais de 1 h; falta o sync manual, alguém mudou o cluster à mão ou o Argo CD não conseguiu comparar com a main"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#argoappoutofsync"
           - alert: ArgoAppUnhealthy
             expr: max by (name, health_status) (argocd_app_info{health_status!~"Healthy|Progressing"}) == 1

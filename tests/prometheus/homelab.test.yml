@@ -73,7 +73,7 @@ tests:
               severity: warning
               name: tasks-prod
             exp_annotations:
-              summary: "Application tasks-prod diferente da main há mais de 1 h; falta o sync manual ou alguém mudou o cluster à mão"
+              summary: "Application tasks-prod fora de Synced há mais de 1 h; falta o sync manual, alguém mudou o cluster à mão ou o Argo CD não conseguiu comparar com a main"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#argoappoutofsync"
       - eval_time: 11m
         alertname: ArgoAppUnhealthy
@@ -87,6 +87,24 @@ tests:
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#argoappunhealthy"
       - eval_time: 16m
         alertname: ArgoMetricsAbsent
+
+  - name: Application em Unknown por 1 h alerta com um texto que cobre a comparação que falhou
+    interval: 1m
+    input_series:
+      - series: 'argocd_app_info{name="tasks-prod", sync_status="Unknown", health_status="Healthy"}'
+        values: '1x70'
+    alert_rule_test:
+      - eval_time: 59m
+        alertname: ArgoAppOutOfSync
+      - eval_time: 61m
+        alertname: ArgoAppOutOfSync
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              name: tasks-prod
+            exp_annotations:
+              summary: "Application tasks-prod fora de Synced há mais de 1 h; falta o sync manual, alguém mudou o cluster à mão ou o Argo CD não conseguiu comparar com a main"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#argoappoutofsync"
 
   - name: certificado com 19 dias de validade alerta depois de 1 h; com 25 dias não
     interval: 1m
