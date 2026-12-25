@@ -44,7 +44,7 @@ jobs:
             push) files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename') || files= ;;
             *) files= ;;
           esac
-          if [ -z "$files" ] || printf '%s\n' "$files" | grep -qE '^(\.github/workflows/bootstrap\.yml|scripts/|tests/controls/|tests/signals/|tests/rotation/|tests/pitr/|tests/reboot/|tests/rollback/|cluster/k3d\.yaml|infra/terraform/|k8s/)'; then
+          if [ -z "$files" ] || printf '%s\n' "$files" | grep -qE '^(\.github/workflows/bootstrap\.yml|scripts/|tests/controls/|tests/evidence/|tests/signals/|tests/rotation/|tests/pitr/|tests/reboot/|tests/rollback/|cluster/k3d\.yaml|infra/terraform/|k8s/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -74,19 +74,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SYNC_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: bash scripts/bootstrap.sh
+        run: bash tests/evidence/summary.sh "Ambiente sobe de um runner vazio" bash scripts/bootstrap.sh
       - name: Network policies and prod image admission block on the live cluster
-        run: bash tests/controls/run.sh
+        run: bash tests/evidence/summary.sh "Bloqueios de rede, de imagem e de leitura de Secrets" bash tests/controls/run.sh
       - name: Without internet the webhook starts, prod status moves and no image gets in
-        run: bash tests/controls/offline.sh
+        run: bash tests/evidence/summary.sh "Sem internet, o webhook sobe e o prod não admite pod novo" bash tests/controls/offline.sh
       - name: Rules and dashboards only select series that exist in the live Prometheus and Loki
-        run: bash tests/signals/run.sh
+        run: bash tests/evidence/summary.sh "Regras e dashboards só selecionam séries que existem" bash tests/signals/run.sh
       - name: Rotate the API role password in dev under load
-        run: bash tests/rotation/run.sh
+        run: bash tests/evidence/summary.sh "Troca da senha da API no dev sob carga" bash tests/rotation/run.sh
       - name: Prod goes back to the previous revision with a sync stuck on Postgres
-        run: bash tests/rollback/run.sh
+        run: bash tests/evidence/summary.sh "Prod volta de um sync preso no Postgres" bash tests/rollback/run.sh
       - name: Every node keeps its address when the containers come back in another order
-        run: bash tests/reboot/run.sh
+        run: bash tests/evidence/summary.sh "Nós voltam com o mesmo IP em outra ordem de subida" bash tests/reboot/run.sh
+      - name: List in the job summary the steps that never ran
+        if: always()
+        run: bash tests/evidence/summary.sh --pending .github/workflows/bootstrap.yml
       - name: Cluster state on failure
         if: failure()
         run: |
