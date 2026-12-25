@@ -6,6 +6,7 @@ umask 077
 root=/wal-archive/${SYSID:?}
 target=${TARGET:?}
 target_epoch=${TARGET_EPOCH:?}
+margin=${CLOCK_MARGIN_S:-300}
 pgdata=/restore/data
 stop=0
 trap 'stop=1' TERM INT
@@ -13,12 +14,13 @@ trap 'stop=1' TERM INT
 best=
 for d in "$root"/base/*; do
   [ -d "$d" ] || continue
-  if [ "$target" = latest ] || [ $(($(stamp_epoch "${d##*/}") + 2)) -le "$target_epoch" ]; then
+  if [ "$target" = latest ] || [ $(($(stamp_epoch "${d##*/}") + margin)) -le "$target_epoch" ]; then
     best=$d
   fi
 done
 if [ -z "$best" ]; then
   echo "nenhuma base verificada em $root termina antes de $target" >&2
+  [ "$target" = latest ] || echo "a base precisa terminar $margin s antes do instante, porque um relógio que recuou pode ter carimbado nela dados de depois dele; para mudar, CLOCK_MARGIN_S=<segundos>, e confira os dados recuperados" >&2
   echo "identificadores no arquivo (use SYSID=<identificador>):" >&2
   for d in /wal-archive/*; do
     [ -d "$d" ] || continue
