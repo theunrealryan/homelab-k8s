@@ -111,6 +111,25 @@ run "platform_namespaces_enforce_restricted_pod_security" {
   }
 }
 
+run "argocd_and_cert_manager_request_memory" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for request in [
+        try(yamldecode(helm_release.argocd.values[0]).controller.resources.requests.memory, null),
+        try(yamldecode(helm_release.argocd.values[0]).repoServer.resources.requests.memory, null),
+        try(yamldecode(helm_release.argocd.values[0]).server.resources.requests.memory, null),
+        try(yamldecode(helm_release.argocd.values[0]).redis.resources.requests.memory, null),
+        try(yamldecode(helm_release.cert_manager.values[0]).resources.requests.memory, null),
+        try(yamldecode(helm_release.cert_manager.values[0]).webhook.resources.requests.memory, null),
+        try(yamldecode(helm_release.cert_manager.values[0]).cainjector.resources.requests.memory, null),
+      ] : request != null
+    ])
+    error_message = "An Argo CD or cert-manager container lost its memory request: without it the scheduler reserves nothing for the pod and node-pressure eviction ranks any usage as above request."
+  }
+}
+
 run "argocd_roles_never_delete_pvcs_or_touch_secrets" {
   command = plan
 

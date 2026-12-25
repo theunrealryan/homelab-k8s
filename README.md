@@ -90,6 +90,7 @@ A instalação e a remoção no Chrome do Linux estão em [TLS](docs/entrega.md#
 | [Observabilidade](docs/observabilidade.md) | Métricas, logs, SLOs com burn rate e roteamento de alertas |
 | [Segurança e CI](docs/seguranca.md) | Controles de segurança e os jobs do CI |
 | [Medições](docs/medicoes.md) | Consumo, rollout e HPA sob carga, diferenças em relação ao Swarm e problemas encontrados |
+| [Capacidade](docs/capacidade.md) | Requests e limites contra uso de CPU e memória, por namespace e container, e o modelo de custo |
 | [API](docs/api.md) | Rotas, métricas e migrations |
 | [Bootstrap](docs/bootstrap.md) | Pré-requisitos com versões, o que o `bootstrap.sh` faz e o workflow `bootstrap` |
 | [Cluster kubeadm](docs/kubeadm.md) | Segundo cluster em duas VMs do VirtualBox, variáveis e manutenção |
