@@ -29,6 +29,31 @@ tests:
               summary: "Prometheus sem métricas de certificado do cert-manager; o CertificateExpiringSoon não consegue disparar"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#certmanagermetricsabsent"
 
+  - name: sem o kube-state-metrics por 5 min, o alerta crítico dispara, com a série em zero ou ausente
+    interval: 1m
+    input_series:
+      - series: 'up{job="kube-state-metrics"}'
+        values: '1x5 0x5 _x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: KubeStateMetricsDown
+      - eval_time: 11m
+        alertname: KubeStateMetricsDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Prometheus sem coletar o kube-state-metrics; os alertas de réplicas, de backup e do webhook de imagem não conseguem disparar"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#kubestatemetricsdown"
+      - eval_time: 20m
+        alertname: KubeStateMetricsDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Prometheus sem coletar o kube-state-metrics; os alertas de réplicas, de backup e do webhook de imagem não conseguem disparar"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#kubestatemetricsdown"
+
   - name: Application fora de sync por 1 h ou degradada por 10 min alerta; Progressing não
     interval: 1m
     input_series:
