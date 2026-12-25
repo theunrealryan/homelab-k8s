@@ -32,6 +32,8 @@ O jeito de parar decide se o prod volta. Com `docker stop` ou `k3d cluster stop`
 
 Antes de parar o cluster de propósito, confira se haverá internet na volta. Se o prod já está assim, religue a rede, e o StatefulSet cria o pod na próxima tentativa, ou use a quebra de vidro acima.
 
+Sem internet o prod também não escala. O webhook cobre a atualização do ReplicaSet, então, se o pico de CPU da subida leva o HPA a pedir a terceira réplica, o Deployment fica com 2 pods e o `post-reboot.sh` sai com 2, dizendo que a última mudança ainda não foi processada ([run 51795960645](https://github.com/theunrealryan/homelab-k8s/actions/runs/51795960645)). As 2 réplicas continuam atendendo, e o HPA desiste sozinho uns 5 min depois do pico: com a escala forçada logo após a subida, tudo ficou pronto em 324 s ([run 51798691101](https://github.com/theunrealryan/homelab-k8s/actions/runs/51798691101)).
+
 ## KubeStateMetricsDown
 
 O Prometheus não coleta o kube-state-metrics há 5 min. É dele que vem o estado dos objetos do Kubernetes, e sem ele ficam mudos o `TasksApiNoReplicasAvailable`, o `PolicyControllerWebhookDown`, o `PodStuckCreateContainerError` e os três do backup no cluster, além das regras `Kube*` do chart que leem as mesmas métricas. Já o `NamespaceAdmissionLabelMissing` dispara para os dois namespaces sem que falte label, porque não acha a série deles. Até ele voltar, olhe o prod e o último backup direto na API do Kubernetes:
