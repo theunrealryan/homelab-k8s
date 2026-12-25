@@ -10,6 +10,8 @@ kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab --tail=20
 
 Um container, comum ou init, está em `CreateContainerError` há 10 min. O caso visto neste cluster é o reinício do host ou do k3d: o containerd guarda o nome do container antigo e o novo falha com "failed to reserve container name".
 
+Num cluster sem IP fixo, cada container recebe o IP pela ordem em que sobe. O agent que volta com outro IP reinicia o k3s até o nó ser atualizado (`failed to find interface with specified node ip`), e é nesses reinícios que o nome fica preso. No boot de 24/12/2026, o k3s do `k3d-homelab-agent-1` subiu 5 vezes. O `bootstrap.sh` fixa os IPs na criação do cluster ([IP fixo dos nós](../bootstrap.md#ip-fixo-dos-nós)); o cluster `homelab` do host é de 07/12/2026, anterior a isso, e segue com IP dinâmico até ser recriado. O `k3d node edit` recria o container do load balancer e perde o IP fixo dele. Se numa subida ele pegar antes o IP de um nó parado, esse nó não sobe (`Address already in use`). Para fixar de novo, anote o IP antes do `edit` e depois rode `docker stop`, `docker network disconnect k3d-homelab`, `docker network connect --ip <IP> k3d-homelab` e `docker start` no `k3d-homelab-serverlb`.
+
 ```bash
 bash scripts/post-reboot.sh
 ```
@@ -23,6 +25,12 @@ Sem internet, o webhook do policy-controller nega até a imagem que já roda ([A
 ```bash
 kubectl label namespace tasks-prod policy.sigstore.dev/include- --context k3d-homelab
 ```
+
+### Reinício sem internet
+
+O jeito de parar decide se o prod volta. Com `docker stop` ou `k3d cluster stop`, os pods do `k3d-homelab-server-0` que não são de DaemonSet são recriados na subida; com `docker kill`, os mesmos pods voltam. Foi assim no K3s 1.35.5 e no 1.35.12 ([run 51659359877](https://github.com/theunrealryan/homelab-k8s/actions/runs/51659359877)). Sem internet, o webhook nega o pod recriado: no [run 51656832277](https://github.com/theunrealryan/homelab-k8s/actions/runs/51656832277), depois de uma parada ordenada, o `postgres-0` do `tasks-prod` não foi criado e o `/ready` do prod seguia em 503 aos 243 s, com o dev em 200.
+
+Antes de parar o cluster de propósito, confira se haverá internet na volta. Se o prod já está assim, religue a rede, e o StatefulSet cria o pod na próxima tentativa, ou use a quebra de vidro acima.
 
 ## NamespaceAdmissionLabelMissing
 

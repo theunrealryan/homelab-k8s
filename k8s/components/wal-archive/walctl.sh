@@ -7,8 +7,7 @@ interval=$((${BASE_INTERVAL_HOURS:-24} * 3600))
 keep=${BASE_KEEP:-2}
 limit_kb=$((${ARCHIVE_CAPACITY_MB:-1536} * 1024))
 state=${WALCTL_STATE:-/tmp/walctl}
-stop=0
-trap 'stop=1' TERM INT
+trap 'exit 0' TERM INT
 
 log() {
   printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
@@ -29,7 +28,9 @@ trim_wal() {
 }
 
 drop_oldest_base() {
-  rm -rf -- "${base:?}/$(oldest_base)"
+  dropped=$(oldest_base)
+  mv -T "$base/$dropped" "$base/.partial-$dropped"
+  rm -rf -- "${base:?}/.partial-$dropped"
 }
 
 used_kb() {
@@ -186,9 +187,10 @@ tick() {
 
 log "arquivador iniciado: base a cada ${BASE_INTERVAL_HOURS:-24} h, ${keep} bases, orçamento de $((limit_kb / 1024)) MiB"
 round=${WALCTL_ROUND:-0}
-while [ "$stop" = 0 ]; do
+while :; do
   round=$((round + 1))
-  (tick) || log "rodada falhou"
+  (tick) &
+  wait $! || log "rodada falhou"
   [ -z "${WALCTL_ONCE:-}" ] || break
   sleep 60 &
   wait $!
