@@ -14,7 +14,7 @@ cleanup() {
 trap cleanup EXIT
 
 q() { docker exec "$name" psql -h 127.0.0.1 -U postgres -XAtqc "$1"; }
-in_archive() { docker exec "$name" sh -euc "cd /wal-archive/$sysid/wal; $1"; }
+in_archive() { docker exec "$name" sh -c "set -eu; cd /wal-archive/$sysid/wal; $1"; }
 
 docker volume create "$name" >/dev/null
 docker run --rm -u 0 --entrypoint chown -v "$name:/wal-archive" "$image" 999:999 /wal-archive
@@ -23,7 +23,7 @@ docker run -d --name "$name" -e POSTGRES_HOST_AUTH_METHOD=trust -v "$name:/wal-a
 timeout 60 bash -c "until docker exec $name pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done"
 
 sysid=$(q "select system_identifier from pg_control_system()")
-docker exec "$name" sh -euc "mkdir -p /wal-archive/$sysid/base; pg_basebackup -U postgres -D /wal-archive/$sysid/base/.partial -Fp -Xs -c fast; . /wal-scripts/lib.sh; mv /wal-archive/$sysid/base/.partial /wal-archive/$sysid/base/\$(stamp_now)"
+docker exec "$name" sh -c "set -eu; mkdir -p /wal-archive/$sysid/base; pg_basebackup -U postgres -D /wal-archive/$sysid/base/.partial -Fp -Xs -c fast; . /wal-scripts/lib.sh; mv /wal-archive/$sysid/base/.partial /wal-archive/$sysid/base/\$(stamp_now)"
 sleep 3
 q "create table t (id int)"
 segments=()
@@ -45,7 +45,7 @@ recover() {
     -e SYSID="$sysid" -e TARGET="$target" -e TARGET_EPOCH="$epoch" -e PGHOST=/tmp -e PGUSER=postgres -e PGDATABASE=postgres \
     --entrypoint sh "$image" -c "${2:-exec sh /wal-scripts/recover.sh}" >/dev/null
   for _ in $(seq 1 120); do
-    if docker exec "$name-recover" test -f /tmp/ready 2>/dev/null; then
+    if docker exec "$name-recover" sh -c 'test -f /tmp/ready' 2>/dev/null; then
       result="pronto com $(docker exec "$name-recover" psql -XAtqc 'select count(*) from t') linhas"
       return
     fi
