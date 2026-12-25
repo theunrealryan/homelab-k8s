@@ -57,6 +57,7 @@ case "$*" in
   "get events "*) echo 'Error: failed to reserve container name "postgres_postgres-0_tasks-prod": name is reserved' ;;
   *' up{job="monitoring/traefik"} == 1') reply up ;;
   *' tasks_api:requests:rate5m{namespace="tasks-prod"}') reply requests ;;
+  *' tasks_api:requests_non_error:rate1h{namespace="tasks-prod"} * 3600 >= 50 or tasks_api:requests_non_error:rate6h{namespace="tasks-prod"} * 21600 >= 50') reply enough ;;
   *' ALERTS{'*'severity="critical"}') reply fast ;;
   *' ALERTS{'*'severity="warning"}') reply slow ;;
   "get clusterimagepolicy postgres-provenance "*glob*) reply globs ;;
@@ -250,6 +251,7 @@ slo_measured() {
   mkdir -p "$state"
   echo 'up{job="monitoring/traefik", namespace="kube-system"} => 1 @[1767348000]' >"$state/up"
   echo 'tasks_api:requests:rate5m{namespace="tasks-prod"} => 0.2 @[1767348000]' >"$state/requests"
+  echo '{namespace="tasks-prod"} => 72 @[1767348000]' >"$state/enough"
   echo >"$state/fast"
   echo >"$state/slow"
 }
@@ -259,6 +261,18 @@ slo_gate() { run "$@" bash "$repo/scripts/slo-gate.sh" ctx; }
 slo_measured
 slo_gate
 verdict "slo-gate sem alerta e com o Traefik coletado sai com 0" 0 "$rc"
+verdict "slo-gate com tráfego para o alerta disparar não avisa" 0 "$(says 'menos de 50 requisições')"
+
+slo_measured
+echo >"$state/enough"
+slo_gate
+verdict "slo-gate com pouco tráfego sai com 0" 0 "$rc"
+verdict "slo-gate com pouco tráfego avisa que o alerta não dispara" 1 "$(says 'menos de 50 requisições')"
+echo "${burn//critical/warning}" >"$state/slow"
+slo_gate
+verdict "queima lenta com pouco tráfego sai com 0" 0 "$rc"
+verdict "queima lenta com pouco tráfego mantém o aviso" 1 "$(says 'menos de 50 requisições')"
+verdict "queima lenta com pouco tráfego lista o alerta" 1 "$(says 'severity="warning"')"
 
 slo_measured
 echo >"$state/up"
@@ -291,7 +305,7 @@ slo_gate
 verdict "queima lenta sai com 0" 0 "$rc"
 verdict "queima lenta aparece na saída" 1 "$(says 'severity="warning"')"
 
-for missing in up requests fast slow; do
+for missing in up requests enough fast slow; do
   slo_measured
   rm "$state/$missing"
   slo_gate SLO_GATE_REASON="corrige o pool"
