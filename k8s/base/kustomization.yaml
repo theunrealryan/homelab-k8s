@@ -8,6 +8,7 @@ resources:
   - api-service.yaml
   - api-ingress.yaml
   - api-ratelimit.yaml
+  - api-buffering.yaml
   - postgres-statefulset.yaml
   - postgres-service.yaml
   - networkpolicy.yaml

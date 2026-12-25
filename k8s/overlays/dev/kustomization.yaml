@@ -28,4 +28,4 @@ patches:
       metadata:
         name: tasks-api
         annotations:
-          traefik.ingress.kubernetes.io/router.middlewares: tasks-dev-tasks-api-ratelimit@kubernetescrd
+          traefik.ingress.kubernetes.io/router.middlewares: tasks-dev-tasks-api-ratelimit@kubernetescrd,tasks-dev-tasks-api-buffering@kubernetescrd
