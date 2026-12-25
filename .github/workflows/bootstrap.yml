@@ -4,6 +4,8 @@ on:
   schedule:
     - cron: "17 9 * * 1"
   workflow_dispatch:
+  push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -25,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       pull-requests: read
     outputs:
       run: ${{ steps.filter.outputs.run }}
@@ -34,23 +37,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          if [ "$EVENT" != "pull_request" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if ! files=$(gh pr diff "$PR" --name-only --repo "$GITHUB_REPOSITORY"); then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if printf '%s\n' "$files" | grep -qE '^(\.github/workflows/bootstrap\.yml|scripts/|tests/controls/|tests/signals/|tests/rotation/|tests/pitr/|tests/reboot/|cluster/k3d\.yaml|infra/terraform/|k8s/)'; then
+          case "$EVENT" in
+            pull_request) files=$(gh pr diff "$PR" --name-only --repo "$GITHUB_REPOSITORY") || files= ;;
+            push) files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename') || files= ;;
+            *) files= ;;
+          esac
+          if [ -z "$files" ] || printf '%s\n' "$files" | grep -qE '^(\.github/workflows/bootstrap\.yml|scripts/|tests/controls/|tests/signals/|tests/rotation/|tests/pitr/|tests/reboot/|cluster/k3d\.yaml|infra/terraform/|k8s/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
           fi
   from-scratch:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.run == 'true') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
