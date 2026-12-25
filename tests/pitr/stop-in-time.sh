@@ -8,7 +8,7 @@ limit="${STOP_LIMIT_S:-15}"
 name="pitr-stop-$$"
 
 cleanup() {
-  docker rm -f "$name-wal" "$name-pg" >/dev/null 2>&1 || true
+  docker rm -fv "$name-wal" "$name-pg" >/dev/null 2>&1 || true
   docker volume rm "$name-run" "$name-archive" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -25,7 +25,7 @@ wait_for() {
   exit 1
 }
 pg_ready() { docker exec "$name-pg" pg_isready -q -h 127.0.0.1 -U postgres; }
-base_running() { grep -q pg_basebackup <<<"$(docker top "$name-wal")"; }
+base_running() { grep -q pg_basebackup <<<"$(docker top "$name-wal" 2>/dev/null)"; }
 
 docker volume create "$name-run" >/dev/null
 docker volume create "$name-archive" >/dev/null
