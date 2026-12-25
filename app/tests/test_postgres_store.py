@@ -49,6 +49,14 @@ def test_crud_against_postgres(pg_store):
     assert client.put("/tasks/1", json={"done": False}).status_code == 404
 
 
+def test_updated_task_keeps_its_place_in_the_list(pg_store):
+    client = create_app(pg_store).test_client()
+    for title in ("c", "b", "a"):
+        client.post("/tasks", json={"title": title})
+    client.put("/tasks/1", json={"done": True})
+    assert [t["id"] for t in client.get("/tasks").get_json()] == [1, 2, 3]
+
+
 def test_first_request_after_every_pooled_connection_dies_is_served(pg_store):
     size = pg_store.pool.max_size
     barrier = threading.Barrier(size, timeout=10)
