@@ -272,6 +272,8 @@ jobs:
           test "$(docker exec pg-check id -u)" -eq 999
           test "$(docker exec pg-check psql -h 127.0.0.1 -U postgres -tAc 'select 1')" = 1
           if docker exec -u 0 pg-check sh -c 'command -v gosu || test -e /etc/ssl/private/ssl-cert-snakeoil.key'; then exit 1; fi
+      - name: The proof made before deleting the cluster refuses a wrong key, a broken or missing copy and an unreachable API
+        run: bash tests/backup/verify.sh postgres-check
       - name: A write made right after a Postgres restart is archived within the recovery point
         run: bash tests/pitr/restart-rpo.sh postgres-check
       - name: Postgres and the WAL archiver stop on their own during the first base backup
