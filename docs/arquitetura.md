@@ -186,10 +186,11 @@ O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubern
 ├─ app/                     # API Flask, contrato OpenAPI, testes (pytest, fuzz do contrato e queda do banco) e Dockerfile multi-stage, usuário não root
 ├─ cluster/k3d.yaml         # Definição do cluster local
 ├─ cluster/kubeadm/         # Cluster kubeadm em duas VMs do VirtualBox: up.sh, down.sh, cloud-init e teste de NetworkPolicy
-├─ docs/                    # Arquitetura, entrega, backup e DR, observabilidade, segurança e CI, medições, API, bootstrap, kubeadm
+├─ docs/                    # Arquitetura, entrega, backup e DR, observabilidade, segurança e CI, capacidade, medições, API, bootstrap, kubeadm
 ├─ docs/img/                # Diagramas em PNG e as fontes para regenerar (src/)
 ├─ docs/adr/                # Decisões de arquitetura
 ├─ docs/runbooks/           # O que fazer quando cada alerta chega e como recriar o cluster com os dados
+├─ docs/postmortems/        # Incidentes medidos: linha do tempo, causa e o que mudou
 ├─ images/postgres/         # Dockerfile da imagem do Postgres (a oficial sem o gosu nem a chave snakeoil)
 ├─ infra/terraform/         # kube-prometheus-stack, Loki, Alloy, Argo CD, cert-manager, policy-controller, alertas, Secrets, NetworkPolicies da plataforma e dashboard
 │  ├─ charts/               # Charts locais: CA do cert-manager (homelab-ca) e políticas de imagem (image-policies)
@@ -203,8 +204,8 @@ O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubern
 │  ├─ components/tls        # Certificate, Ingress no websecure e redirect de HTTP (precisa do cert-manager)
 │  └─ overlays/{dev,prod}   # Namespace, imagem, HPA e PDB (prod), WAL e quota (dev)
 ├─ loadtest/                # Scripts do k6
-├─ scripts/                 # bootstrap.sh (sobe tudo do zero), smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, pitr-restore.sh, app-role.sh, backup-role.sh, offsite-backup.sh, verify-backup.sh, post-reboot.sh, slo-gate.sh, prod-preflight.sh e k3s-patch.sh
-├─ tests/                   # argocd-health, backup, controls, ingress, k3s-patch, ops, pitr, postgres, prometheus, reboot, recreate, resilience, rotation e signals: health check em Lua do Argo CD, scripts de backup e restore, bloqueios de rede, de admissão, do banco e de leitura de Secrets, conexões do load balancer, aviso de patch do K3s, scripts de pós-boot e promoção, recuperação a um instante, privilégios padrão, regras do Prometheus, reinício dos nós em outra ordem, recriação do cluster com os dados, upgrade e queda do banco sob carga, rotação de senha e seletores de regras e dashboards
+├─ scripts/                 # bootstrap.sh (sobe tudo do zero), smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, pitr-restore.sh, app-role.sh, backup-role.sh, offsite-backup.sh, verify-backup.sh, post-reboot.sh, slo-gate.sh, prod-preflight.sh, prod-sync.sh e k3s-patch.sh
+├─ tests/                   # argocd-health, backup, controls, evidence, ingress, k3s-patch, ops, pitr, postgres, prometheus, reboot, recreate, resilience, rollback, rotation e signals: health check em Lua do Argo CD, scripts de backup e restore, bloqueios de rede, de admissão, do banco e de leitura de Secrets, resumo do from-scratch no GitHub, conexões do load balancer, aviso de patch do K3s, scripts de pós-boot e promoção, recuperação a um instante, privilégios padrão, regras do Prometheus, reinício dos nós em outra ordem, recriação do cluster com os dados, upgrade e queda do banco sob carga, promoção que não fica pronta e volta à revisão anterior, rotação de senha e seletores de regras e dashboards
 └─ .github/                 # CI e Dependabot (Renovate em renovate.json)
 ```
 

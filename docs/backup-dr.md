@@ -120,7 +120,7 @@ Medido:
 
 ### Arquivamento de WAL e recuperação para um instante (dev)
 
-O `pg_dump` diário deixa até 24 h de perda: um `DELETE` errado às 20h só volta ao dump da noite anterior. No `tasks-dev`, o componente `k8s/components/wal-archive` guarda o WAL e bases físicas verificadas e permite voltar a um instante ([ADR 0020](adr/0020-arquivamento-de-wal-e-pitr-no-dev.md)). O prod não tem o componente, e o `kubectl kustomize k8s/overlays/prod` ficou idêntico (802 linhas, mesmo sha256) antes e depois da mudança.
+O `pg_dump` diário deixa até 24 h de perda: um `DELETE` errado às 20h só volta ao dump da noite anterior. No `tasks-dev`, o componente `k8s/components/wal-archive` guarda o WAL e bases físicas verificadas e permite voltar a um instante ([ADR 0020](adr/0020-arquivamento-de-wal-e-pitr-no-dev.md)). O prod não tem o componente.
 
 | Peça | O que faz |
 | --- | --- |
@@ -135,11 +135,11 @@ O `pg_basebackup` roda pelo socket do pod e como `postgres`: o `pg_hba.conf` da 
 
 O instante é o `now()` do banco, com fuso. O relógio do Windows não serve: o Docker Desktop roda numa VM. A recuperação só para num instante se o arquivo tiver um commit depois dele; num banco ocioso depois do erro, force `select pg_current_xact_id()` e `select pg_switch_wal()` antes. O passo a passo, com a troca manual do banco em uso, está no [runbook](runbooks/backup.md#recuperar-o-dev-para-um-instante-pitr).
 
-Medido no job `from-scratch` (run 50951000940, commit `4760945`): 3 tarefas, 5 criadas (8), instante do banco registrado, `DELETE` (3), commit e `pg_switch_wal()`. A recuperação até o instante antes do `DELETE` contou 8 tarefas, e a posterior contou 3, cada uma em 4 s, sem falha do `archive_command`. O RPO medido, sem forçar a troca de segmento, foi de 55,2 s entre o commit e o segmento arquivado. O passo levou 100 s e o job 485 s, contra 368 s, 393 s, 403 s e 388 s nos quatro runs com sucesso anteriores. O teste falhou antes do componente no run 50947540862.
+O job `from-scratch` apaga tarefas de propósito e recupera o banco até antes e até depois do `DELETE`; cada recuperação levou 4 s ([medição](medicoes.md#recuperação-no-from-scratch)).
 
-Crescimento do arquivo no pior caso, com a base de 47 MiB, 22,7 MiB por dia de segmentos forçados e 61 bytes de WAL comprimido por linha: 139 MiB de pico com mil linhas por dia, 255 MiB com um milhão e 1.302 MiB com dez milhões. Acima de 12 milhões de linhas por dia, o arquivador descarta a base mais antiga para ficar no orçamento. Se o `archive_command` falhar de qualquer jeito, o `pg_wal` cresce no volume de dados; o `wal-archiver` registra o erro e o [runbook](runbooks/backup.md#arquivamento-de-wal-falhando-ou-cheio-dev) lista as consultas. Não há alerta, porque o repositório não tem `postgres_exporter`.
+Acima de 12 milhões de linhas por dia, o arquivador descarta a base mais antiga para ficar no orçamento ([conta](medicoes.md#disco-do-arquivo-de-wal)). Se o `archive_command` falhar de qualquer jeito, o `pg_wal` cresce no volume de dados; o `wal-archiver` registra o erro e o [runbook](runbooks/backup.md#arquivamento-de-wal-falhando-ou-cheio-dev) lista as consultas. Não há alerta, porque o repositório não tem `postgres_exporter`.
 
-Se o volume de dados se perde, o banco novo tem outro `system_identifier` e o arquivo do antigo continua no PVC do arquivo: o `walctl.sh` não apaga nem conta no orçamento o diretório de outro identificador, e `SYSID=<id> pitr-restore.sh <namespace> latest` recupera dele. No job `from-scratch`, o passo que apaga o volume do dev recuperou do arquivo antigo as mesmas tarefas que o banco tinha antes de o volume ser apagado (resultado e tempo no [ADR 0020](adr/0020-arquivamento-de-wal-e-pitr-no-dev.md)).
+Se o volume de dados se perde, o banco novo tem outro `system_identifier` e o arquivo do antigo continua no PVC do arquivo: o `walctl.sh` não apaga nem conta no orçamento o diretório de outro identificador, e `SYSID=<id> pitr-restore.sh <namespace> latest` recupera dele. No job `from-scratch`, o passo que apaga o volume do dev recuperou do arquivo antigo as mesmas tarefas que o banco tinha antes de o volume ser apagado ([resultado e tempo](medicoes.md#recuperação-no-from-scratch)).
 
 O arquivo fica no mesmo disco do notebook. Ele reduz a perda por erro lógico e por perda do volume de dados; a perda da máquina depende do dump diário, da cópia fora do cluster e de uma chave do age guardada fora dele ([Se o notebook se perder](#se-o-notebook-se-perder)).
 

@@ -195,7 +195,36 @@ Só a rodada 1 passou de 300 ms. Nela, uma das duas réplicas novas foi para o `
 
 Durante a rodada 1, o `TasksApiLatencyBudgetBurnFast` (`critical`) disparou às 13:00:29 UTC e resolveu às 13:07:59 UTC (`startsAt` e `endsAt` no log do `alert-sink`); o sink recebeu o `firing` às 13:01:03 e o `resolved` às 13:11:03. Foi queima planejada, como prevê a [ADR 0013](adr/0013-politica-de-orcamento-de-erro.md): teste de carga no prod, registrado aqui com o horário, sem silenciar o alerta. As rodadas 2 a 5 não geraram alerta de SLO no sink.
 
-A validação do `policy.sigstore.dev` levou em média de 5,1 a 5,7 s por rodada, pela métrica do apiserver, nas criações de pod e nas atualizações do Deployment e do ReplicaSet, e de 2,5 a 3,1 s por imagem no log do webhook. Do `SuccessfulRescale` ao `PodScheduled` passaram 10 a 18 s, de 20% a 44% do degrau até `Ready`. As fases estão na [ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md).
+O tempo de cada fase, com a verificação de imagem, está logo abaixo.
+
+#### Fases do scale-up
+
+O atraso foi dividido em fases em 20/12/2026, com o mesmo `loadtest/hpa.js` no prod, cada rodada com o HPA começando em 2 réplicas, em k3d no notebook, sem VM do VirtualBox rodando e com a verificação de imagem na admissão. Foram dois conjuntos: três rodadas (seis réplicas novas) e cinco rodadas (dez), estas das 12:56 às 13:39 UTC. Os horários do Kubernetes têm resolução de 1 s, e o degrau começa 30 s depois do início do k6, pelo aquecimento a 10 req/s. Contado do início do k6, as três rodadas tiveram detecção de 41 a 56 s e total de 59 a 77 s.
+
+| Fase | 3 rodadas, mín a máx (s) | 5 rodadas, mín a máx (s) |
+|---|---|---|
+| Degrau de 300 req/s até o `SuccessfulRescale` do HPA | 11 a 26 | 15 a 39 |
+| `SuccessfulRescale` até `ScalingReplicaSet` | | 5 a 6 |
+| `ScalingReplicaSet` até `SuccessfulCreate` | | 5 a 12 |
+| `creationTimestamp` até `PodScheduled` | | 5 a 6 |
+| `SuccessfulRescale` até `PodScheduled` | 9 a 18 | 10 a 18 |
+| `PodScheduled` até `Initialized` (imagem e `initContainer` `migrate`) | 3 a 10 | 2 a 13 |
+| `Initialized` até `Ready` | 2 a 6 | 2 a 8 |
+| Degrau até `Ready` | 29 a 47 | 31 a 60 |
+
+Nas cinco rodadas, o `SuccessfulCreate` e o `PodScheduled` caem no mesmo segundo nas dez réplicas, e o `creationTimestamp` vem de 5 a 6 s antes deles. A réplica 4 é criada de 5 a 6 s depois da 3.
+
+O `policy.sigstore.dev`, o webhook da verificação de imagem ([ADR 0010](adr/0010-verificacao-de-imagem-no-prod.md)), está nesse caminho. Pela métrica do apiserver, a validação levou em média de 5,1 a 5,7 s por rodada, nas 2 criações de pod (CREATE) e nas 3 a 4 atualizações do Deployment e do ReplicaSet (UPDATE), com o p99 no bucket de 2,5 a 10 s e nenhuma rejeição nova durante as rodadas; a mutação levou em média de 8 a 47 ms. No log do webhook, cada pod tem duas validações da mesma imagem, a do container `api` e a do `initContainer` `migrate`, de 2,5 a 3,1 s uma depois da outra.
+
+Pelos horários, cada rodada passa por uma validação do ReplicaSet (os 5 a 6 s entre o `SuccessfulRescale` e o `ScalingReplicaSet`) e por uma validação de CREATE por pod, em série: o CREATE da réplica 4 começou depois do retorno do CREATE da réplica 3. Do `SuccessfulRescale` ao `PodScheduled` passaram 10 a 12 s na réplica 3 e 16 a 18 s na réplica 4, de 20% a 32% e de 27% a 44% do degrau até `Ready`. A leitura vem dos horários do log do webhook e dos eventos.
+
+A partida do pod, do `PodScheduled` até `Ready`, levou 4 a 6 s nas rodadas 2 a 5. Na rodada 1 levou 13 e 21 s: a réplica de 21 s foi para o `k3d-homelab-agent-1` e baixou a imagem (10 s entre `Pulling` e `Pulled`), e a de 13 s já tinha a imagem no nó.
+
+A detecção do HPA (15 a 39 s) foi a maior fase em 9 das 10 réplicas. A admissão (10 a 18 s do `SuccessfulRescale` ao `PodScheduled`) foi a segunda em 8 delas, a maior na réplica 4 da rodada 4 e, na réplica da rodada 1 que baixou a imagem, ficou atrás da partida do pod (12 contra 21 s). O p99 do k6 ficou entre 59 e 94 ms nas três rodadas do primeiro conjunto, sem falha (0 de 54.000 requisições em cada), e uma descartou 2 iterações.
+
+#### Por que a mesma imagem é verificada duas vezes
+
+A leitura do código da v0.15.1 do policy-controller (com o cosign v3.0.5 que ele usa), em 20/12/2026, explicou a repetição. O cache por imagem, UID e `ResourceVersion` da política é consultado em `ValidatePolicy`, em `pkg/webhook/validator.go`, mas `FromContext`, em `pkg/webhook/cache.go`, devolve o `NoCache` (`pkg/webhook/nocache.go`, cujo `Get` retorna sempre `nil`) quando o contexto não traz um cache, e nenhum código do repositório chama `webhook.ToContext`; a única implementação de `ResultCache` é o `NoCache`. Cada validação refaz o caminho do atestado: com `enable-oci11`, `validAttestations` (`pkg/webhook/validation.go`) tenta `discoverAttestationsOCI11` e, se falhar ou não achar, cai em `VerifyImageAttestations` do cosign. Com `signatureFormat: bundle` na política, os dois listam os referrers do digest. A raiz do TUF não se repete a cada validação, porque `GetTrustedRoot` (`pkg/tuf/repo.go`) a guarda em memória até o período de resync. `validatePodSpec` verifica `initContainers` e depois `containers`, uma lista de cada vez, e só dentro de cada lista os containers vão em paralelo. Por isso o `migrate` e o `api`, com a mesma imagem, pagam a validação inteira duas vezes em série. No log do webhook, as duas validações do mesmo pod ficaram de 2,5 a 3,1 s uma da outra, e a política `static` do Postgres levou 4 ms. A leitura não separou quanto dos 2,5 s vai para a rede até o `ghcr.io` e quanto para a verificação do bundle, porque o log em nível `info` não marca o tempo por etapa.
 
 ### Uma rodada de 300 s em 20/12, sem controle
 
@@ -254,6 +283,71 @@ A sonda na porta `metrics` não percebe todas as threads do worker presas com o 
 - O `timeout` de 30 s do gunicorn não mata um worker de threads presas: no gunicorn 27.0.1 do dev, o `notify()` do worker `gthread` é chamado só no laço da thread principal (`workers/gthread.py`, linhas 417 e 446).
 - O `TasksApiNoReplicasAvailable` dispara com menos de 1 réplica disponível por 2 min, e os alertas de queima de orçamento (`TasksApiAvailabilityBudgetBurnFast` e `TasksApiLatencyBudgetBurnFast`) pelo que o Traefik vê. O `TasksApiTargetDown` não dispara com threads presas, porque a coleta da porta `metrics` continua respondendo.
 - Uma conexão perdida sem RST solta a thread em 5,06 s pelo `tcp_user_timeout=5000` ([Falha rápida sem banco](#falha-rápida-sem-banco)). Ele só vale para dados enviados e não confirmados; a espera por uma resposta já confirmada fica com os `keepalives` (`keepalives_idle=30`, `keepalives_interval=5` e `keepalives_count=3`).
+
+## Arquivamento de WAL e recuperação no dev
+
+A decisão está na [ADR 0020](adr/0020-arquivamento-de-wal-e-pitr-no-dev.md) e o uso em [Backup e recuperação](backup-dr.md#arquivamento-de-wal-e-recuperação-para-um-instante-dev). O `kubectl kustomize k8s/overlays/prod` rendeu 802 linhas com o mesmo sha256 (`971e30a8…`) na `origin/main` e na branch que trouxe o componente.
+
+### RPO e tamanho dos segmentos
+
+O `archive_timeout=60` fecha um segmento 60 s depois da última troca, se houve atividade. A [documentação](https://www.postgresql.org/docs/18/runtime-config-wal.html) diz que valores de um minuto ou por aí costumam ser razoáveis. O que ainda não saiu do `pg_wal` para o arquivo é, no máximo, o que foi gravado nos últimos 60 s mais o tempo de comprimir e gravar o segmento: o RPO é de 61 s, para quem perde o volume de dados e mantém o arquivo. Medido no CI (run 50951000940), sem forçar a troca: 55,2 s entre o commit e o segmento arquivado.
+
+O custo de encurtar é o segmento forçado, que tem 16 MiB mesmo quase vazio. Medido com a imagem do repositório: um segmento de 16 MiB de zeros vira 16.303 bytes com `gzip` no nível padrão, e os segmentos quase vazios do teste ficaram em 16,4 a 22,6 KB. O nível 1 deu 73.204 bytes, pior que o padrão. Com atividade em todo minuto, são 1.440 segmentos por dia, 22,7 MiB. Com 10 s seriam 8.640 e 136 MiB por dia, para uma janela que o cenário de erro lógico não pede.
+
+### RPO logo depois de um reinício
+
+Quem confere o `archive_timeout` é o checkpointer. Logo depois de o servidor iniciar, a primeira espera dele é o `checkpoint_timeout` inteiro, 300 s no padrão. No dev, em 22/12/2026, o Postgres reiniciou às 05:53:19 UTC, uma escrita foi feita às 05:53:30 e o segmento só foi arquivado às 05:58:19; o seguinte saiu 60 s depois. Sem o `checkpoint_timeout=60`, o RPO logo após um reinício era de 5 min. Uma base tirada nesse intervalo acorda o checkpointer, e por isso o `from-scratch`, que tira uma base assim que o banco sobe, não mostrava o atraso.
+
+O `tests/pitr/restart-rpo.sh` sobe a imagem com os `args` do overlay do dev, reinicia, grava e exige o arquivamento em até 75 s, no job `postgres-check`. Com o padrão de 300 s, falha; com 60 s, arquivou em 59 s em duas rodadas.
+
+### Disco do arquivo de WAL
+
+Medido no Docker, com a imagem do repositório: a base de um banco recém-criado ocupa 47.876 KiB (46,8 MiB, 16 MiB deles de `pg_wal`). 100 mil linhas de `tasks` geraram 19.788.184 bytes de WAL (198 bytes por linha) e 6,06 MB depois do `gzip` (61 bytes por linha, razão de 0,31).
+
+O pico do arquivo, logo antes de a base nova entrar e a mais velha sair, é `2 bases + 2 dias de WAL`:
+
+| Linhas gravadas por dia | WAL comprimido por dia | Pico do arquivo |
+| --- | --- | --- |
+| 1 mil | 22,7 MiB (só os segmentos forçados) | 139 MiB |
+| 100 mil | 28,5 MiB | 151 MiB |
+| 1 milhão | 80,9 MiB | 255 MiB |
+| 10 milhões (116 por segundo, o dia todo) | 604 MiB | 1.302 MiB |
+
+A conta usa a base de 47 MiB, 22,7 MiB de segmentos forçados por dia e 61 bytes por linha. O orçamento de 1.536 MiB (`ARCHIVE_CAPACITY_MB`, 75% do PVC) comporta até 12 milhões de linhas por dia. O teto físico é maior: um segmento cheio e incompressível a cada minuto seria 22,5 GiB por dia, a partir de 273 KiB/s sustentados, e nenhum PVC de 2 Gi aguenta isso por capacidade.
+
+O `local-path` não aplica o tamanho do PVC: o volume é um diretório do nó, e `df` mostra o disco do nó. Por isso o limite é do próprio `walctl.sh`, que mede só o diretório do identificador em uso com `du` a cada 10 rodadas e, acima do orçamento, descarta a base mais antiga e o WAL que só ela precisava, até sobrar uma. Se uma base e o WAL desde ela já passam do orçamento, ele registra `ERRO` e faz uma base nova na rodada seguinte (no mínimo 1 h depois da anterior), o que permite apagar o WAL anterior. O estouro possível entre duas medições é 10 min de escrita: a folga de 512 MiB cobre até 0,85 MiB/s de WAL comprimido. No Docker, com o orçamento de 1.536 MiB e 3 bases de 47 MiB, o `walctl.sh` manteve as 2 mais novas e apagou os segmentos anteriores ao inicial da mais antiga. Com 2 bases e orçamento de 40 MiB, derrubou o arquivo para 1 base e registrou o `ERRO`.
+
+O diretório de outro identificador fica fora dessa conta e do descarte, então ele ocupa o disco do nó sem limite; a escolha é de propósito, e o `AVISO` do início lembra de apagá-lo à mão quando já não faz falta. Para abrir uma base nova, a mais antiga só é descartada se a nova não couber no orçamento junto com as duas, e nesse caso o `walctl.sh` registra `ERRO`, porque se a nova falhar só resta uma base; o mesmo `ERRO` sai quando uma base nova falha e só resta uma. A base nova precisa existir enquanto as duas antigas ainda estão no disco, então a sobra mínima do orçamento é o tamanho de uma base (47 MiB aqui). Se o `archive_command` falha mesmo assim (disco do nó cheio ou segmento já arquivado com outro conteúdo, por exemplo), o `pg_wal` cresce no volume de dados: com escrita a cada minuto, cada segmento forçado ocupa 16 MiB, e ele cresce 1 GiB em cerca de 64 min. O `local-path` não aplica o 1 Gi do PVC de dados, então o Postgres só para quando o disco do nó enche. O `wal-archiver` registra `ERRO archive_command está falhando`, e o [runbook](runbooks/backup.md#arquivamento-de-wal-falhando-ou-cheio-dev) traz as consultas. O repositório não tem `postgres_exporter`, então não há métrica nem alerta novos; o `pg_stat_archiver` fica à mão no banco.
+
+### Soma da quota do dev
+
+Somando o `wal-archiver` (requests 20m e 64Mi, limits 250m e 128Mi), o limite de CPU do contêiner `postgres` fixado em 750m (requests e limite de memória como na base) e o pod `postgres-pitr` (requests 100m e 128Mi, limits 500m e 512Mi), com o Postgres, a API e o job de backup no ar ao mesmo tempo:
+
+| Recurso | Uso | Quota |
+| --- | --- | --- |
+| `requests.cpu` | 320m | 1 |
+| `requests.memory` | 512Mi | 1Gi |
+| `limits.cpu` | 3,5 | 4 |
+| `limits.memory` | 1.920Mi | 3Gi |
+| `pods` | 4 | 8 |
+
+O `limits.cpu` é o que aperta: a `LimitRange` do dev dá 1 CPU de limite a quem não declara. O Postgres e o arquivador somam 1 CPU (0,75 e 0,25), o mesmo que o contêiner `postgres` tinha sozinho, e o `postgres-pitr` declara 0,5. Um rollout da API soma o pod extra do `maxSurge`, e o pior caso que a [ADR 0003](adr/0003-dev-e-prod-no-mesmo-cluster.md) promete caber é esse rollout com o job de backup no ar: API 1 + API nova 1 + Postgres 0,75 + arquivador 0,25 + backup 1 = 4,0 de 4. O `initContainer` `migrate` não entra na conta: o limite efetivo de um pod é o maior entre a soma dos contêineres e o maior `initContainer`, e os dois valem 1. O `tests/pitr/quota.sh` refaz essa soma com os objetos vivos (Deployment, StatefulSet, CronJob, `LimitRange` e `ResourceQuota`) no passo `pitr no dev` e falha se passar da quota. Sem o 750m, a mesma conta dava 4,25. O `postgres-pitr` junto com esse rollout e o backup somaria 4,5 e não cabe: a quota recusa o pod com `exceeded quota`, e o runbook manda esperar. A quota não foi alterada.
+
+### Recuperação no from-scratch
+
+Medido no run 50951000940 (commit `4760945`), job `from-scratch`: 3 tarefas, 5 criadas (8), instante do banco registrado, 55,2 s de espera pelo arquivamento natural, `DELETE` (3), um commit e `pg_switch_wal()`. A recuperação até o instante anterior ao `DELETE` mostrou 8 tarefas e a posterior mostrou 3, as duas em 4 s (do `kubectl apply` do pod até ele ficar pronto), com `failed_count` do `pg_stat_archiver` em 0 antes e depois. O passo levou 100 s (278 s a 378 s do script) e o job inteiro 485 s, contra 368 s, 393 s, 403 s e 388 s nos quatro runs de `from-scratch` com sucesso que o antecederam. O acréscimo do componente é o passo, 100 s, dos quais 55,2 s são a espera do `archive_timeout`; o orçamento do job para ele era de 180 s. Antes do componente, o mesmo teste falhou no run 50947540862 (commit `4bd2bc1`), com `o StatefulSet postgres de tasks-dev não tem o contêiner wal-archiver`.
+
+Volume de dados perdido: o passo `volume novo do postgres no dev` do `from-scratch` apaga o PVC `data-postgres-0` e o banco novo nasce com outro `system_identifier`. Em seguida, `SYSID=<identificador antigo> pitr-restore.sh tasks-dev latest` recuperou do arquivo antigo as mesmas tarefas que o banco tinha antes de o volume ser apagado (run 50981595000: 3 tarefas, esperado 3, em 9 s no total; o segundo comando, com um `SYSID` errado, falhou e listou o identificador antigo). O passo espera a primeira base do banco antigo antes de apagar o volume: sem a espera, o volume era apagado menos de um minuto depois do dev subir, o arquivo antigo não tinha base e a recuperação falhava. Nesse run o job `from-scratch` levou 505 s (o passo `pitr no dev`, 109 s), contra 485 s no run 50951000940. Antes da correção, o mesmo passo falhou com `instante inválido: 'latest'` (run 50975167420), porque o script só olhava o identificador do banco em uso. A recuperação do arquivo antigo vale até o último segmento arquivado, e o desligamento limpo do Postgres arquiva o segmento em uso.
+
+No Docker, com o mesmo pod simulado por três contêineres, a mesma recuperação levou 3 s para cada instante e o `walctl.sh` encerrou em 0,28 s ao receber SIGTERM. Essa medida é com ele ocioso.
+
+### CPU, memória e parada do wal-archiver
+
+Throttling do `wal-archiver`: com o limite de 250m, 70% dos períodos de CFS do contêiner estavam estrangulados (33 de 47 em 6 rodadas, 919 ms de CPU, 153 ms por rodada), porque cada rodada abria mais de 20 processos em rajada (`psql` duas vezes, `pg_isready`, `ls`, `du`, `find`, `sed`, `awk`). Medido no Docker, com a imagem do repositório, `--cpus 0.25` e `cpu.stat`: depois de a rodada passar a executar um só `date` e ler o estado de arquivos, 10 rodadas (600 s) deram 5 períodos estrangulados em 29 (17%, 180 ms de CPU, 18 ms por rodada); as rodadas de manutenção, a cada 10, concentram o que sobra. Uma tentativa intermediária que só juntou as duas consultas e cortou processos ainda estrangulava 46% (12 de 26). O limite de CPU dos contêineres não mudou (750m e 250m), nem a quota.
+
+Memória do `wal-archiver`: o limite de 128Mi fica. O pico medido no dev foi 56 MiB em 2 h, com uma base tirada, e no Docker com `--memory 128m` o `memory.peak` ficou em 49,3 MiB com o `pg_basebackup` e o `pg_verifybackup` de uma base de 40 MiB. A soma de `limits.memory` do dev continua em 1.920Mi de 3Gi.
+
+Parada durante o base backup: o `walctl.sh` esperava a rodada terminar para atender ao sinal e, mesmo depois dela, dormia mais 60 s. Um pod apagado nesse intervalo gastava os 30 s de prazo e o contêiner recebia SIGKILL. No e2e do run 51664188677 (tentativa 1), o pod foi apagado 68 s depois de criado, quando sai o primeiro base backup, e o `/ready` levou 38,5 s para voltar; em 10 execuções fora desse intervalo levou de 10,1 a 11,0 s. No Docker, o `wal-archiver` parou em 31,3 s com saída 137 e o Postgres em 4,8 s. Agora o sinal interrompe a rodada: em três execuções, o `wal-archiver` parou em 0,9 a 1,8 s e o Postgres em 2,0 a 3,4 s. A base interrompida fica como `.partial-*`, e o pod seguinte a apaga e tira outra. A base que sai na poda também recebe esse nome antes de ser apagada, para uma parada no meio não deixar uma base incompleta com nome de válida. O `tests/pitr/stop-in-time.sh`, no job `postgres-check`, para os dois contêineres durante o primeiro base backup e exige que saiam sozinhos em até 15 s.
 
 ## O que mudou em relação ao Swarm
 
