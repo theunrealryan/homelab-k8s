@@ -1,0 +1,163 @@
+# Capacidade: requests contra uso
+
+[Voltar ao README](../README.md)
+
+Nas 72 horas até 25/12/2026 13:00 UTC, com cerca de 51 horas de cluster ligado, os containers usaram 2.650 MiB de memória na mediana e 138m de CPU na média, contra requests de 2.846 MiB e 1.285m num nó de 15.994 MiB e 8 vCPUs. A plataforma (tudo fora de `tasks-dev` e `tasks-prod`) responde por 91% do uso de memória e 78% dos requests, e a aplicação com os dois Postgres por 9% e 22%. Dos 41 containers em execução no fim da janela, 20 não têm request de memória e usam 580 MiB na mediana da janela, enquanto os que têm usam 2.105 MiB, 74% do que pedem. O maior consumidor, o Prometheus, passa do próprio request: 702 MiB de mediana contra 512 MiB.
+
+## Condições e janela
+
+| Item | Valor |
+| --- | --- |
+| Cluster | k3d com 1 server e 2 agents, K3s v1.35.5, no Docker Desktop (WSL2) |
+| Capacidade | 8 vCPUs e 15.994 MiB, iguais nos três nós porque são os do host Docker |
+| O que roda | dev, prod, Argo CD, cert-manager, verificação de imagem, Prometheus, Grafana, Loki e Alloy |
+| Fonte | Prometheus do próprio cluster: cAdvisor a cada 10 s e kube-state-metrics a cada 30 s, retenção de 3 dias |
+| Janela | 22/12/2026 13:00:00 a 25/12/2026 13:00:00 UTC |
+| Cluster desligado | 23/12 17:44 a 24/12 14:19 UTC (20,6 h) |
+| Amostras de um container presente a janela toda | cerca de 18.500, ou 51,4 h |
+| Tráfego | baixo: a CPU da API chegou no máximo a 28m por réplica em janelas de 5 minutos |
+
+A janela inclui uma troca de versão do Argo CD (3.6.6 para 3.6.7), do cert-manager (1.21.3 para 1.21.4) e do Alloy (1.22.0 para 1.22.1) em 25/12 às 00:47 UTC.
+
+## Por namespace
+
+Memória em MiB (working set) e CPU em milicores. As colunas de uso são da soma instantânea dos containers do namespace, réplicas incluídas. Os requests são os dos pods em execução no fim da janela.
+
+| Namespace | Containers (sem request de memória) | Mem request | Mem mediana | Mem p95 | Mem máx | CPU request | CPU média | CPU p95 | CPU máx |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| monitoring | 13 (2) | 1.810 | 1.626 | 1.695 | 1.774 | 415 | 63 | 87 | 220 |
+| argocd | 4 (4) | 0 | 275 | 283 | 325 | 0 | 8 | 11 | 48 |
+| cosign-system | 2 (0) | 256 | 209 | 210 | 294 | 200 | 10 | 15 | 80 |
+| kube-system | 10 (8) | 140 | 167 | 171 | 174 | 200 | 8 | 11 | 23 |
+| tasks-prod | 3 (0) | 384 | 137 | 159 | 258 | 300 | 22 | 34 | 113 |
+| cert-manager | 3 (3) | 0 | 116 | 118 | 120 | 0 | 2 | 3 | 14 |
+| tasks-dev | 3 (0) | 256 | 100 | 108 | 133 | 170 | 21 | 33 | 93 |
+| node-exporter | 3 (3) | 0 | 53 | 55 | 57 | 0 | 2 | 4 | 14 |
+| Plataforma | 35 (20) | 2.206 | 2.415 | 2.491 | 2.538 | 815 | 94 | 133 | 312 |
+| Aplicação | 6 (0) | 640 | 242 | 262 | 356 | 470 | 43 | 67 | 187 |
+| Total | 41 (20) | 2.846 | 2.650 | 2.726 | 2.765 | 1.285 | 138 | 201 | 483 |
+
+Os limites de memória somam 8.042 MiB (`monitoring` 4.672, `tasks-prod` 1.280, `cosign-system` 1.024, `tasks-dev` 896, `kube-system` 170). Só `tasks-dev` (2.000m) e `cosign-system` (400m) têm limite de CPU.
+
+## Por container
+
+Valores por réplica: com mais de uma, cada instante usa a réplica que mais consome. Memória em MiB, CPU em milicores, `-` quando não há request ou limite. "RSS" é a mediana de `container_memory_rss`.
+
+| Namespace / container | Réplicas | Mem request / limite | Mem mediana | Mem p95 | Mem máx | RSS | CPU request / limite | CPU média | CPU p95 | CPU máx |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| monitoring / prometheus | 1 | 512 / 1536 | 702 | 753 | 816 | 628 | 200 / - | 30 | 45 | 138 |
+| monitoring / grafana | 1 | 512 / 1024 | 403 | 412 | 484 | 261 | 25 / - | 15 | 21 | 39 |
+| argocd / application-controller | 1 | - / - | 140 | 148 | 190 | 100 | - / - | 4 | 5 | 36 |
+| cosign-system / policy-controller-webhook | 2 | 128 / 512 | 113 | 113 | 114 | 84 | 100 / 200 | 5 | 7 | 38 |
+| monitoring / loki | 1 | 256 / 1024 | 108 | 134 | 181 | 81 | 100 / - | 8 | 10 | 21 |
+| monitoring / alloy | 1 | 128 / 256 | 87 | 95 | 98 | 59 | 25 / - | 5 | 7 | 16 |
+| monitoring / grafana-sc-datasources | 1 | 96 / 192 | 85 | 85 | 86 | 75 | 10 / - | 0 | 0 | 1 |
+| monitoring / grafana-sc-dashboard | 1 | 96 / 192 | 84 | 99 | 99 | 76 | 10 / - | 1 | 1 | 3 |
+| kube-system / traefik | 1 | - / - | 75 | 78 | 80 | 49 | - / - | 1 | 1 | 8 |
+| argocd / repo-server | 1 | - / - | 72 | 75 | 86 | 27 | - / - | 1 | 2 | 10 |
+| tasks-dev / api | 1 | 64 / 256 | 54 | 54 | 59 | 53 | 50 / 1000 | 1 | 2 | 15 |
+| argocd / server | 1 | - / - | 52 | 53 | 70 | 34 | - / - | 1 | 2 | 4 |
+| cert-manager / cainjector | 1 | - / - | 52 | 53 | 54 | 43 | - / - | 1 | 1 | 9 |
+| tasks-prod / api | 2 | 128 / 384 | 51 | 52 | 60 | 50 | 100 / - | 1 | 2 | 28 |
+| tasks-dev / postgres | 1 | 128 / 512 | 42 | 49 | 80 | 7 | 100 / 750 | 20 | 30 | 90 |
+| cert-manager / controller | 1 | - / - | 38 | 40 | 43 | 25 | - / - | 1 | 1 | 6 |
+| kube-system / metrics-server | 1 | 70 / - | 38 | 42 | 43 | 24 | 100 / - | 5 | 7 | 18 |
+| tasks-prod / postgres | 1 | 128 / 512 | 34 | 56 | 61 | 8 | 100 / - | 20 | 30 | 87 |
+| kube-system / coredns | 1 | 70 / 170 | 31 | 33 | 35 | 21 | 100 / - | 3 | 3 | 6 |
+| monitoring / alertmanager | 1 | 32 / 128 | 30 | 33 | 34 | 20 | 10 / - | 0 | 1 | 2 |
+| monitoring / kube-state-metrics | 1 | 48 / 128 | 27 | 35 | 35 | 19 | 10 / - | 1 | 1 | 3 |
+| monitoring / operator do Prometheus | 1 | 64 / 128 | 25 | 45 | 47 | 24 | 10 / - | 3 | 4 | 16 |
+| cert-manager / webhook | 1 | - / - | 25 | 27 | 28 | 14 | - / - | 0 | 1 | 1 |
+| node-exporter / node-exporter | 3 | - / - | 18 | 19 | 25 | 10 | - / - | 1 | 2 | 5 |
+| monitoring / alert-sink | 1 | 16 / 64 | 13 | 22 | 22 | 12 | 5 / - | 0 | 0 | 1 |
+
+Passam do request o Prometheus, já na mediana, e, no p95, o `alert-sink` (22 contra 16 MiB), o `grafana-sc-dashboard` (99 contra 96) e o `alertmanager` (33 contra 32). Os 12 containers fora da tabela ficam abaixo de 25 MiB:
+
+| Grupo | Containers | Mem máx por réplica | CPU máx por réplica |
+| --- | --- | --- | --- |
+| Sem request | `redis` do Argo CD, `local-path-provisioner`, `config-reloader` do Prometheus e do Alertmanager, 6 do `svclb-traefik` | 23 | 1 |
+| Com request | `config-reloader` do Alloy (50 MiB, 10m), `wal-archiver` do dev (64 MiB, 20m) | 14 | 8 |
+
+As somas também incluem, nos instantes em que existiram, os initContainers `migrate`, os Jobs de backup, o pod `postgres-pitr` e os pods `controls-probe` que `tests/controls/run.sh` cria no namespace `default`.
+
+## Versão atual do Argo CD, do cert-manager e do Alloy
+
+Os pods trocados em 25/12 têm menos tempo de medição. A tabela separa a versão atual, do início do pod até o fim da janela, da janela inteira (mediana / p95 / máximo, em MiB).
+
+| Container | Em medição desde (UTC) | Versão atual | Janela inteira | CPU máx atual |
+| --- | --- | --- | --- | --- |
+| argocd / application-controller | 25/12 00:48 | 96 / 106 / 139 | 140 / 148 / 190 | 36 |
+| argocd / repo-server | 25/12 00:48 | 35 / 37 / 40 | 72 / 75 / 86 | 6 |
+| argocd / server | 25/12 00:48 | 32 / 33 / 53 | 52 / 53 / 70 | 4 |
+| argocd / redis | 25/12 07:29 | 6 / 6 / 6 | 9 / 11 / 12 | 2 |
+| cert-manager / cainjector | 25/12 00:47 | 44 / 45 / 46 | 52 / 53 / 54 | 9 |
+| cert-manager / controller | 25/12 00:47 | 26 / 27 / 27 | 38 / 40 / 43 | 3 |
+| cert-manager / webhook | 25/12 00:47 | 15 / 17 / 18 | 25 / 27 / 28 | 1 |
+| monitoring / alloy | 25/12 00:47 | 63 / 65 / 79 | 87 / 95 / 98 | 16 |
+
+No cert-manager, o RSS mediano é o mesmo antes e depois da troca (controller 25, cainjector 43 e webhook 14 MiB), e a diferença está no cache de páginas que os pods antigos, no ar desde 14/12, tinham acumulado. A janela inteira é a referência mais segura para dimensionar um request.
+
+## Conferência por outro caminho
+
+Leituras às 13:08 UTC de 25/12, com os mesmos 41 containers:
+
+| Total | Prometheus | kubectl | Diferença |
+| --- | --- | --- | --- |
+| Memória em uso (MiB) | 2.566 | 2.544 (`top pods`) | 22 (0,9%) |
+| CPU em uso, sem o Prometheus | 125m | 166m (`top pods`) | 41m |
+| Request de memória (MiB) | 2.846 | 2.846 (`describe nodes`) | 0 |
+| Request de CPU | 1.285m | 1.285m (`describe nodes`) | 0 |
+
+O `kubectl top` usa a janela do metrics-server e arredonda cada container para cima em milicores, e a consulta usou `rate` de 1 minuto. O Prometheus ficou fora da linha de CPU porque as consultas desta medição o levaram a 730m naquele momento, contra uma média de 30m na janela, que termina antes delas.
+
+## Consultas
+
+```bash
+q() { kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 "$1"; }
+FIM=$(date +%s)
+S="job='kubelet',metrics_path='/metrics/cadvisor',container!='',container!='POD'"
+RUN="and on (namespace,pod) (kube_pod_status_phase{phase='Running'} @ $FIM == 1)"
+HASH="bcdfghjklmnpqrstvwxz2456789"
+w() { echo "label_replace(label_replace($1,'workload','\$1','pod','(.*)'),'workload','\$1','pod','(.+?)(-[0-9]{8}|-[$HASH]{6,10})?-([$HASH]{5}|[0-9]+)')"; }
+MEM="max by (namespace,pod,container) (container_memory_working_set_bytes{$S})"
+CPU="max by (namespace,pod,container) (rate(container_cpu_usage_seconds_total{$S}[5m]))"
+POR_REPLICA="max by (namespace,workload,container) ($(w "$MEM"))"
+COM_REQUEST="max by (namespace,workload,container) ($(w "kube_pod_container_resource_requests{resource='memory'} @ $FIM or kube_pod_init_container_resource_requests{resource='memory'} @ $FIM"))"
+```
+
+Requests e limites por namespace (trocar `requests` por `limits` e `memory` por `cpu`) e containers sem request de memória:
+
+```bash
+q "sum by (namespace) (kube_pod_container_resource_requests{resource='memory'} @ $FIM $RUN)"
+q "count by (namespace) (kube_pod_container_info @ $FIM $RUN unless on (namespace,pod,container) kube_pod_container_resource_requests{resource='memory'} @ $FIM)"
+```
+
+Uso somado por namespace, com mediana, p95 e máximo da memória e média, p95 e máximo da CPU. Sem o `by (namespace)`, sai o total:
+
+```bash
+q "quantile_over_time(0.5, (sum by (namespace) ($MEM))[3d:10s] @ $FIM)"
+q "quantile_over_time(0.95, (sum by (namespace) ($MEM))[3d:10s] @ $FIM)"
+q "max_over_time((sum by (namespace) ($MEM))[3d:10s] @ $FIM)"
+q "avg_over_time((sum by (namespace) ($CPU))[3d:30s] @ $FIM)"
+q "quantile_over_time(0.95, (sum by (namespace) ($CPU))[3d:30s] @ $FIM)"
+q "max_over_time((sum by (namespace) ($CPU))[3d:30s] @ $FIM)"
+```
+
+Por réplica, com as mesmas funções (`container_memory_rss` no lugar do working set dá o RSS), e uso dos containers sem request:
+
+```bash
+q "quantile_over_time(0.95, ($POR_REPLICA)[3d:10s] @ $FIM)"
+q "quantile_over_time(0.5, (sum($(w "$MEM") unless on (namespace,workload,container) $COM_REQUEST))[3d:10s] @ $FIM)"
+```
+
+## Como ler os números
+
+- Pods `Succeeded` continuam em `kube_pod_container_resource_requests`. Sem o filtro de fase, o total de memória sobe de 2.846 para 3.633 MiB, e o do `tasks-prod` de 384 para 768 MiB.
+- Cada nó do k3d anuncia os recursos do host inteiro. A capacidade é a de um nó: somar os três daria 24 vCPUs e 47.983 MiB que não existem.
+- O máximo de um total é o maior valor da soma instantânea, 2.765 MiB. Somar o máximo de cada pod daria 4.342 MiB, porque contaria picos de instantes diferentes e réplicas já trocadas.
+- O cAdvisor publica também o cgroup do pod e o container `POD`. Sem `container!=''` e `container!='POD'`, a mediana do `monitoring` vai de 1.626 para 3.257 MiB.
+- O `agent-1` voltou com outro IP depois do religamento, e as séries dele se dividem em duas instâncias. O `max by (namespace,pod,container)` junta as duas.
+- Working set inclui o cache de páginas ativo. A soma das medianas é 2.650 MiB de working set e 1.999 MiB de RSS, com as maiores razões nos Postgres (34 contra 8 MiB no prod).
+- Medianas e percentis de grupos não somam exatamente o total: plataforma e aplicação dão 2.657 MiB, e o total é 2.650.
+- A média de CPU considera só o tempo com o cluster ligado.
+- API server, kubelet e os outros processos do K3s não são pods e ficam fora destas tabelas. A memória dos containers do k3d está em [Medições](medicoes.md#consumo-medido).

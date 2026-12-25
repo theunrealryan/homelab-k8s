@@ -30,6 +30,8 @@ Medido em 20/12/2026 (21:00 UTC) com todos os add-ons, dev e prod rodando, clust
 
 A diferença entre os containers e os pods é do próprio K3s (API server, etcd/kine, kubelet) e do cache de páginas. Os pods do Argo CD somaram cerca de 200 MiB logo depois de subir, em 14/12; em 20/12, ociosos, somavam 277 MiB. O chart não define limite de memória para nenhum deles.
 
+A medição por container contra requests e limites, numa janela de 72 horas, está em [Capacidade](capacidade.md).
+
 ## Rollout sob carga
 
 `loadtest/rollout.js`: k6 rodando nativo no host (fora do Docker), 50 req/s constantes em `GET /tasks` por 75 s, com um `kubectl rollout restart` no meio de cada rodada, 1 réplica no dev.
