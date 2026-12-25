@@ -24,7 +24,7 @@ export const options = {
       rate: Number(__ENV.RATE || 20),
       timeUnit: "1s",
       duration: __ENV.DURATION || "60s",
-      preAllocatedVUs: 20,
+      preAllocatedVUs: 100,
       maxVUs: 100,
     },
   },
