@@ -215,13 +215,15 @@ Tempos no [run 51665675355](https://github.com/theunrealryan/homelab-k8s/actions
 | Restaurar os dois namespaces | 35 s |
 | **APIs fora do ar, do passo 2 ao 7** | 562 s |
 
+O `bootstrap.sh` desse run ainda não fixava o IP dos nós, o que soma 37 s à subida ([IP fixo dos nós](../bootstrap.md#ip-fixo-dos-nós)).
+
 Depois do restore, a primeira tarefa criada pela API recebeu o id seguinte ao da sequência antiga, a API estava conectada só como `tasks_app`, o CronJob disparou pelo agendador nos dois namespaces, a cópia externa gravou a métrica de novo, e o `prod-preflight.sh` e o `post-reboot.sh` saíram com 0.
 
 Sem o restore e com os dumps trocados, o ensaio reprova na comparação ([run 51662661427](https://github.com/theunrealryan/homelab-k8s/actions/runs/51662661427)). O `workflow_dispatch` repete os dois casos com `fault` em `skip-restore` ou `swapped-dumps`.
 
 No Windows, muda o seguinte em relação ao runner:
 
-- O Terraform demora mais. No [ensaio manual](../backup-dr.md#ensaio-de-recuperação-do-zero) feito no notebook ele levou 347 s, contra 135 s no runner. Somada essa diferença, a estimativa de indisponibilidade é de 13 min, mais o tempo de conferir cada passo e de esperar a nuvem.
+- O Terraform demora mais. No [ensaio manual](../backup-dr.md#ensaio-de-recuperação-do-zero) feito no notebook ele levou 347 s, contra 135 s no runner. Somadas essa diferença e a do IP fixo, a estimativa de indisponibilidade é de 14 min, mais o tempo de conferir cada passo e de esperar a nuvem.
 - A cota do Docker Hub é a da internet de casa, dividida com tudo o que baixa imagem nela.
 - A chave age vem de outro lugar e o destino é a pasta do cliente da nuvem. No runner, os dois eram pastas temporárias.
 - A tarefa agendada, a CA no navegador e a conferência do envio para a nuvem só existem no Windows.
