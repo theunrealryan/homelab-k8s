@@ -348,7 +348,7 @@ sync_stuck
 prod_sync "$good" ctx
 verdict "prod-sync com operação em curso sai com 1 sem mudar nada" "1 " "$rc $(patches)"
 verdict "prod-sync com operação em curso diz a revisão" 1 "$(says "rev=$bad")"
-verdict "prod-sync não escreve CR no terminal" 0 "$(grep -c $'\r' "$out" || true)"
+verdict "prod-sync não escreve CR no terminal" 0 "$(tr -dc '\r' <"$out" | wc -c)"
 verdict "prod-sync com operação em curso diz o recurso" 1 "$(says 'apps/StatefulSet/postgres')"
 
 sync_stuck
