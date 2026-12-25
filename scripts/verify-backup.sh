@@ -4,7 +4,11 @@ set -euo pipefail
 ns="${1:?uso: verify-backup.sh <namespace> <arquivo.dump> [contexto]}"
 file="${2:?uso: verify-backup.sh <namespace> <arquivo.dump> [contexto]}"
 ctx="${3:-k3d-homelab}"
-key="${AGE_IDENTITY_FILE:-}"
+key="${AGE_IDENTITY_FILE-}"
+if [ -n "${AGE_IDENTITY_FILE+x}" ] && [ -z "$key" ]; then
+  echo "FALHOU em $ns: AGE_IDENTITY_FILE está vazia; aponte para a chave privada" >&2
+  exit 1
+fi
 if [ -n "$key" ]; then copies="${OFFSITE_DIR:?defina OFFSITE_DIR com a pasta das cópias cifradas}/$ns"; fi
 
 work=$(mktemp -d)

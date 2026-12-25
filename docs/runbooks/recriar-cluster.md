@@ -107,7 +107,7 @@ for ns in tasks-dev tasks-prod; do
 done
 ```
 
-Cada namespace precisa de uma linha `ok <NS>: <N> tarefas`, com a contagem que você espera; 0 é válido num banco vazio. Com chave errada, cópia ausente ou corrompida, API do cluster fora ou qualquer diferença, o script sai com `FALHOU em <NS>` e apaga o `$work/<NS>.dump`. Um arquivo que ficou ali passou na prova.
+Cada namespace precisa de uma linha `ok <NS>: <N> tarefas`, com a contagem que você espera; 0 é válido num banco vazio. Com chave errada, cópia ausente ou corrompida, API do cluster fora ou qualquer diferença, o script sai com `FALHOU em <NS>` e apaga o `$work/<NS>.dump`. Um arquivo que ficou ali passou na prova. Não repita este passo depois do passo 5: a comparação seria com o banco novo, e o script apagaria o arquivo já provado.
 
 São esses arquivos que o passo 7 restaura. Não escolha de novo "o mais recente" da pasta depois de recriar: o `bootstrap.sh` faz backups do banco novo, e o dump mais recente passa a ser o de um banco sem os seus dados.
 

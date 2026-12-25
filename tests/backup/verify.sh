@@ -89,6 +89,8 @@ for rows in 0 3; do
   refuses "$rows tarefas, chave errada com o dump de antes no lugar" AGE_IDENTITY_FILE="$work/wrong-key"
   verdict "$rows tarefas, chave errada: o dump de antes não fica" 0 "$(dump_left)"
   refuses "$rows tarefas, sem dump"
+  verify AGE_IDENTITY_FILE="$work/key"
+  refuses "$rows tarefas, variável da chave vazia com o dump de antes no lugar" AGE_IDENTITY_FILE=
   refuses "$rows tarefas, API do cluster fora" AGE_IDENTITY_FILE="$work/key" STUB_API_DOWN=1
   verdict "$rows tarefas, API fora: o dump sem prova não fica" 0 "$(dump_left)"
 
