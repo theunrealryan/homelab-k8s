@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage="uso: [SYSID=<identificador>] pitr-restore.sh <namespace> <instante com fuso, como o now() do banco | latest> [contexto]"
+usage="uso: [SYSID=<identificador>] [ALLOW_GAP=1] pitr-restore.sh <namespace> <instante com fuso, como o now() do banco | latest> [contexto]"
 ns="${1:?$usage}"
 instant="${2:?$usage}"
 ctx="${3:-k3d-homelab}"
@@ -11,6 +11,14 @@ if [ "$instant" != latest ] && ! [[ $instant =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}[\ T]
   echo "instante inválido: '$instant'. Use o formato do now() do banco, com fuso, por exemplo '2026-12-21 22:30:00.123456+00', ou latest" >&2
   exit 2
 fi
+
+if [ -n "${DUMP:-}" ] && [ -e "$DUMP" ]; then
+  echo "$DUMP já existe e pode ser de outra recuperação; escolha outro nome" >&2
+  exit 1
+fi
+
+allow_gap=0
+[ "${ALLOW_GAP:-}" != 1 ] || allow_gap=1
 
 k() {
   local sub="$1"
@@ -48,6 +56,7 @@ image=$(k get statefulset postgres -o jsonpath='{.spec.template.spec.containers[
 scripts=$(k get statefulset postgres -o jsonpath='{.spec.template.spec.volumes[?(@.name=="wal-scripts")].configMap.name}')
 
 cleanup() {
+  [ -z "${DUMP:-}" ] || rm -f "$DUMP.partial"
   if [ "${KEEP:-}" = 1 ]; then
     echo "pod $pod mantido; apague com: kubectl delete pod $pod -n $ns --context $ctx" >&2
   else
@@ -86,6 +95,8 @@ spec:
           value: "$target"
         - name: TARGET_EPOCH
           value: "$epoch"
+        - name: ALLOW_GAP
+          value: "$allow_gap"
         - name: PGHOST
           value: /tmp
         - name: PGUSER
@@ -158,9 +169,12 @@ count=$(k exec "$pod" -- psql -XAtq -c 'select count(*) from tasks')
 echo "base: $(k exec "$pod" -- sh -c 'cat /tmp/base')" >&2
 echo "recuperado até o último commit em: $(k exec "$pod" -- sh -c 'cat /tmp/replayed')" >&2
 echo "recuperação em ${elapsed} s" >&2
+k exec "$pod" -- sh -c 'cat /tmp/gap 2>/dev/null || true' >&2
 echo "tarefas em $instant (arquivo $sysid): $count" >&2
 if [ -n "${DUMP:-}" ]; then
-  k exec "$pod" -- pg_dump -Fc >"$DUMP"
+  k exec "$pod" -- pg_dump -Fc >"$DUMP.partial"
+  test -s "$DUMP.partial"
+  mv "$DUMP.partial" "$DUMP"
   echo "dump do banco recuperado em $DUMP" >&2
 fi
 echo "$count"
