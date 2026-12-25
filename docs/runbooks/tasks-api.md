@@ -173,7 +173,7 @@ kubectl logs deploy/traefik -n kube-system --context k3d-homelab --tail=50
 kubectl get podmonitor traefik -n monitoring --context k3d-homelab
 ```
 
-Depois de mudar o `HelmChartConfig` em `infra/terraform/traefik.tf`, o K3s reinstala o Traefik; espere o pod novo ficar pronto.
+Depois de mudar o `HelmChartConfig` em `infra/terraform/traefik.tf`, o K3s reinstala o Traefik; espere o pod novo ficar pronto. Em 6 trocas do modo de RBAC no CI ([run 51861221610](https://github.com/theunrealryan/homelab-k8s/actions/runs/51861221610)), o pod novo ficou pronto em 12 a 31 s, e a entrada passou de 0 a 11 s sem responder. Depois, `bash tests/ingress/routes.sh` confere as rotas e o status dos Ingress.
 
 ## Rotação da senha do tasks_app
 
