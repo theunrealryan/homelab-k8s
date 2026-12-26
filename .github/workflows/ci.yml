@@ -118,25 +118,26 @@ jobs:
             echo "enable-oci11 must stay \"false\": with it on, policy-controller v0.15.1 accepts an unsigned in-toto referrer as an attestation" >&2
             exit 1
           fi
-      - name: Changing the image-policies chart bumps its version
+      - name: Changing a local chart bumps its version
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          chart=infra/terraform/charts/image-policies
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          changed=$(git diff --name-only "$BASE_SHA" HEAD -- "$chart")
-          echo "$changed"
-          if printf '%s\n' "$changed" | grep -vx '' | grep -qvx "$chart/Chart.yaml"; then
-            old=$(git show "$BASE_SHA:$chart/Chart.yaml" | sed -n 's/^version: *//p')
-            new=$(sed -n 's/^version: *//p' "$chart/Chart.yaml")
-            echo "chart version: $old -> $new"
-            test -n "$new"
-            if [ "$old" = "$new" ]; then
-              echo "The Helm provider only applies a local chart change when Chart.yaml version goes up" >&2
-              exit 1
+          for chart in infra/terraform/charts/*; do
+            changed=$(git diff --name-only "$BASE_SHA" HEAD -- "$chart")
+            echo "$changed"
+            if printf '%s\n' "$changed" | grep -vx '' | grep -qvx "$chart/Chart.yaml"; then
+              old=$(git show "$BASE_SHA:$chart/Chart.yaml" | sed -n 's/^version: *//p')
+              new=$(sed -n 's/^version: *//p' "$chart/Chart.yaml")
+              echo "$chart version: $old -> $new"
+              test -n "$new"
+              if [ "$old" = "$new" ]; then
+                echo "The Helm provider only applies a local chart change when Chart.yaml version goes up" >&2
+                exit 1
+              fi
             fi
-          fi
+          done
       - name: kubeadm scripts pin the same ServiceMonitor CRD as the e2e job and one busybox digest
         run: |
           set -o pipefail
