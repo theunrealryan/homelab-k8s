@@ -431,7 +431,9 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     DatabaseUnavailable:
-      description: Postgres inalcançável
+      description: >-
+        Postgres inalcançável. Uma escrita pode ter sido gravada antes de a
+        conexão cair: leia a tarefa ou a lista antes de repetir
       headers:
         X-Content-Type-Options:
           $ref: "#/components/headers/XContentTypeOptions"
