@@ -409,6 +409,7 @@ jobs:
       - name: Create cluster
         run: k3d cluster create --config cluster/k3d.yaml
       - name: Build and import image
+        timeout-minutes: 5
         run: |
           docker build -t tasks-api:dev app
           k3d image import tasks-api:dev -c homelab
