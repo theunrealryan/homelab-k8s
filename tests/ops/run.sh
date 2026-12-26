@@ -50,6 +50,7 @@ patch_app() {
     rm "$STUB/result"
   fi
 }
+if [[ " $* " != *" --context ctx "* ]]; then echo "simulado: chamada sem --context ctx: kubectl $*" >&2; exit 1; fi
 case "$*" in
   "get nodes "*'READY:.status.conditions[?(@.type=="Ready")].status'*) reply nodes ;;
   "get pods "*'READY:.status.conditions[?(@.type=="Ready")].status'*) reply pods ;;
@@ -398,7 +399,16 @@ manifest-backup|s/:18@/:17@/|esperava uma única referência de imagem do Postgr
 volumes|/data-postgres-0/d|PVCs com PV no tasks-prod: [postgres-backups ]
 volumes|/data-postgres-0/s/Bound/Released/|fora de Bound: pv-data
 claims|/data-postgres-0/s/$/2026-01-02T09:00:00Z/|marcados para remoção: data-postgres-0 (desde 2026-01-02T09:00:00Z)
+mode|s/enforce/outro/|está com mode: outro
+label|s/true/false/|sem o label policy.sigstore.dev/include=true
 EOF
+
+for missing in globs mode label labels volumes claims; do
+  prod_admits
+  rm "$state/$missing"
+  preflight
+  verdict "preflight sem resposta do cluster para $missing recusa" "1 1" "$rc $(says 'não consegui l')"
+done
 
 prod_admits
 sed -i 's/@.*//' "$state/manifest" "$state/manifest-backup"
