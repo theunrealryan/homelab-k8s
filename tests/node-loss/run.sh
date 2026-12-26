@@ -13,6 +13,8 @@ warmup=20
 settle=30
 down_limit=540
 back_limit=600
+detection=40
+api_error_percent=25
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 drill="$repo/tests/node-loss/drill.py"
 work=$(mktemp -d)
@@ -205,6 +207,7 @@ lose() {
   stop_background
 
   python3 "$drill" report "$name" "$victim" "$killed" "$returned" "$log.traffic" "$log.timeline" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  if [ "$name" = api ]; then python3 "$drill" ceiling "$log.traffic" "$killed" "$detection" "$api_error_percent" || failed=1; fi
   python3 "$drill" verify "$host" "$work/ca.crt" "${logs[@]}" || failed=1
 }
 
