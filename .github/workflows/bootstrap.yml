@@ -44,7 +44,7 @@ jobs:
             push) files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename') || files= ;;
             *) files= ;;
           esac
-          if [ -z "$files" ] || printf '%s\n' "$files" | grep -qE '^(\.github/workflows/bootstrap\.yml|scripts/|tests/controls/|tests/evidence/|tests/signals/|tests/rotation/|tests/pitr/|tests/reboot/|tests/rollback/|cluster/k3d\.yaml|infra/terraform/|k8s/)'; then
+          if [ -z "$files" ] || printf '%s\n' "$files" | grep -qE '^(\.github/workflows/bootstrap\.yml|scripts/|tests/controls/|tests/audit/|tests/evidence/|tests/signals/|tests/rotation/|tests/pitr/|tests/reboot/|tests/rollback/|cluster/(k3d|audit-policy)\.yaml|infra/terraform/|k8s/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -77,6 +77,8 @@ jobs:
         run: bash tests/evidence/summary.sh "Ambiente sobe de um runner vazio" bash scripts/bootstrap.sh
       - name: Network policies and prod image admission block on the live cluster
         run: bash tests/evidence/summary.sh "Bloqueios de rede, de imagem e de leitura de Secrets" bash tests/controls/run.sh
+      - name: Secret reads and pod exec reach the API audit log and nothing else does
+        run: bash tests/evidence/summary.sh "Leitura de Secret e exec no audit log da API" bash tests/audit/run.sh
       - name: Without internet the webhook starts, prod status moves and no image gets in
         run: bash tests/evidence/summary.sh "Sem internet, o webhook sobe e o prod não admite pod novo" bash tests/controls/offline.sh
       - name: Rules and dashboards only select series that exist in the live Prometheus and Loki

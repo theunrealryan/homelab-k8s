@@ -156,9 +156,10 @@ WAIT_MINUTES=0 bash scripts/offsite-backup.sh
 MSYS_NO_PATHCONV=1 schtasks /Change /TN homelab-offsite-backup /ENABLE
 bash scripts/prod-preflight.sh origin/main "$ctx" data-postgres-0,postgres-backups
 bash scripts/post-reboot.sh
+docker exec k3d-homelab-server-0 sh -c 'ls -l /var/lib/rancher/k3s/server/logs/audit.log'
 ```
 
-O `post-reboot.sh` pode sair com 2 enquanto algo ainda sobe; espere e rode de novo até sair com 0.
+O `post-reboot.sh` pode sair com 2 enquanto algo ainda sobe; espere e rode de novo até sair com 0. O último comando mostra só o tamanho e a hora do [audit log da API](../seguranca.md#audit-log-da-api): o tamanho tem que ser maior que zero e a hora, em UTC, dos últimos minutos.
 
 As senhas novas do Grafana e do Argo CD saem com os comandos que o Terraform imprime:
 

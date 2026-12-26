@@ -18,15 +18,37 @@ ports:
   - port: 127.0.0.1:8443:443
     nodeFilters:
       - loadbalancer
+files:
+  - description: Kubernetes API audit policy
+    source: audit-policy.yaml
+    destination: /etc/rancher/k3s/audit-policy.yaml
+    nodeFilters:
+      - server:*
 options:
   k3d:
     wait: true
+    timeout: 5m
     loadbalancer:
       configOverrides:
         - settings.workerConnections=8192
   k3s:
     extraArgs:
       - arg: --secrets-encryption
+        nodeFilters:
+          - server:*
+      - arg: --kube-apiserver-arg=audit-policy-file=/etc/rancher/k3s/audit-policy.yaml
+        nodeFilters:
+          - server:*
+      - arg: --kube-apiserver-arg=audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log
+        nodeFilters:
+          - server:*
+      - arg: --kube-apiserver-arg=audit-log-maxage=30
+        nodeFilters:
+          - server:*
+      - arg: --kube-apiserver-arg=audit-log-maxbackup=10
+        nodeFilters:
+          - server:*
+      - arg: --kube-apiserver-arg=audit-log-maxsize=100
         nodeFilters:
           - server:*
   kubeconfig:
