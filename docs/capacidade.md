@@ -2,7 +2,10 @@
 
 [Voltar ao README](../README.md)
 
-A plataforma pesa muito mais que a aplicação: ficou com 91% da memória em uso nas 72 horas medidas. O total, 2.650 MiB na mediana e 138m de CPU na média, ocupa uma fração pequena de um nó de 8 vCPUs e 15.994 MiB. O Argo CD e o cert-manager não tinham request de memória e agora [declaram 464 MiB](#requests-de-memória-do-argo-cd-e-do-cert-manager), e o Prometheus e o `alert-sink`, que passavam do que pediam, [pedem 272 MiB a mais](#requests-de-memória-do-prometheus-e-do-alert-sink). O [modelo de custo](#modelo-de-custo) converte esses números em nós, disco e rateio por namespace, com o preço informado por quem lê. No notebook o que se paga é a energia; numa nuvem, só os nós e o disco ficariam de 347 a 4.397 unidades monetárias por mês com os preços de exemplo, e control plane, balanceador e tráfego entram por fora.
+- A plataforma pesa muito mais que a aplicação: ficou com 91% da memória em uso nas 72 horas medidas.
+- O total, 2.650 MiB na mediana e 138m de CPU na média, ocupa uma fração pequena de um nó de 8 vCPUs e 15.994 MiB.
+- Nove containers sem request de memória, ou acima dele, tiveram o [valor ajustado](#requests-ajustados-por-esta-medição), e o total declarado foi de 2.846 para 3.582 MiB.
+- No notebook o que se paga é a energia. Numa nuvem, só os nós e o disco ficariam de 347 a 4.397 unidades monetárias por mês [com os preços de exemplo](#modelo-de-custo); control plane, balanceador e tráfego entram por fora.
 
 ## Condições e janela
 
@@ -84,20 +87,20 @@ As somas também incluem, nos instantes em que existiram, os initContainers `mig
 
 ## Versão atual do Argo CD, do cert-manager e do Alloy
 
-Os pods trocados em 25/12 têm menos tempo de medição. A tabela separa a versão atual, do início do pod até o fim da janela, da janela inteira (mediana / p95 / máximo, em MiB).
+Os pods trocados em 25/12, por volta das 00:47 UTC, têm menos tempo de medição e usam menos memória que na janela inteira:
 
-| Container | Em medição desde (UTC) | Versão atual | Janela inteira | CPU máx atual |
-| --- | --- | --- | --- | --- |
-| argocd / application-controller | 25/12 00:48 | 96 / 106 / 139 | 140 / 148 / 190 | 36 |
-| argocd / repo-server | 25/12 00:48 | 35 / 37 / 40 | 72 / 75 / 86 | 6 |
-| argocd / server | 25/12 00:48 | 32 / 33 / 53 | 52 / 53 / 70 | 4 |
-| argocd / redis | 25/12 07:29 | 6 / 6 / 6 | 9 / 11 / 12 | 2 |
-| cert-manager / cainjector | 25/12 00:47 | 44 / 45 / 46 | 52 / 53 / 54 | 9 |
-| cert-manager / controller | 25/12 00:47 | 26 / 27 / 27 | 38 / 40 / 43 | 3 |
-| cert-manager / webhook | 25/12 00:47 | 15 / 17 / 18 | 25 / 27 / 28 | 1 |
-| monitoring / alloy | 25/12 00:47 | 63 / 65 / 79 | 87 / 95 / 98 | 16 |
+| Container | Mediana / p95 / máximo da versão atual (MiB) | Na janela inteira |
+| --- | --- | --- |
+| argocd / application-controller | 96 / 106 / 139 | 140 / 148 / 190 |
+| argocd / repo-server | 35 / 37 / 40 | 72 / 75 / 86 |
+| argocd / server | 32 / 33 / 53 | 52 / 53 / 70 |
+| argocd / redis (desde 25/12 07:29) | 6 / 6 / 6 | 9 / 11 / 12 |
+| cert-manager / cainjector | 44 / 45 / 46 | 52 / 53 / 54 |
+| cert-manager / controller | 26 / 27 / 27 | 38 / 40 / 43 |
+| cert-manager / webhook | 15 / 17 / 18 | 25 / 27 / 28 |
+| monitoring / alloy | 63 / 65 / 79 | 87 / 95 / 98 |
 
-No cert-manager, o RSS mediano é o mesmo antes e depois da troca (controller 25, cainjector 43 e webhook 14 MiB), e a diferença está no cache de páginas que os pods antigos, no ar desde 14/12, tinham acumulado. A janela inteira é a referência mais segura para dimensionar um request.
+No cert-manager, o RSS mediano é o mesmo antes e depois da troca, e a diferença está no cache de páginas que os pods antigos, no ar desde 14/12, tinham acumulado. A janela inteira é a referência mais segura para dimensionar um request.
 
 ## Conferência por outro caminho
 
@@ -160,7 +163,7 @@ q "quantile_over_time(0.5, (sum($(w "$MEM") unless on (namespace,workload,contai
 - O cAdvisor publica também o cgroup do pod e o container `POD`. Sem `container!=''` e `container!='POD'`, a mediana do `monitoring` vai de 1.626 para 3.257 MiB.
 - O `agent-1` voltou com outro IP depois do religamento, e as séries dele se dividem em duas instâncias. O `max by (namespace,pod,container)` junta as duas.
 - Working set inclui o cache de páginas ativo. A soma das medianas é 2.650 MiB de working set e 1.999 MiB de RSS, com as maiores razões nos Postgres (34 contra 8 MiB no prod).
-- Medianas e percentis de grupos não somam exatamente o total: plataforma e aplicação dão 2.657 MiB, e o total é 2.650.
+- Medianas e percentis de grupos não somam exatamente o total.
 - A média de CPU considera só o tempo com o cluster ligado.
 - API server, kubelet e os outros processos do K3s não são pods e ficam fora destas tabelas. A memória dos containers do k3d está em [Medições](medicoes.md#consumo-medido).
 
@@ -174,36 +177,29 @@ q "quantile_over_time(0.5, (sum($(w "$MEM") unless on (namespace,workload,contai
 | policy-controller e `config-reloader` do Alloy | Padrão dos charts |
 | CoreDNS e metrics-server | Padrão do K3s |
 | Grafana e sidecars, operator do Prometheus, kube-state-metrics e Alloy | Uso típico em 3 dias, medido em 22/12/2026 ([Recursos dos pods](observabilidade.md#recursos-dos-pods)) |
-| Memória do Argo CD, do cert-manager, do Prometheus e do `alert-sink` | p95 desta janela, nas duas seções abaixo |
+| Memória do Argo CD, do cert-manager, do Prometheus e do `alert-sink` | p95 desta janela, na seção abaixo |
 
-Contra o uso desta janela, o request de memória da API do prod é 2,5 vezes a mediana, e os do Postgres, de 3 a 4 vezes. O do Prometheus ficava abaixo: pedia 512 MiB e usava 702.
+Contra o uso desta janela, o request de memória da API do prod é 2,5 vezes a mediana, e os do Postgres, de 3 a 4 vezes.
 
-## Requests de memória do Argo CD e do cert-manager
+## Requests ajustados por esta medição
 
-Durante a medição acima, estes 7 containers não tinham request. O request declarado nos values de cada chart é o p95 da janela inteira, que cobre também os pods antigos, arredondado para cima em múltiplos de 16 MiB.
+Durante a medição, os 7 containers do Argo CD e do cert-manager não tinham request, e o Prometheus e o `alert-sink` passavam do próprio. O valor novo é o p95 da janela inteira, que cobre também os pods antigos, arredondado para cima em múltiplos de 16 MiB.
 
-| Container | p95 medido (MiB) | Máximo medido (MiB) | Request |
-| --- | --- | --- | --- |
-| argocd / application-controller | 148 | 190 | 160Mi |
-| argocd / repo-server | 75 | 86 | 80Mi |
-| argocd / server | 53 | 70 | 64Mi |
-| argocd / redis | 11 | 12 | 16Mi |
-| cert-manager / cainjector | 53 | 54 | 64Mi |
-| cert-manager / controller | 40 | 43 | 48Mi |
-| cert-manager / webhook | 27 | 28 | 32Mi |
+| Container | Request antigo | p95 medido (MiB) | Máximo medido (MiB) | Request |
+| --- | --- | --- | --- | --- |
+| argocd / application-controller | - | 148 | 190 | 160Mi |
+| argocd / repo-server | - | 75 | 86 | 80Mi |
+| argocd / server | - | 53 | 70 | 64Mi |
+| argocd / redis | - | 11 | 12 | 16Mi |
+| cert-manager / cainjector | - | 53 | 54 | 64Mi |
+| cert-manager / controller | - | 40 | 43 | 48Mi |
+| cert-manager / webhook | - | 27 | 28 | 32Mi |
+| monitoring / prometheus | 512Mi | 753 | 816 | 768Mi |
+| monitoring / alert-sink | 16Mi | 22 | 22 | 32Mi |
 
-Os sete somam 464 MiB, e com eles o total declarado passa de 2.846 para 3.310 MiB. Não há limite de memória nem request de CPU nesses containers. No chart do Argo CD, o initContainer `copyutil` do repo-server herda o mesmo bloco; como o valor é igual ao do container principal, o que o scheduler reserva para o pod continua sendo 80 MiB.
-
-## Requests de memória do Prometheus e do alert-sink
-
-Os dois passavam do próprio request na medição. O valor novo segue a mesma regra, p95 arredondado para cima em múltiplos de 16 MiB:
-
-| Container | Request antigo | p95 medido (MiB) | Máximo medido (MiB) | Request | Limite |
-| --- | --- | --- | --- | --- | --- |
-| monitoring / prometheus | 512Mi | 753 | 816 | 768Mi | 1536Mi |
-| monitoring / alert-sink | 16Mi | 22 | 22 | 32Mi | 64Mi |
-
-O total declarado passa de 3.310 para 3.582 MiB. O volume do Prometheus é `local-path` e prende o pod ao nó onde foi criado; esse nó tem 15.994 MiB alocáveis, e a soma dos três nós cabe em um só.
+- Os sete primeiros somam 464 MiB e seguem sem limite de memória e sem request de CPU. Os dois últimos somam 272 MiB a mais, e os limites deles, 1536Mi e 64Mi, não mudaram.
+- No chart do Argo CD, o initContainer `copyutil` do repo-server herda o mesmo bloco; como o valor é igual ao do container principal, o que o scheduler reserva para o pod continua sendo 80 MiB.
+- O volume do Prometheus é `local-path` e prende o pod ao nó onde foi criado. Esse nó tem 15.994 MiB alocáveis, e a soma dos três nós cabe em um só.
 
 ## Modelo de custo
 
@@ -234,18 +230,19 @@ Os preços são exemplos, numa unidade monetária genérica (u.m.), e o leitor t
 | 2 vCPUs, 4 GiB | 1,5 | 1 (0,87; 0,64) | 1.112 | 347 |
 | 8 vCPUs, 15.994 MiB (o deste cluster) | 6,0 | 1 (0,22; 0,16) | 4.397 | 1.337 |
 
-A primeira linha, a 24 horas por dia, refeita à mão:
+A primeira linha, a 24 horas por dia: `teto(máx(3.582 ÷ 2.048; 1.285 ÷ 2.000)) = 2` nós, e `2 × 1,0 × 730 + 17 × 1,0 = 1.477` u.m.
 
-```text
-nós   = teto(máx(3.582 ÷ 2.048; 1.285 ÷ 2.000)) = teto(máx(1,75; 0,64)) = 2
-custo = 2 × 1,0 × 730 + 17 × 1,0 = 1.460 + 17 = 1.477 u.m.
-```
+O que a tabela não cobre:
 
-Os nós pequenos são os casos apertados, porque a tabela usa o tamanho nominal como alocável. No de 2 GiB, um alocável abaixo de 1.791 MiB leva a 3 nós. No de 4 GiB, os requests ocupam 87% dele, e com um alocável abaixo de 3.582 MiB a conta passa a 2 nós. A conta é só de capacidade, e um nó sozinho não dá redundância. O control plane do K3s não é pod e não entra nos requests, então um cluster autogerenciado precisa de memória além desta conta. Aqui, em 20/12, os containers do k3d somavam 5,2 GiB e os pods 2.761 MiB: cerca de 2,5 GiB eram do próprio K3s e do cache de páginas ([Consumo medido](medicoes.md#consumo-medido)).
+- Ela usa o tamanho nominal como alocável, e os nós pequenos são os casos apertados. No de 2 GiB, um alocável abaixo de 1.791 MiB leva a 3 nós. No de 4 GiB, os requests ocupam 87% dele, e com um alocável abaixo de 3.582 MiB a conta passa a 2 nós.
+- A conta é só de capacidade, e um nó sozinho não dá redundância.
+- O control plane do K3s não é pod e não entra nos requests, então um cluster autogerenciado precisa de memória além desta conta. Aqui, em 20/12, cerca de 2,5 GiB dos containers do k3d eram do próprio K3s e do cache de páginas ([Consumo medido](medicoes.md#consumo-medido)).
 
 ### Rateio por namespace
 
-Cada container entra com o maior entre o request e o uso p95 por réplica, vezes o número de réplicas, já com os 9 requests novos. A coluna de custo usa o cenário de 1.477 u.m.: os 1.460 dos nós são divididos pela parcela de memória, que é o recurso que define o número de nós, e os 17 do disco vão para quem pediu o volume. Assim a capacidade ociosa é rateada na mesma proporção. O total de memória do rateio, 3.787 MiB, passa em 205 MiB dos 3.582 de request, quase tudo de containers que não têm request. Por esse total, o nó de 4 GiB ficaria com 92% do tamanho nominal ocupado. As parcelas estão arredondadas, e a soma delas pode diferir em 1 do total.
+Cada container entra com o maior entre o request e o uso p95 por réplica, vezes o número de réplicas, já com os 9 requests novos. A coluna de custo usa o cenário de 1.477 u.m.: os 1.460 dos nós são divididos pela parcela de memória, que é o recurso que define o número de nós, e os 17 do disco vão para quem pediu o volume. Assim a capacidade ociosa é rateada na mesma proporção.
+
+O total de memória do rateio, 3.787 MiB, passa em 205 MiB dos 3.582 de request, quase tudo de containers que não têm request. Por esse total, o nó de 4 GiB ficaria com 92% do tamanho nominal ocupado. As parcelas estão arredondadas, e a soma delas pode diferir em 1 do total.
 
 | Namespace | Memória (MiB) | Memória (%) | CPU (m) | CPU (%) | Disco (GiB) | Custo no exemplo (u.m.) |
 | --- | --- | --- | --- | --- | --- | --- |
