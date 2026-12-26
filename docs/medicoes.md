@@ -178,7 +178,7 @@ O fim do ensaio mata o nó do Postgres de novo e segue o [runbook](runbooks/back
 
 ### O que o ensaio exige
 
-O ensaio reprova se os pods do nó morto não forem despejados, se o prod não responder com o nó fora nos casos do Traefik e da API, se algo não voltar com o nó, se uma escrita confirmada sumir se o restore não trouxer exatamente o dump, se o `prod-preflight.sh` recusar o prod restaurado ou se, sem o nó, faltar algo que não dependia do disco dele. As durações são só relatadas.
+O ensaio reprova se os pods do nó morto não forem despejados, se o prod não responder com o nó fora nos casos do Traefik e da API, se algo não voltar com o nó, se uma escrita confirmada sumir, se o restore não trouxer exatamente o dump, se o `prod-preflight.sh` recusar o prod restaurado ou se, sem o nó, faltar algo que não dependia do disco dele. As durações são só relatadas.
 
 ## HPA sob carga
 
