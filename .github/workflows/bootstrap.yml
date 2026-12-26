@@ -79,6 +79,8 @@ jobs:
         run: bash tests/evidence/summary.sh "Dumps do prod em outro nó" bash tests/backup/placement.sh
       - name: Network policies, admission, database privileges and Secret access hold on the live cluster
         run: bash tests/evidence/summary.sh "Controles de rede, de admissão, do banco e de leitura de Secrets" bash tests/controls/run.sh
+      - name: An alert accepted by Alertmanager reaches the sink
+        run: bash tests/evidence/summary.sh "Alerta entregue no alert-sink" bash tests/signals/delivery.sh
       - name: Every Ingress and IngressRoute answers and Traefik publishes its address in the Ingress status
         run: bash tests/evidence/summary.sh "Rotas do Ingress e status publicado pelo Traefik" bash tests/ingress/routes.sh
       - name: Without internet the webhook starts, prod status moves and no image gets in
