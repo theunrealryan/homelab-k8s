@@ -166,6 +166,29 @@ run "only_repo_server_and_policy_controller_reach_the_internet" {
   }
 }
 
+run "traefik_leaves_a_dead_node_early_and_keeps_the_k3s_tolerations" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for key in ["node.kubernetes.io/not-ready", "node.kubernetes.io/unreachable"] :
+      anytrue([
+        for t in yamldecode(kubernetes_manifest.traefik_config.manifest.spec.valuesContent).tolerations :
+        t.key == key && t.effect == "NoExecute" && try(t.tolerationSeconds, 300) <= 60
+      ])
+    ])
+    error_message = "Traefik has a single replica: without a short tolerationSeconds it stays on a dead node for the default 300 s and nothing answers."
+  }
+
+  assert {
+    condition = alltrue([
+      for key in ["CriticalAddonsOnly", "node-role.kubernetes.io/control-plane"] :
+      contains([for t in yamldecode(kubernetes_manifest.traefik_config.manifest.spec.valuesContent).tolerations : t.key], key)
+    ])
+    error_message = "Helm replaces lists, so the tolerations that K3s sets for Traefik must be repeated here."
+  }
+}
+
 run "argocd_chart_creates_no_cluster_roles" {
   command = plan
 

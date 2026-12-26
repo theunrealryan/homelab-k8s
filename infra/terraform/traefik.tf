@@ -1,5 +1,14 @@
 locals {
   traefik_routed_namespaces = ["tasks-dev", "tasks-prod", kubernetes_namespace_v1.monitoring.metadata[0].name]
+
+  traefik_k3s_tolerations = [
+    { key = "CriticalAddonsOnly", operator = "Exists" },
+    { key = "node-role.kubernetes.io/control-plane", operator = "Exists", effect = "NoSchedule" },
+  ]
+  traefik_dead_node_tolerations = [
+    for condition in ["not-ready", "unreachable"] :
+    { key = "node.kubernetes.io/${condition}", operator = "Exists", effect = "NoExecute", tolerationSeconds = 30 }
+  ]
 }
 
 resource "kubernetes_cluster_role_v1" "traefik_ingress_classes" {
@@ -59,7 +68,11 @@ resource "kubernetes_manifest" "traefik_config" {
             namespaces = concat(["kube-system"], local.traefik_routed_namespaces)
           }
         }
-        additionalArguments = ["--providers.kubernetesingress.disableClusterScopeResources=false"]
+        additionalArguments = [
+          "--providers.kubernetesingress.disableClusterScopeResources=false",
+          "--serversTransport.forwardingTimeouts.dialTimeout=1s",
+        ]
+        tolerations = concat(local.traefik_k3s_tolerations, local.traefik_dead_node_tolerations)
         metrics = {
           prometheus = {
             addRoutersLabels = true
