@@ -158,6 +158,9 @@ tick() {
       echo "$newest $newest_epoch" >"$state.newest"
     fi
     age=$((now - newest_epoch))
+    if [ "$full" = 1 ] && [ "$age" -lt -300 ]; then
+      log "ERRO base $newest está no futuro: nenhuma base nova até o relógio passar dela"
+    fi
     if [ "$age" -ge "$interval" ]; then
       due=1
     elif [ -e "$state.force" ] && [ "$age" -ge 3600 ]; then

@@ -146,6 +146,15 @@ check "rodada sem base devida nem manutenção não executa nenhum cliente do Po
 out=$(run_tick ARCHIVE_CAPACITY_MB=100 WALCTL_ROUND=10 CALLS="$work/calls-full")
 check "a cada 10 rodadas consulta o banco de novo" 'grep -q psql "$work/calls-full"'
 
+new_root future
+mk_base "$root/111/base" "$(stamp '-10 days')" 1024
+out=$(run_tick ARCHIVE_CAPACITY_MB=100)
+check "base com carimbo no futuro registra ERRO" 'grep -q "ERRO base .* está no futuro" <<<"$out"'
+new_root near-future
+mk_base "$root/111/base" "$(stamp '-200 seconds')" 1024
+out=$(run_tick ARCHIVE_CAPACITY_MB=100)
+check "um salto dentro da margem de 300 s não registra ERRO" '! grep -q ERRO <<<"$out"'
+
 new_root renewed
 mk_base "$root/111/base" "$(stamp '1 hour')" 1024
 echo 222 >"$work/state.sysid"
