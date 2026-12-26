@@ -1,6 +1,6 @@
 # Runbook: backup do Postgres
 
-Alertas do grupo `backups` em `infra/terraform/values/kube-prometheus-stack.yaml`. O CronJob `postgres-backup` roda às 21h (`America/Belem`) no `tasks-dev` e no `tasks-prod` ([ADR 0011](../adr/0011-backup-agendado-com-restore-verificado.md)). A cópia cifrada fora do notebook roda às 21h30, no host, pela tarefa agendada `homelab-offsite-backup` ([ADR 0012](../adr/0012-copia-do-backup-fora-do-cluster-com-age.md)). Troque `<NS>` pelo namespace do alerta. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log ([Roteamento de alertas](../observabilidade.md#roteamento-de-alertas)):
+Alertas do grupo `backups` em `infra/terraform/values/kube-prometheus-stack.yaml`. O CronJob `postgres-backup` roda às 21h (`America/Belem`) no `tasks-dev` e no `tasks-prod` ([ADR 0011](../adr/0011-backup-agendado-com-restore-verificado.md)). A cópia cifrada fora do notebook roda às 21h30, no host, pela tarefa agendada `homelab-offsite-backup` ([ADR 0012](../adr/0012-copia-do-backup-fora-do-cluster-com-age.md)). Troque `<NS>` pelo namespace do alerta. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log, com o link da seção certa em `runbook_url` ([Roteamento de alertas](../observabilidade.md#roteamento-de-alertas)):
 
 ```bash
 kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab --tail=20

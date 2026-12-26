@@ -1,6 +1,6 @@
 # Runbook: plataforma
 
-Alertas dos grupos `pods`, `logging`, `kube-state-metrics`, `admission`, `certificates` e `argocd` em `infra/terraform/values/kube-prometheus-stack.yaml`. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log ([Roteamento de alertas](../observabilidade.md#roteamento-de-alertas)):
+Alertas dos grupos `pods`, `logging`, `kube-state-metrics`, `admission`, `certificates` e `argocd` em `infra/terraform/values/kube-prometheus-stack.yaml`. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log, com o link da seção certa em `runbook_url` ([Roteamento de alertas](../observabilidade.md#roteamento-de-alertas)):
 
 ```bash
 kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab --tail=20
