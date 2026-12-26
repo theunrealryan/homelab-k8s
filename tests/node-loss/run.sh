@@ -76,6 +76,12 @@ place() {
   placed "$ns" "$app" "$@" || fail "$ns/$app não ficou em: $*"
 }
 
+retain_data_volume() {
+  local pv
+  pv=$(kubectl get pvc data-postgres-0 -n tasks-prod --context "$ctx" -o jsonpath='{.spec.volumeName}')
+  kubectl patch pv "$pv" --context "$ctx" -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
+}
+
 move_postgres_off_server() {
   echo "o volume do Postgres do prod nasceu no $server: criando outro num agente"
   kubectl scale statefulset/postgres --replicas=0 -n tasks-prod --context "$ctx"
@@ -85,6 +91,7 @@ move_postgres_off_server() {
   kubectl scale statefulset/postgres --replicas=1 -n tasks-prod --context "$ctx"
   kubectl rollout status statefulset/postgres -n tasks-prod --context "$ctx" --timeout=300s
   kubectl uncordon "$server" --context "$ctx"
+  retain_data_volume
   kubectl rollout restart deployment/tasks-api -n tasks-prod --context "$ctx"
   bash "$repo/scripts/app-role.sh" tasks-prod "$ctx"
   kubectl rollout status deployment/tasks-api -n tasks-prod --context "$ctx" --timeout=300s
@@ -199,6 +206,61 @@ lose() {
   python3 "$drill" verify "$host" "$work/ca.crt" "${logs[@]}" || failed=1
 }
 
+pg() {
+  kubectl exec postgres-0 -c postgres -n tasks-prod --context "$ctx" -- psql -X -U postgres -d tasks -v ON_ERROR_STOP=1 -tAqc "$1"
+}
+
+node_ready() {
+  kubectl get node "$1" --context "$ctx" --request-timeout=5s -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
+}
+
+wait_node() {
+  local start=$SECONDS
+  until [ "$(node_ready "$1" 2>/dev/null)" = "$2" ]; do
+    [ $((SECONDS - start)) -lt 180 ] || fail "$1 não chegou a Ready=$2 em 180 s"
+    sleep 2
+  done
+}
+
+replace_dead_node() {
+  local victim="$1" revision dump kept after start
+  echo "== restore: o $victim morre e não volta; o prod vem do último dump"
+  revision=$(kubectl get application tasks-prod -n argocd --context "$ctx" -o jsonpath='{.status.operationState.syncResult.revision}')
+  dump=$(BACKUP_DIR="$work" bash "$repo/scripts/backup.sh" tasks-prod "$ctx")
+  kept=$(pg "select count(*) from tasks")
+  pg "insert into tasks (title) values ('gravada depois do dump')"
+  docker kill "$victim" >/dev/null
+  start=$SECONDS
+  wait_node "$victim" Unknown
+
+  kubectl scale statefulset postgres --replicas=0 -n tasks-prod --context "$ctx"
+  kubectl delete node "$victim" --context "$ctx"
+  kubectl wait --for=delete pod/postgres-0 -n tasks-prod --context "$ctx" --timeout=180s
+  kubectl delete pvc data-postgres-0 -n tasks-prod --context "$ctx" --timeout=120s
+  kubectl scale statefulset postgres --replicas=1 -n tasks-prod --context "$ctx"
+  kubectl rollout status statefulset/postgres -n tasks-prod --context "$ctx" --timeout=300s
+  CONFIRM=tasks-prod BACKUP_DIR="$work" bash "$repo/scripts/restore.sh" tasks-prod "$dump" "$ctx"
+  bash "$repo/scripts/backup-role.sh" tasks-prod "$ctx"
+  bash "$repo/scripts/smoke.sh" https://127.0.0.1:8443 "$host" "$work/ca.crt"
+  echo "== restore: prod de volta $((SECONDS - start)) s depois de o nó morrer, no $(nodes_of tasks-prod postgres)"
+  retain_data_volume
+  kubectl delete pvc postgres-backups -n tasks-prod --context "$ctx" --timeout=120s
+  bash "$repo/scripts/prod-sync.sh" "$revision" "$ctx"
+
+  after=$(pg "select count(*) from tasks")
+  if [ "$after" != "$kept" ] || [ "$(pg "select count(*) from tasks where title = 'gravada depois do dump'")" != 0 ]; then
+    echo "FALHOU: restore: $after tarefas no banco, esperado as $kept do dump" >&2
+    failed=1
+  else
+    echo "ok: restore: as $kept tarefas do dump voltaram, e a gravada depois dele se perdeu"
+  fi
+
+  docker start "$victim" >/dev/null
+  wait_node "$victim" True
+  [ "$(nodes_of tasks-prod postgres)" != "$victim" ] || fail "o Postgres voltou para o $victim"
+  echo "ok: restore: o $victim, religado depois, entrou de novo no cluster sem mexer no Postgres"
+}
+
 kubectl get secret homelab-ca -n cert-manager --context "$ctx" -o jsonpath='{.data.ca\.crt}' | base64 -d >"$work/ca.crt"
 mapfile -t nodes < <(kubectl get nodes --context "$ctx" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
 [ "${#nodes[@]}" -eq 3 ] || fail "esperado 3 nós, vieram ${#nodes[@]}"
@@ -227,6 +289,8 @@ place kube-system traefik "$server"
 place kube-system coredns "$server" "$other"
 place tasks-prod tasks-api "$server" "$other"
 lose postgres "$database"
+
+replace_dead_node "$database"
 
 [ "$failed" -eq 0 ]
 echo "perda de nó ensaiada em $SECONDS s"
