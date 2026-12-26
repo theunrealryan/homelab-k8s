@@ -15,7 +15,7 @@ O `tasks-prod` tem dois SLOs em 30 dias, medidos no Traefik: disponibilidade de 
 
 As metas não vêm de usuário nem de contrato, porque o prod só recebe tráfego de teste. Foram conferidas contra o que se mediu no próprio cluster:
 
-- Latência: a rodada de 300 req/s por 180 s, a maior carga medida, deixou 0,74% de requisições acima de 300 ms na janela de 1 h, abaixo do orçamento de 1%. As cinco rodadas seguintes não confirmaram essa folga (ver Consequências).
+- Latência: a rodada de 300 req/s por 180 s de 14/12/2026, a maior carga medida até ali, deixou 0,74% de requisições acima de 300 ms na janela de 1 h, abaixo do orçamento de 1%. As cinco rodadas seguintes não confirmaram essa folga (ver Consequências).
 - Disponibilidade: três rodadas de `rollout restart` sob carga com `preStop` tiveram 0 erro em 11.252 requisições; sem o `preStop`, 989 (8,8%). A meta de 99,5% acomoda os rollouts como estão e acusaria a volta de um rollout sem drenagem.
 
 Em tempo, com tráfego constante, o orçamento de 30 dias equivale a 3,6 h de queda total na disponibilidade (0,5% de 720 h) e a 7,2 h de lentidão total na latência (1% de 720 h).
@@ -39,7 +39,7 @@ O Prometheus guarda 3 dias, então o orçamento restante do mês não é calcula
 
 - Queda com o notebook desligado não entra nos SLOs: eles são uma razão entre requisições, e sem cluster não há requisição nem medição. A de 23/12/2026, de 20 h 36 min, está no [postmortem](../postmortems/2026-12-24-boot.md#impacto).
 - O congelamento é uma regra de operação. O `scripts/slo-gate.sh` do passo de promoção a confere, mas o sync do prod é manual ([ADR 0008](0008-argo-cd-so-no-prod-com-sync-manual.md)) e nada no Argo CD impede um sync com alerta disparado.
-- A meta de latência tinha sido conferida contra uma rodada só. Nas cinco rodadas seguintes a 300 req/s (14/12), o p99 do k6 passou de 300 ms em três, e o `BurnSlow` de latência disparou. Daqui em diante, a conferência de uma meta usa a mediana de cinco rodadas ([HPA sob carga](../medicoes.md#cinco-rodadas-com-o-liveness-atual)).
+- A meta de latência tinha sido conferida contra uma rodada só. Nas cinco rodadas seguintes a 300 req/s (14/12), o p99 do k6 passou de 300 ms em três, e o `BurnSlow` de latência disparou. Daqui em diante, a conferência de uma meta usa a mediana de cinco rodadas ([HPA sob carga](../medicoes.md#cinco-rodadas-com-o-liveness-de-1412)).
 - Em 15/12/2026, a regra "Meta violada sem defeito" foi aplicada às rodadas de 300 req/s, e a meta de 300 ms continua. O SLO é uma razão sobre o tráfego de 30 dias; a rodada de 180 s do k6, um degrau de 10 para 300 req/s, é um teste de estresse da elasticidade. Em 14/12, com o HPA começando em 2, a mediana do p99 foi 351 ms, acima da meta; na série seguinte, com 4 réplicas prontas desde o início, foi 234 ms ([comparação das séries](../medicoes.md#cinco-rodadas-com-4-réplicas-desde-o-início)). A meta não foi afrouxada, e o `minReplicas` não subiu até o máximo, o que tiraria o HPA do teste. Em 20/12, de novo com o HPA começando em 2, a mediana foi 49,1 ms ([rodadas de 20/12](../medicoes.md#cinco-rodadas-em-2012-com-a-verificação-de-imagem)). A imagem da API e o estado do host mudaram entre os dias, então a queda não se atribui a uma configuração. A alternativa de escalar por requisições por pod está na [ADR 0004](0004-hpa-por-cpu-sem-limite-de-cpu.md), sem data.
 - A queda simulada de 14/12/2026 (API do prod em zero réplicas a 20 req/s) é o tipo de teste que fica fora do congelamento: ela está registrada em [Medições](../medicoes.md#alertas-de-slo-no-cluster) com horário e resultado.
 

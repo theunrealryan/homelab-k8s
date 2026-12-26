@@ -24,7 +24,7 @@ A janela inclui uma troca de versão do Argo CD (3.6.6 para 3.6.7), do cert-mana
 
 ## Por namespace
 
-Memória em MiB (working set) e CPU em milicores. As colunas de uso são da soma instantânea dos containers do namespace, réplicas incluídas. Os requests são os dos pods em execução no fim da janela.
+Memória em MiB (working set) e CPU em milicores. As colunas de uso são da soma instantânea dos containers do namespace, réplicas incluídas. Os requests são os dos pods em execução no fim da janela, antes do [ajuste que saiu desta medição](#requests-ajustados-por-esta-medição).
 
 No fim da janela, 20 dos 41 containers não tinham request de memória. Na mediana da janela, os sem request usaram 580 MiB, e os com request, 2.105 MiB, 74% do que pediam.
 

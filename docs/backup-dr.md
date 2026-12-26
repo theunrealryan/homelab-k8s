@@ -29,7 +29,7 @@ O caminho de volta numa máquina nova, com os [pré-requisitos](bootstrap.md#pr�
 3. Extrair a CA nova e rodar o smoke nos dois namespaces, como no [passo 8 do runbook de recriação](runbooks/recriar-cluster.md#8-conferir-e-religar).
 4. Gerar a chave pública com `age-keygen -y`, refazer o wrapper local e criar a tarefa agendada ([Cópia fora do cluster](#cópia-fora-do-cluster)).
 
-O ensaio abaixo fez os passos 1 a 3 à mão, no próprio notebook, em 552 s, com as ferramentas, o clone e a chave já no lugar.
+O ensaio abaixo levou 552 s no próprio notebook, com as ferramentas, o clone e a chave já no lugar. Ele fez à mão o que hoje é o `bootstrap.sh` do passo 1, mais os passos 2 e 3.
 
 ## Ensaio de recuperação do zero
 

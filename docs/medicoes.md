@@ -119,13 +119,9 @@ Medido em quatro rodadas ([51859968433](https://github.com/theunrealryan/homelab
 | De uma das 2 réplicas da API | 50% | 55, 47, 51 e 50 s | O nó `NotReady`, que tira o pod do Service |
 | Do Postgres do prod | 100% | 11, 16, 18 e 18 s depois de o nó voltar | Só o nó |
 
-O nó aparece `NotReady` de 45 a 53 s depois de morto. Os pods dele são apagados 300 s mais tarde, o `tolerationSeconds` padrão, e só então o Deployment cria outros.
+O nó aparece `NotReady` de 45 a 53 s depois de morto. Os pods dele são apagados 300 s mais tarde, o `tolerationSeconds` padrão, e só então o Deployment cria outros. O prod volta de 3 a 13 s depois de o Traefik novo ficar `Ready`: sem Traefik, os três nós recusam a conexão, e o load balancer do k3d marca todos como fora e só tenta de novo depois do `fail_timeout` de 10 s.
 
-- **Traefik:** o pod novo ficou `Ready` aos 353, 364, 349 e 359 s. Os 3 a 13 s seguintes são do load balancer do k3d: sem Traefik os três nós recusam a conexão, o nginx marca todos como fora (`no live upstreams`) e só tenta de novo depois do `fail_timeout` de 10 s.
-- **API:** o PDB e o spread não evitam a falha, porque o Traefik continua mandando metade das requisições ao pod morto. Os erros são timeouts de 5 s do cliente. A réplica nova só veio aos 350 a 357 s. Até o nó voltar, de 48 a 55 das cerca de 3.800 requisições de cada rodada passaram de 1 s, porque o load balancer seguiu tentando o nó morto (`upstream timed out`, com `proxy_connect_timeout` de 2 s).
-- **Postgres:** o `postgres-0` fica em `Terminating`, e o StatefulSet não cria outro enquanto o antigo existir. O volume `local-path` também só existe naquele nó. As réplicas da API saem do Service em 14 a 19 s, e a resposta é 503.
-
-Prometheus, Loki, Alertmanager e o Postgres do dev também são StatefulSets e ficaram presos do mesmo jeito quando estavam no nó morto. Sem o Prometheus, nenhum alerta é avaliado.
+O `postgres-0` fica em `Terminating`, e o StatefulSet não cria outro enquanto o antigo existir. Prometheus, Loki, Alertmanager e o Postgres do dev também são StatefulSets e ficaram presos do mesmo jeito quando estavam no nó morto. Sem o Prometheus, nenhum alerta é avaliado.
 
 As 4.932 escritas confirmadas com 201 estavam no banco no fim de cada rodada, e tudo ficou pronto de 15 a 51 s depois de o nó voltar. O `docker kill` mata os processos, mas o cache de página do host continua: isso não prova que a escrita sobrevive a uma perda de energia.
 
@@ -161,7 +157,7 @@ O middleware `tasks-api-retry` (`k8s/base/api-retry.yaml`) faz até 4 tentativas
 | [51903768016](https://github.com/theunrealryan/homelab-k8s/actions/runs/51903768016) | 1.35.12 e 3.8.1 | sim | 27 (6%) | 47 s | 267 |
 | [51897522951](https://github.com/theunrealryan/homelab-k8s/actions/runs/51897522951) | 1.35.5 e 3.6.13 | sim | 30 (6%) | 50 s | 283 |
 
-Quase todas as que ainda falham são 504: tiveram as 4 tentativas no pod morto, porque as requisições simultâneas se alternam entre os pods. As que passaram na segunda tentativa ou depois demoram mais de 1 s, e por isso as lentas aumentam: elas gastam o orçamento de latência em vez do de disponibilidade.
+Quase todas as que ainda falham são 504: tiveram as 4 tentativas no pod morto, porque as requisições simultâneas se alternam entre os pods. As que passaram na segunda tentativa ou depois demoram mais de 1 s, e por isso as lentas aumentam: elas gastam o orçamento de latência em vez do de disponibilidade. As lentas das rodadas sem retry vêm do load balancer do k3d, que segue tentando o nó morto e espera 2 s pela conexão (`proxy_connect_timeout`).
 
 `tests/ingress/retry.sh` repete isso no CI, com um destino morto e um vivo, nas duas versões do Traefik. De 200 `POST` simultâneos, 50 falham com 2 tentativas e 13 com 4, e o teto é 28. Em 10 `POST` seguidos, cada um chegou ao destino uma vez, com o corpo inteiro. No ensaio do run 51899601348, as 1.769 escritas confirmadas estavam no banco uma vez só.
 
@@ -185,7 +181,7 @@ Latência, em séries de cinco rodadas, com os valores na ordem delas:
 
 | Série | p99 no k6 | Mediana do p99 | Acima de 300 ms | Erros no k6 | Iterações descartadas | Réplicas 3 e 4 prontas depois do degrau |
 | --- | --- | --- | --- | --- | --- | --- |
-| [14/12, HPA a partir de 2](#cinco-rodadas-com-o-liveness-atual) | 794 ms, 112 ms, 7,7 s, 351 ms e 62 ms | 351 ms | 3 de 5 | 70, na rodada 3 | 175, 0, 2.552, 53 e 0 | 36 a 91 s |
+| [14/12, HPA a partir de 2](#cinco-rodadas-com-o-liveness-de-1412) | 794 ms, 112 ms, 7,7 s, 351 ms e 62 ms | 351 ms | 3 de 5 | 70, na rodada 3 | 175, 0, 2.552, 53 e 0 | 36 a 91 s |
 | [14/12 a 15/12, 4 réplicas prontas](#cinco-rodadas-com-4-réplicas-desde-o-início) | 615, 234, 115, 247 e 51 ms | 234 ms | 1 de 5 | 0 | 191, 36, 0, 26 e 0 | já estavam prontas |
 | [20/12, HPA a partir de 2](#cinco-rodadas-em-2012-com-a-verificação-de-imagem) | 2,17 s, 49,1, 52,2, 46,6 e 43,2 ms | 49,1 ms | 1 de 5 | 0 | 779, 0, 0, 0 e 0 | 31 a 60 s |
 
@@ -200,7 +196,7 @@ Restart por saturação, em três rodadas por configuração de liveness, ainda 
 
 Na rodada 2 do liveness de 2 s, o kubelet matou pods que só estavam lentos, e a capacidade caiu no pico. A rodada 2 do liveness de 5 s não reiniciou pod, mas ficou fora da meta de latência. Três rodadas mostram que esse restart acontece, sem dizer com que frequência. O p95 medido dentro da aplicação ficou de 7 a 183 ms: o resto da latência passa fora do Flask, no próprio k6, na rede, no Traefik ou na fila do gunicorn. A sonda de hoje é `GET /metrics` ([Liveness na porta de métricas](#liveness-na-porta-de-métricas-em-2112)).
 
-### Cinco rodadas com o liveness atual
+### Cinco rodadas com o liveness de 14/12
 
 Liveness de 5 s e 6 falhas em `GET /health`, a sonda daquele dia, em 14/12/2026, por HTTPS na 8443. Cada rodada começou 30 s depois de o HPA voltar a 2 réplicas prontas, e nenhuma teve restart.
 
@@ -323,23 +319,6 @@ A segunda queda veio depois de 1 h a 20 req/s (71.981 requisições na janela de
 
 Quem disparou foi o par de 6 h: a primeira queda ainda estava na janela de 6 h (razão de 5,6% às 14:55:30), e a de 30 min passou de 3% em 1,5 min. O par de 1 h chegou a 6,8% às 14:58:30, abaixo dos 7,2%, quando a API voltou. Então 4 min 24 s é o tempo para uma segunda queda dentro de 6 h. O k6 contou 108.301 requisições, 5.745 delas fora de 2xx, todas na janela da queda.
 
-### A mesma rodada no k6 e no Prometheus
-
-Uma rodada só do `loadtest/hpa.js` no prod em 14/12/2026, 300 req/s por 180 s: 0 erros e p99 de 299 ms no k6, com 46 iterações descartadas. No Prometheus, a janela de 5 min chegou a 3,15% de requisições acima de 300 ms; a de 1 h, com 54.488 requisições, ficou em 0,74%, dentro do orçamento de 1%. Nenhum alerta de SLO disparou. As [cinco rodadas seguintes](#cinco-rodadas-com-o-liveness-atual) não confirmaram a folga: o p99 variou de 62 ms a 7,7 s, e o alerta lento de latência disparou.
-
-Os 3,15% são o maior valor de uma janela deslizante no servidor, e o p99 do k6 é do cliente e cobre os 180 s. A regra lê o bucket de 300 ms sem interpolar, então a interpolação não entra na diferença. O efeito da janela aparece na rodada 1 de [20/12](#cinco-rodadas-em-2012-com-a-verificação-de-imagem): a janela de 5 min chegou a 19,5% quando só continha o começo da rodada e ficou em 7,56% quando passou a conter a rodada toda. A diferença de 14/12 não foi isolada: as séries daquele dia já saíram da retenção de 3 dias, e não dá para dizer quais requisições compuseram os 3,15%.
-
-### Teste dos seletores
-
-O `tests/signals/run.sh` ([o que ele confere](observabilidade.md#seletores-contra-séries-reais)), em 22/12/2026 (UTC), no `bootstrap` do PR que o adicionou e num Prometheus local:
-
-| Execução | Resultado |
-| --- | --- |
-| Primeira ([run 50939596198](https://github.com/theunrealryan/homelab-k8s/actions/runs/50939596198)) | 50 consultas viraram 81 seletores no Prometheus e 2 no Loki. Falhou depois dos 100 s de espera, só por três séries do kube-state-metrics que ainda não estavam nas exceções; nenhuma regra ou painel estava quebrado |
-| Com as 9 exceções ([run 50940940638](https://github.com/theunrealryan/homelab-k8s/actions/runs/50940940638) e [50942473842](https://github.com/theunrealryan/homelab-k8s/actions/runs/50942473842)) | Passou em 26 s e em 62 s, com o job `from-scratch` em 5 min 47 s e 6 min 42 s |
-| Três quebras de propósito num branch descartável ([run 50941028327](https://github.com/theunrealryan/homelab-k8s/actions/runs/50941028327)): um valor de `service`, um nome de label e um nome de métrica errados | Falhou com seis linhas, cada uma com arquivo, painel ou regra e seletor, como `o matcher deploy="tasks-api" não acha série (nenhuma série tem o label deploy)` |
-| Consulta de série forçada a achar tudo, num Prometheus descartável | As sete exceções de evento registraram `com série`. Só falharam as duas estruturais daquela versão (a do HPA e a da cópia do backup, hoje de evento) e uma exceção de teste sem seletor |
-
 ## Arquivamento de WAL e recuperação no dev
 
 A decisão e os valores escolhidos estão na [ADR 0020](adr/0020-arquivamento-de-wal-e-pitr-no-dev.md), e os passos no [runbook](runbooks/backup.md#recuperar-o-dev-para-um-instante-pitr).
@@ -360,16 +339,7 @@ O `tests/pitr/restart-rpo.sh` sobe a imagem com os `args` do overlay do dev, rei
 
 Medido no Docker, com a imagem do repositório: a base de um banco recém-criado ocupa 47.876 KiB (46,8 MiB, 16 MiB deles de `pg_wal`). 100 mil linhas de `tasks` geraram 19.788.184 bytes de WAL (198 bytes por linha) e 6,06 MB depois do `gzip` (61 bytes por linha, razão de 0,31).
 
-O pico do arquivo, logo antes de a base nova entrar e a mais velha sair, é `2 bases + 2 dias de WAL`:
-
-| Linhas gravadas por dia | WAL comprimido por dia | Pico do arquivo |
-| --- | --- | --- |
-| 1 mil | 22,7 MiB (só os segmentos forçados) | 139 MiB |
-| 100 mil | 28,5 MiB | 151 MiB |
-| 1 milhão | 80,9 MiB | 255 MiB |
-| 10 milhões (116 por segundo, o dia todo) | 604 MiB | 1.302 MiB |
-
-A conta usa a base de 47 MiB, 22,7 MiB de segmentos forçados por dia e 61 bytes por linha. O orçamento de 1.536 MiB (`ARCHIVE_CAPACITY_MB`, 75% do PVC) vale para esse tamanho de banco. As bases crescem com os dados. Num Postgres 18.7 descartável, 1 milhão de linhas com título de até 14 caracteres ocupou 87 MiB (65 da tabela e 22 do índice), e a base física foi a 134 MiB; com título de 60 caracteres, as linhas ocuparam 133 MiB. Pela conta, gravando 1 milhão de linhas curtas por dia, por volta do 7º dia o `walctl.sh` já descarta a base mais velha antes de tirar a nova e registra `ERRO`. O teto físico é maior: um segmento cheio e incompressível a cada minuto seria 22,5 GiB por dia, a partir de 273 KiB/s sustentados, e nenhum PVC de 2 Gi aguenta isso por capacidade.
+O orçamento é de 1.536 MiB (`ARCHIVE_CAPACITY_MB`, 75% do PVC), e o pico, logo antes de a base nova entrar e a mais velha sair, é `2 bases + 2 dias de WAL`. As bases crescem com os dados. Num Postgres 18.7 descartável, 1 milhão de linhas com título de até 14 caracteres ocupou 87 MiB (65 da tabela e 22 do índice), e a base física foi a 134 MiB; com título de 60 caracteres, as linhas ocuparam 133 MiB. Pela conta, gravando 1 milhão de linhas curtas por dia (80,9 MiB de WAL comprimido: 22,7 dos segmentos forçados e 61 bytes por linha), por volta do 7º dia o `walctl.sh` já descarta a base mais velha antes de tirar a nova e registra `ERRO`. O teto físico é maior: um segmento cheio e incompressível a cada minuto seria 22,5 GiB por dia, a partir de 273 KiB/s sustentados, e nenhum PVC de 2 Gi aguenta isso por capacidade.
 
 No Docker, com o orçamento de 1.536 MiB e 3 bases de 47 MiB, o `walctl.sh` manteve as 2 mais novas e apagou os segmentos anteriores ao inicial da mais antiga. Com 2 bases e orçamento de 40 MiB, derrubou o arquivo para 1 base e registrou o `ERRO`. Ele mede o arquivo a cada 10 min, e a folga de 512 MiB até o tamanho do PVC cobre nesse intervalo até 0,85 MiB/s de WAL comprimido.
 
