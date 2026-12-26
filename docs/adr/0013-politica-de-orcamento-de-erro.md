@@ -6,6 +6,26 @@ Data: 2026-12-14
 
 > Atualizada depois: o 499, de cliente que desiste antes da resposta, e o 429 do rate limit passaram a contar como erro de disponibilidade e saíram da razão de latência ([SLOs](../observabilidade.md#slos)). Com isso, um cliente que desiste cedo demais também gasta o orçamento de disponibilidade; a série `code="499"` do `traefik_router_requests_total` separa essa parte dos 5xx. O passo de [promoção](../entrega.md#promover-de-dev-para-prod) passou a rodar `scripts/slo-gate.sh`, que sai com erro se houver queima rápida disparada no prod, a menos que `SLO_GATE_REASON` registre a correção, e mostra a queima lenta sem bloquear, e a volta para a revisão anterior é seguida do PR que reverte a promoção. Sem a coleta do Traefik, ou sem requisição do prod medida por ele, o script também sai com erro, e o `SLO_GATE_REASON` não vale: ele libera a correção de uma queima vista, e sem dado não dá para ver se há queima.
 
+> Atualizada depois (26/12/2026): a [sonda do prod](../observabilidade.md#sonda-do-prod) faz um `GET /ready` a cada 30 s, 2.880 por dia. Com quase nenhuma visita, os dois SLOs passam a medir quase só ela.
+>
+> | Consulta com mínimo de 50 requisições | Sonda na janela | Efeito |
+> | --- | --- | --- |
+> | `...BurnFast`, par de 1 h, e o `slo-gate.sh` | 120 | Mínimo atingido em 25 min. O aviso de pouco tráfego do gate some |
+> | `...BurnFast`, par de 6 h, e o `slo-gate.sh` | 720 | Mínimo atingido em 25 min |
+> | `...BurnSlow`, 1 dia | 2.880 | Mínimo atingido em 25 min |
+>
+> O mínimo deixa de segurar os alertas, e quem segura é o tamanho da amostra: só com a sonda, o par de 1 h pede 9 falhas em 120, e o de 6 h, 22 em 720. O gate sem alerta passa a dizer que o `/ready` respondeu, e não que as outras rotas funcionam. As falhas de quem visita se diluem nos 200 da sonda: com todas as visitas falhando e o `/ready` em 200, abaixo de cerca de 9,3 visitas por hora o par de 1 h não dispara, abaixo de 3,7 o de 6 h também não, e abaixo de 1,8 nem o lento.
+>
+> Numa queda completa, depende de onde o caminho quebra:
+>
+> | O que cai | `TasksApiProbeFailing` | `...AvailabilityBudgetBurnFast` |
+> | --- | --- | --- |
+> | API ou Postgres, com o Traefik respondendo 503 | 2 min depois da primeira sonda com erro | 7 min depois da última resposta boa, só com a sonda de tráfego e as 6 h anteriores sem erro |
+> | Ingress do prod | O mesmo | Não dispara: sem router, o Traefik responde 404 fora da métrica do prod |
+> | Traefik | O mesmo | Não dispara: não há métrica. O `TraefikMetricsDown` dispara aos 5 min |
+>
+> Os tempos da primeira linha e a falta de alerta de SLO na segunda, por 1 h, estão em `tests/prometheus/probe.test.yml`, e as [medições no cluster](../observabilidade.md#sonda-do-prod) deram 148 s sem o Ingress e 126 s sem o Traefik. O alerta da sonda não entra na regra de congelamento desta ADR, e o `slo-gate.sh` não o consulta.
+
 ## Contexto
 
 O `tasks-prod` tem dois SLOs em 30 dias, medidos no Traefik: disponibilidade de 99,5% e 99% das respostas fora de 5xx em até 300 ms. Os alertas de burn rate já existem e foram testados. Faltava dizer o que acontece quando eles disparam.

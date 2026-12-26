@@ -1,0 +1,141 @@
+rule_files:
+  - tasks-api.rules.yml
+
+evaluation_interval: 30s
+
+group_eval_order:
+  - tasks-api-slo
+  - tasks-api-slo-alerts
+  - tasks-api
+
+tests:
+  - name: quatro sondas seguidas sem 200 não alertam
+    interval: 30s
+    input_series:
+      - series: 'probe_success{job="monitoring/prod-probe"}'
+        values: '1x10 0x3 1x10'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: TasksApiProbeFailing
+        exp_alerts: []
+      - eval_time: 7m30s
+        alertname: TasksApiProbeFailing
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: TasksApiProbeFailing
+        exp_alerts: []
+  - name: a quinta sonda seguida sem 200 alerta, e a primeira com 200 resolve
+    interval: 30s
+    input_series:
+      - series: 'probe_success{job="monitoring/prod-probe"}'
+        values: '1x10 0x4 1x10'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: TasksApiProbeFailing
+        exp_alerts: []
+      - eval_time: 7m30s
+        alertname: TasksApiProbeFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: tasks-prod
+            exp_annotations:
+              summary: "Sonda do prod sem 200 no /ready há 2 min, pelo caminho do cliente: ou o tasks-prod parou de responder, ou a sonda parou"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/tasks-api.md#tasksapiprobefailing"
+      - eval_time: 8m
+        alertname: TasksApiProbeFailing
+        exp_alerts: []
+  - name: sem a série da sonda, o alerta dispara do mesmo jeito
+    interval: 30s
+    input_series:
+      - series: 'probe_success{job="monitoring/prod-probe"}'
+        values: '1x10 stale'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: TasksApiProbeFailing
+        exp_alerts: []
+      - eval_time: 7m30s
+        alertname: TasksApiProbeFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: tasks-prod
+            exp_annotations:
+              summary: "Sonda do prod sem 200 no /ready há 2 min, pelo caminho do cliente: ou o tasks-prod parou de responder, ou a sonda parou"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/tasks-api.md#tasksapiprobefailing"
+  - name: sem o Ingress o Traefik não conta a requisição, a sonda alerta e nenhum SLO dispara em 1 h
+    interval: 30s
+    input_series:
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
+        values: '0+1x840 stale'
+      - series: 'up{job="monitoring/traefik"}'
+        values: '1x960'
+      - series: 'probe_success{job="monitoring/prod-probe"}'
+        values: '1x840 0x120'
+    alert_rule_test:
+      - eval_time: 422m30s
+        alertname: TasksApiProbeFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: tasks-prod
+            exp_annotations:
+              summary: "Sonda do prod sem 200 no /ready há 2 min, pelo caminho do cliente: ou o tasks-prod parou de responder, ou a sonda parou"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/tasks-api.md#tasksapiprobefailing"
+      - eval_time: 480m
+        alertname: TasksApiProbeFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: tasks-prod
+            exp_annotations:
+              summary: "Sonda do prod sem 200 no /ready há 2 min, pelo caminho do cliente: ou o tasks-prod parou de responder, ou a sonda parou"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/tasks-api.md#tasksapiprobefailing"
+      - eval_time: 480m
+        alertname: TasksApiAvailabilityBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 480m
+        alertname: TasksApiAvailabilityBudgetBurnSlow
+        exp_alerts: []
+      - eval_time: 480m
+        alertname: TasksApiLatencyBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 480m
+        alertname: TasksApiLatencyBudgetBurnSlow
+        exp_alerts: []
+  - name: com 503 e só a sonda de tráfego, a sonda alerta em 2 min e o orçamento em 7 min
+    interval: 30s
+    input_series:
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="200"}'
+        values: '0+1x840 840x40'
+      - series: 'traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes", code="503"}'
+        values: '_x841 1+1x39'
+      - series: 'probe_success{job="monitoring/prod-probe"}'
+        values: '1x840 0x40'
+    alert_rule_test:
+      - eval_time: 422m
+        alertname: TasksApiProbeFailing
+        exp_alerts: []
+      - eval_time: 422m30s
+        alertname: TasksApiProbeFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: tasks-prod
+            exp_annotations:
+              summary: "Sonda do prod sem 200 no /ready há 2 min, pelo caminho do cliente: ou o tasks-prod parou de responder, ou a sonda parou"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/tasks-api.md#tasksapiprobefailing"
+      - eval_time: 426m30s
+        alertname: TasksApiAvailabilityBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 427m
+        alertname: TasksApiAvailabilityBudgetBurnFast
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: tasks-prod
+              slo: availability
+            exp_annotations:
+              summary: "Orçamento de erro do SLO de disponibilidade de 99,5% queimando rápido em tasks-prod"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/tasks-api.md#tasksapiavailabilitybudgetburnfast"
+              description: "A taxa de respostas 5xx, 499 e 429 no Traefik consome o orçamento de 30 dias 6 a 14,4 vezes mais rápido que o previsto; nesse ritmo o mês acaba em 2 a 5 dias."

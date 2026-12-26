@@ -94,6 +94,17 @@ prometheus:
       podMetricsEndpoints:
         - port: metrics
           interval: 15s
+    - name: prod-probe
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: blackbox-exporter
+      podMetricsEndpoints:
+        - port: http
+          path: /probe
+          interval: 30s
+          params:
+            module: [prod_ready]
+            target: ["https://traefik.kube-system.svc/ready"]
   prometheusSpec:
     retention: 3d
     serviceMonitorSelectorNilUsesHelmValues: false
@@ -507,6 +518,15 @@ additionalPrometheusRulesMap:
             annotations:
               summary: "Prometheus sem coletar o Traefik, a única réplica do ingress: ou o tráfego externo parou, ou os alertas de SLO da API não conseguem disparar"
               runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/tasks-api.md#traefikmetricsdown"
+          - alert: TasksApiProbeFailing
+            expr: absent(probe_success{job="monitoring/prod-probe"} == 1)
+            for: 2m
+            labels:
+              severity: critical
+              namespace: tasks-prod
+            annotations:
+              summary: "Sonda do prod sem 200 no /ready há 2 min, pelo caminho do cliente: ou o tasks-prod parou de responder, ou a sonda parou"
+              runbook_url: "https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/tasks-api.md#tasksapiprobefailing"
           - alert: TasksApiTargetDown
             expr: up{job="tasks-api"} == 0
             for: 2m

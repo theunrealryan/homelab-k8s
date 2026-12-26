@@ -171,6 +171,9 @@ expect_connection aberto 1 "pod no argocd com os labels do controller -> Redis d
 read -r _ redis_ip <<<"$answer"
 expect_connection aberto 1 "pod no argocd com o label do repo-server -> github.com" argocd "$pod-repo-server" github.com 443
 read -r _ github_ip <<<"$answer"
+expect_connection aberto 1 "pod no default com o label da API -> Traefik" default "$pod-api" traefik.kube-system.svc 443
+read -r _ traefik_ip <<<"$answer"
+probe_ip=$(kubectl get pods -n monitoring -l app.kubernetes.io/name=blackbox-exporter --context "$ctx" -o jsonpath='{.items[0].status.podIP}')
 
 echo "== rede: nos mesmos IPs, os outros são bloqueados 3 vezes seguidas"
 expect_connection bloqueado 3 "pod no default com o label da API -> Postgres do tasks-prod" default "$pod-api" "$postgres_ip" 5432 || failed=1
@@ -181,6 +184,8 @@ expect_connection bloqueado 3 "pod no default -> Loki" default "$pod-api" "$loki
 expect_connection bloqueado 3 "pod no default -> Prometheus" default "$pod-api" "$prometheus_ip" 9090 || failed=1
 expect_connection bloqueado 3 "pod no default -> Redis do Argo CD" default "$pod-api" "$redis_ip" 6379 || failed=1
 expect_connection bloqueado 3 "pod no monitoring sem label -> github.com" monitoring "$pod-no-label" "$github_ip" 443 || failed=1
+expect_connection bloqueado 3 "pod no monitoring sem label -> Traefik" monitoring "$pod-no-label" "$traefik_ip" 443 || failed=1
+expect_connection bloqueado 3 "pod no monitoring com o label do Grafana -> sonda do prod" monitoring "$pod-grafana" "$probe_ip" 9115 || failed=1
 
 echo "== rede: depois dos bloqueios, os mesmos IPs ainda respondem a quem pode"
 expect_connection aberto 1 "API do tasks-prod -> Postgres do tasks-prod" tasks-prod deployment/tasks-api "$postgres_ip" 5432 || failed=1
@@ -189,6 +194,7 @@ expect_connection aberto 1 "pod no monitoring com o label do Grafana -> Loki" mo
 expect_connection aberto 1 "pod no monitoring com o label do Grafana -> Prometheus" monitoring "$pod-grafana" "$prometheus_ip" 9090 || failed=1
 expect_connection aberto 1 "pod no argocd com os labels do controller -> Redis do Argo CD" argocd "$pod-controller" "$redis_ip" 6379 || failed=1
 expect_connection aberto 1 "pod no argocd com o label do repo-server -> github.com" argocd "$pod-repo-server" "$github_ip" 443 || failed=1
+expect_connection aberto 1 "pod no default com o label da API -> Traefik" default "$pod-api" "$traefik_ip" 443 || failed=1
 
 echo "== admissão no tasks-prod: o mesmo pod com --dry-run=server, só mudam a imagem e o volume"
 expect_admission admitida "${prod_image##*/}" "$no_attestation" tasks-prod "$prod_image" || failed=1

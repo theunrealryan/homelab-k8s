@@ -147,6 +147,33 @@ kubectl get pods -n <NS> --context k3d-homelab -l app.kubernetes.io/name=tasks-a
 
 Se os pods estão em `CreateContainerError` depois de reiniciar o host, rode `bash scripts/post-reboot.sh`. Se o init container `migrate` falha, o Postgres não está pronto ou a migração quebrou: veja `kubectl logs <POD> -c migrate -n <NS> --context k3d-homelab`. A readiness depende do banco, então uma falha do Postgres tira todas as réplicas do Service ao mesmo tempo.
 
+## TasksApiProbeFailing
+
+Há 2 min o blackbox exporter não recebe 200 do `GET /ready` do `tasks-prod`. Ele entra pelo Service do Traefik, com o host `tasks.localhost` e a CA do projeto verificada. É `critical`: ou o prod parou de responder a qualquer cliente, ou a própria sonda parou. O alerta de SLO não substitui este, porque uma requisição que não chega ao router do prod não conta como erro ([Sonda do prod](../observabilidade.md#sonda-do-prod)).
+
+```bash
+curl -sk -o /dev/null -w '%{http_code}\n' -H 'Host: tasks.localhost' https://127.0.0.1:8443/ready
+kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 '{__name__=~"up|probe_success|probe_http_status_code",job="monitoring/prod-probe"}'
+```
+
+| `curl` | Sonda | O que olhar |
+| --- | --- | --- |
+| 503 | `probe_http_status_code` 503 | A API ou o Postgres: [TasksApiAvailabilityBudgetBurnFast](#tasksapiavailabilitybudgetburnfast), que dispara uns 5 min depois deste |
+| 404 | `probe_http_status_code` 0: sem o Ingress, o Traefik serve o certificado padrão dele e a verificação falha | O Ingress sumiu. `kubectl get ingress,middleware -n tasks-prod --context k3d-homelab` mostra o que falta, e `bash scripts/prod-sync.sh <SHA no ar>` devolve |
+| 404 | `probe_http_status_code` 404 | O Ingress cita um Middleware que não existe, ou a API não tem o `/ready`. Mesmo comando |
+| 000 | `probe_http_status_code` 0 | O Traefik: [TraefikMetricsDown](#traefikmetricsdown) |
+| 200 | `probe_success` 0 | O certificado: `kubectl get certificate -n tasks-prod --context k3d-homelab` e `kubectl get certificate blackbox-exporter-ca -n monitoring --context k3d-homelab`. O `curl` com `-k` não o confere |
+| 200 | Nenhuma série, ou só `up` em 0 | A sonda parou: `kubectl get pods -n monitoring -l app.kubernetes.io/name=blackbox-exporter --context k3d-homelab`. O prod está no ar |
+
+O SHA no ar é a última entrada do histórico do Application ([Volta para a revisão anterior](#volta-para-a-revisão-anterior)). Para ver o motivo de uma sonda que falha:
+
+```bash
+kubectl port-forward deploy/blackbox-exporter -n monitoring --context k3d-homelab 9115:9115
+curl -s 'http://127.0.0.1:9115/probe?module=prod_ready&target=https://traefik.kube-system.svc/ready&debug=true'
+```
+
+O alerta resolve na primeira sonda com 200.
+
 ## TasksApiTargetDown
 
 O Prometheus não consegue coletar `/metrics` de um pod da API. É `warning`: a perda de tráfego aparece nos alertas de SLO, que vêm do Traefik. Confira a NetworkPolicy `tasks-api` (a porta de métricas só aceita o Prometheus) e o ServiceMonitor no namespace:

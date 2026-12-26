@@ -118,6 +118,13 @@ variable "alert_sink_image" {
   default     = "python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534"
 }
 
+variable "blackbox_exporter_image" {
+  description = "Image of the exporter that probes GET /ready of tasks-prod through Traefik, pinned by digest."
+  type        = string
+  # renovate: datasource=docker depName=quay.io/prometheus/blackbox-exporter
+  default = "quay.io/prometheus/blackbox-exporter:v0.30.0-distroless@sha256:8287110e9692cd6feeefe6f56b0a4bfd7f0d60177c5c799d0f4196e5dd4dc58d"
+}
+
 variable "node_cidr" {
   description = "Docker network of the k3d nodes, fixed by subnet in cluster/k3d.yaml. Platform egress reaches the API server, kubelet and node-exporter here."
   type        = string

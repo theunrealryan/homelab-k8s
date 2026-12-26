@@ -61,6 +61,8 @@ proof=(
   -e '^GET /ready '
   -e '^POST /tasks, '
   -e '^ensaio de rotação: '
+  -e '^resposta ao cliente: '
+  -e '^alerta da sonda ensaiado '
   -e '^volta com um sync preso ensaiada '
 )
 
