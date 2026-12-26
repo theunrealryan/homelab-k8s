@@ -83,10 +83,9 @@ answers=$(call -k -o /dev/null -w '%{http_code}\n' --rate 100/s "https://$host:8
 [ "$answers" = "$visits 404" ] || fail "as visitas deviam receber 404: $answers"
 wait_for 90 "$visits visitas contadas como 404 no entrypoint do Traefik" has "sum($unrouted) >= $((unrouted_before + visits))" || fail "o Prometheus não viu as visitas"
 sleep 35
-router_after=$(counter "$router")
-[ "$router_after" -le "$router_before" ] || fail "o router do prod contou as visitas: de $router_before para $router_after"
+lacks "sum($router) > $router_before" || fail "o router do prod contou as visitas: eram $router_before, agora são $(counter "$router")"
 lacks "$slo" || fail "um alerta de SLO reagiu à queda"
-echo "ok: o contador do router do prod não subiu com as visitas ($router_before antes, $router_after depois), e nenhum alerta de SLO disparado ou pendente"
+echo "ok: o contador do router do prod não subiu com as visitas ($router_before antes, $(counter "$router") depois), e nenhum alerta de SLO disparado ou pendente"
 
 echo "== Ingress de volta pelo prod-sync.sh"
 bash "$repo/scripts/prod-sync.sh" "$good" "$ctx"
