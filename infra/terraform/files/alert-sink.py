@@ -32,6 +32,7 @@ class Handler(BaseHTTPRequestHandler):
                             "startsAt": alert.get("startsAt"),
                             "endsAt": alert.get("endsAt"),
                             "summary": annotations.get("summary"),
+                            "description": annotations.get("description"),
                             "runbook_url": annotations.get("runbook_url"),
                         }
                     ),

@@ -19,11 +19,11 @@ done
 [ -n "$port" ] || { cat "$work/forward" >&2; exit 1; }
 
 curl -fsS -o /dev/null --max-time 10 -H 'Content-Type: application/json' "http://127.0.0.1:$port/api/v2/alerts" \
-  -d "[{\"labels\":{\"alertname\":\"$name\",\"severity\":\"warning\",\"namespace\":\"tasks-dev\"},\"annotations\":{\"summary\":\"teste de entrega\"}}]"
+  -d "[{\"labels\":{\"alertname\":\"$name\",\"severity\":\"warning\",\"namespace\":\"tasks-dev\"},\"annotations\":{\"summary\":\"teste de entrega\",\"description\":\"objeto-$name\"}}]"
 start=$(date +%s)
-until grep -qF "$name" <<<"$(kubectl logs deploy/alert-sink -n monitoring --context "$ctx" --since=10m --tail=-1)"; do
+until grep -qF "\"description\": \"objeto-$name\"" <<<"$(kubectl logs deploy/alert-sink -n monitoring --context "$ctx" --since=10m --tail=-1)"; do
   if [ $(($(date +%s) - start)) -ge "$limit" ]; then
-    echo "FALHOU: o Alertmanager aceitou o alerta $name, mas ele não chegou ao alert-sink em $limit s" >&2
+    echo "FALHOU: o Alertmanager aceitou o alerta $name, mas ele não chegou ao alert-sink com a descrição em $limit s" >&2
     kubectl logs alertmanager-kube-prometheus-stack-alertmanager-0 -n monitoring -c alertmanager --context "$ctx" --tail=20 >&2 || true
     exit 1
   fi
