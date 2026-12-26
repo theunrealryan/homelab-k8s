@@ -1,3 +1,5 @@
+from io import BytesIO
+
 import psycopg
 import pytest
 from psycopg_pool import PoolClosed, PoolTimeout
@@ -163,10 +165,32 @@ def test_metrics_are_not_served_on_the_public_port(client):
     assert client.get("/metrics").status_code == 404
 
 
-def test_oversized_body_is_rejected(client):
-    response = client.post("/tasks", data="x" * (17 * 1024), content_type="application/json")
+def chunked_body(size):
+    return {
+        "input_stream": BytesIO(b'{"title": "a"}'.ljust(size)),
+        "environ_overrides": {"wsgi.input_terminated": True, "CONTENT_LENGTH": ""},
+        "content_type": "application/json",
+    }
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"data": "x" * (17 * 1024), "content_type": "application/json"},
+        {"data": "x" * (17 * 1024), "content_type": "text/plain"},
+        chunked_body(16 * 1024 + 1),
+        chunked_body(64 * 1024),
+    ],
+    ids=["json", "other-type", "chunked-one-over", "chunked-far-over"],
+)
+def test_oversized_body_is_rejected(client, body):
+    response = client.post("/tasks", **body)
     assert response.status_code == 413
     assert response.get_json() == {"error": "Corpo da requisição grande demais"}
+
+
+def test_chunked_body_at_the_limit_is_accepted(client):
+    assert client.post("/tasks", **chunked_body(16 * 1024)).status_code == 201
 
 
 def test_list_paginates_with_link_header(client):
