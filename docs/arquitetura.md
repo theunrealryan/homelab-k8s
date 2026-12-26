@@ -105,6 +105,7 @@ flowchart TB
         loki["Loki monolítico<br/>filesystem · retenção 72 h"]
         lokipvc[("PVC 5 Gi")]
         alloy["Grafana Alloy<br/>Deployment, 1 réplica"]
+        probe["blackbox exporter<br/>sonda do prod"]
       end
     end
   end
@@ -125,6 +126,8 @@ flowchart TB
   sm -.->|"descoberta"| prom
   prom -->|"scrape :9100"| svcapi
   prom -->|"PodMonitor :metrics"| traefik
+  prom -->|"PodMonitor /probe a cada 30 s"| probe
+  probe -->|"HEAD /ready, Host: tasks.localhost"| traefik
   prom --> prompvc
   alloy -->|"lê logs dos pods"| kapi
   alloy -->|"push"| loki --> lokipvc
@@ -148,7 +151,7 @@ flowchart TB
 | `argocd` | Argo CD (controller, server, repo-server, redis), AppProjects e o Application `tasks-prod`; Roles do Argo no `tasks-prod` | Terraform (`argocd.tf`) |
 | Secret `postgres` | Senhas dos papéis `tasks` e `postgres`, em campo *write-only* | Terraform (`app-secrets.tf`) |
 | Secret `postgres-api` | Senha do papel `tasks_app`, só com DML, que a API usa; o papel vem do `scripts/app-role.sh` | Terraform (`app-secrets.tf`) |
-| `monitoring` | Prometheus, Grafana, Loki, Alloy, alertas, NetworkPolicies e o dashboard | Terraform (`main.tf`) |
+| `monitoring` | Prometheus, Grafana, Loki, Alloy, alertas, a sonda do prod, NetworkPolicies e o dashboard | Terraform (`main.tf`, `alerting.tf` e `probe.tf`) |
 | `cert-manager` | cert-manager, a CA local e os ClusterIssuers | Terraform (`tls.tf`) |
 | `cosign-system` | policy-controller do Sigstore e as ClusterImagePolicies | Terraform (`policy.tf`) |
 | Fora do cluster | CI no GitHub Actions e a imagem no GHCR | `.github/workflows/ci.yml` |
@@ -168,7 +171,7 @@ flowchart TB
 | Imagem | GHCR, tag pelo SHA do commit, com SBOM e proveniência assinada pelo CI | Rollback aponta para uma versão exata e verificável |
 | Segredos | Senhas do Postgres e do Grafana geradas pelo Terraform como valor efêmero e gravadas em Secrets por campo *write-only*; Secrets cifrados no datastore do K3s | Nenhuma senha no Git nem no state do Terraform ([ADR 0007](adr/0007-senhas-do-postgres-pelo-terraform-write-only.md)) |
 
-O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubernetes` e o `helm` apontados para o contexto `k3d-homelab`. Cuida dos add-ons por Helm, dos Secrets em campo *write-only*, do Argo CD, das NetworkPolicies da plataforma, das políticas de imagem e de poucos objetos soltos, como o `alert-sink` e a `HelmChartConfig` do Traefik. Nenhum `.tf` usa `local-exec` nem provisioner, e não há bloco `backend`: o state é local e fica fora do Git. Helm instala os componentes de terceiros e os charts locais (`homelab-ca` e `image-policies`), e Kustomize cuida da aplicação, porque os overlays de dev e prod dispensam template ([ADR 0001](adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)).
+O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubernetes` e o `helm` apontados para o contexto `k3d-homelab`. Cuida dos add-ons por Helm, dos Secrets em campo *write-only*, do Argo CD, das NetworkPolicies da plataforma, das políticas de imagem e de poucos objetos soltos, como o `alert-sink`, a sonda do prod e a `HelmChartConfig` do Traefik. Nenhum `.tf` usa `local-exec` nem provisioner, e não há bloco `backend`: o state é local e fica fora do Git. Helm instala os componentes de terceiros e os charts locais (`homelab-ca` e `image-policies`), e Kustomize cuida da aplicação, porque os overlays de dev e prod dispensam template ([ADR 0001](adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)).
 
 ## Por que scripts em bash
 
@@ -205,7 +208,7 @@ O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubern
 │  └─ overlays/{dev,prod}   # Namespace, imagem, HPA e PDB (prod), WAL e quota (dev)
 ├─ loadtest/                # Scripts do k6
 ├─ scripts/                 # bootstrap.sh (sobe tudo do zero), smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, pitr-restore.sh, app-role.sh, backup-role.sh, offsite-backup.sh, verify-backup.sh, post-reboot.sh, slo-gate.sh, prod-preflight.sh, prod-sync.sh e k3s-patch.sh
-├─ tests/                   # argocd-health, backup, controls, evidence, ingress, k3s-patch, kubeadm, ops, pitr, postgres, prometheus, reboot, recreate, resilience, rollback, rotation e signals: health check em Lua do Argo CD, scripts de backup e restore, bloqueios de rede, de admissão, do banco e de leitura de Secrets, resumo do from-scratch no GitHub, conexões do load balancer, aviso de patch do K3s, upgrade e perda do etcd no cluster kubeadm, scripts de pós-boot e promoção, recuperação a um instante, privilégios padrão, regras do Prometheus, reinício dos nós em outra ordem, recriação do cluster com os dados, upgrade e queda do banco sob carga, promoção que não fica pronta e volta à revisão anterior, rotação de senha e seletores de regras e dashboards
+├─ tests/                   # argocd-health, backup, controls, evidence, ingress, k3s-patch, kubeadm, ops, pitr, postgres, probe, prometheus, reboot, recreate, resilience, rollback, rotation e signals: health check em Lua do Argo CD, scripts de backup e restore, bloqueios de rede, de admissão, do banco e de leitura de Secrets, resumo do from-scratch no GitHub, conexões do load balancer, aviso de patch do K3s, upgrade e perda do etcd no cluster kubeadm, scripts de pós-boot e promoção, recuperação a um instante, privilégios padrão, sonda do prod sem o Ingress, regras do Prometheus, reinício dos nós em outra ordem, recriação do cluster com os dados, upgrade e queda do banco sob carga, promoção que não fica pronta e volta à revisão anterior, rotação de senha e seletores de regras e dashboards
 └─ .github/                 # CI e Dependabot (Renovate em renovate.json)
 ```
 

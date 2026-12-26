@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # renovate: datasource=docker depName=quay.io/prometheus/prometheus
-image="${PROMETHEUS_IMAGE:-quay.io/prometheus/prometheus:v3.16.0@sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd}"
+image="${PROMETHEUS_IMAGE:-quay.io/prometheus/prometheus:v3.17.0@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438}"
 here=$(cd "$(dirname "$0")" && pwd)
 values="$here/../../infra/terraform/values/kube-prometheus-stack.yaml"
 work=$(mktemp -d)

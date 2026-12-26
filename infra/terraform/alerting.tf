@@ -75,7 +75,7 @@ resource "kubernetes_deployment_v1" "alert_sink" {
           resources {
             requests = {
               cpu    = "5m"
-              memory = "16Mi"
+              memory = "32Mi"
             }
             limits = {
               memory = "64Mi"

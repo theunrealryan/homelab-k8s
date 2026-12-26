@@ -44,7 +44,7 @@ jobs:
             push) files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename') || files= ;;
             *) files= ;;
           esac
-          if [ -z "$files" ] || printf '%s\n' "$files" | grep -qE '^(\.github/workflows/bootstrap\.yml|scripts/|tests/controls/|tests/evidence/|tests/ingress/|tests/signals/|tests/rotation/|tests/pitr/|tests/reboot/|tests/rollback/|tests/backup/placement\.sh|cluster/k3d\.yaml|infra/terraform/|k8s/)'; then
+          if [ -z "$files" ] || printf '%s\n' "$files" | grep -qE '^(\.github/workflows/bootstrap\.yml|scripts/|tests/controls/|tests/evidence/|tests/ingress/|tests/signals/|tests/rotation/|tests/pitr/|tests/probe/|tests/reboot/|tests/rollback/|tests/backup/placement\.sh|cluster/k3d\.yaml|infra/terraform/|k8s/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -85,6 +85,8 @@ jobs:
         run: bash tests/evidence/summary.sh "Sem internet, o webhook sobe e o prod não admite pod novo" bash tests/controls/offline.sh
       - name: Rules and dashboards only select series that exist in the live Prometheus and Loki
         run: bash tests/evidence/summary.sh "Regras e dashboards só selecionam séries que existem" bash tests/signals/run.sh
+      - name: The prod probe alerts when the Ingress is gone and no request reaches the SLO
+        run: bash tests/evidence/summary.sh "Sonda avisa da queda do prod que o SLO não vê" bash tests/probe/run.sh
       - name: Rotate the API role password in dev under load
         run: bash tests/evidence/summary.sh "Troca da senha da API no dev sob carga" bash tests/rotation/run.sh
       - name: Prod goes back to the previous revision with a sync stuck on Postgres

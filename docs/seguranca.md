@@ -49,18 +49,18 @@ Entrada e saída bloqueadas por padrão nos namespaces da aplicação. A API rec
 Em `argocd`, `cert-manager`, `cosign-system` e `monitoring`, a entrada é bloqueada por padrão (`infra/terraform/platform-netpol.tf`). Ficam abertas:
 
 - a porta dos webhooks de admissão (10250 do cert-manager, 8443 do policy-controller, 10250 do Prometheus Operator), que o kube-apiserver chama pela rede do nó;
-- a de métricas do cert-manager e a 9090 do policy-controller, só para o Prometheus; no `monitoring`, o Alloy também só recebe do Prometheus (política `alloy`, de `local.monitoring_policies`);
+- a de métricas do cert-manager e a 9090 do policy-controller, só para o Prometheus; no `monitoring`, o Alloy e a sonda do prod também só recebem do Prometheus (políticas `alloy` e `blackbox-exporter`, de `local.monitoring_policies`);
 - no Argo CD, as políticas do chart entre controller, repo-server e redis, com métricas só a partir do `monitoring`.
 
 O `argocd-server` não recebe de nenhum pod; a UI abre por `port-forward`, que entra pelo kubelet.
 
-A saída também é bloqueada por padrão nesses quatro namespaces. Todo pod fala com o DNS, com o API server (porta 6443 na rede dos nós, fixada pelo `subnet` do `cluster/k3d.yaml`) e com os pods do próprio namespace. Só o `argocd-repo-server` e o webhook do policy-controller saem para a internet, e só pela 443; a regra é por IP, então vale para qualquer endereço público nessa porta, e exclui as faixas privadas, CGNAT e link-local. O Prometheus alcança pods de qualquer namespace e as portas 9100 e 10250 dos nós; o que limita as portas é a entrada bloqueada nos namespaces de destino. O Grafana, o Loki e o Alloy ficaram sem saída para a internet, então o envio de estatísticas, a checagem de atualização e os plugins pré-instalados do Grafana estão desligados nos values.
+A saída também é bloqueada por padrão nesses quatro namespaces. Todo pod fala com o DNS, com o API server (porta 6443 na rede dos nós, fixada pelo `subnet` do `cluster/k3d.yaml`) e com os pods do próprio namespace. Só o `argocd-repo-server` e o webhook do policy-controller saem para a internet, e só pela 443; a regra é por IP, então vale para qualquer endereço público nessa porta, e exclui as faixas privadas, CGNAT e link-local. O Prometheus alcança pods de qualquer namespace e as portas 9100 e 10250 dos nós; o que limita as portas é a entrada bloqueada nos namespaces de destino. A [sonda do prod](observabilidade.md#sonda-do-prod) alcança também o Traefik no `kube-system`, só na 8443, a porta do pod atrás da 443 do Service. O Grafana, o Loki e o Alloy ficaram sem saída para a internet, então o envio de estatísticas, a checagem de atualização e os plugins pré-instalados do Grafana estão desligados nos values.
 
 Uma `precondition` no Terraform falha o plan se algum IP de nó ficar fora do `node_cidr`.
 
 Em 14/12/2026, depois de reiniciar todos os pods da plataforma: 29 de 29 targets `up`, refresh do Argo sem erro, imagem assinada admitida, imagem sem política recusada e 284 linhas no Loki em 2 min. Do `argocd-server`, o GitHub na 443 e o Postgres do prod ficam bloqueados; o repo-server não sai pela 22.
 
-O job `from-scratch` confere estes bloqueios no cluster recém-criado, com `tests/controls/run.sh`. Antes e depois deles, um pod autorizado conecta no mesmo IP e porta:
+O job `from-scratch` confere estes bloqueios no cluster recém-criado, com `tests/controls/run.sh`. Antes e depois deles, um pod autorizado conecta no mesmo IP e porta, menos no caso da sonda:
 
 | Destino | Quem fica bloqueado | Quem conecta |
 | --- | --- | --- |
@@ -69,8 +69,10 @@ O job `from-scratch` confere estes bloqueios no cluster recém-criado, com `test
 | Loki (3100) e Prometheus (9090) | Pod no `default` | Pod no `monitoring` com o label do Grafana |
 | Redis do Argo CD (6379) | Pod no `default` | Pod no `argocd` com os labels do `argocd-application-controller` |
 | `github.com` (443) | Pod sem label no `monitoring` | Pod no `argocd` com o label do repo-server |
+| Traefik (443) | Pod sem label no `monitoring` | Pod no `default` |
+| Sonda do prod (9115) | Pod no `monitoring` com o label do Grafana | O Prometheus, que a coleta ([ensaio](observabilidade.md#sonda-do-prod)) |
 
-O `terraform test` fixa quem sai para a internet: os seletores, a porta e as faixas excluídas do `platform-internet-egress.tf`.
+O `terraform test` fixa quem sai para a internet: os seletores, a porta e as faixas excluídas do `platform-internet-egress.tf`. Fixa também que a sonda só sai do `monitoring` para o Traefik e só monta o `ca.crt` do Secret `blackbox-exporter-ca`.
 
 ### Entrada
 
@@ -177,7 +179,7 @@ Cinco workflows rodam à parte:
 | `recreate` | Um cluster com dados é apagado e recriado na versão nova do K3s, e as linhas do dev e do prod voltam iguais ([ensaio](runbooks/recriar-cluster.md#ensaio)) | PR que muda o K3s, o Postgres da base ou um script do caminho, sob demanda e no dia 1 de cada mês às 09h37 UTC |
 | `drills` | Um nó morre de cada vez sob carga, e o ensaio mede o que cai e o que volta ([medições](medicoes.md#perda-de-um-nó)) | PR que muda `tests/node-loss/`, sob demanda e no dia 1 de cada mês às 09h57 UTC |
 | `kubeadm-drill` | O cluster kubeadm sobe em duas VMs, passa da 1.35 para a 1.36 sob sondas e volta de um snapshot depois de perder o etcd ([ensaio](runbooks/kubeadm.md#ensaio)) | PR que muda `cluster/kubeadm/` ou o próprio ensaio, e sob demanda |
-| `rescan` | Vulnerabilidades novas nas imagens do overlay do prod e na do alert sink, e patch do K3s ([Job rescan](#job-rescan)) | Segunda-feira às 10h23 UTC, sob demanda e PR que muda o próprio workflow ou o `k3s-patch.sh` |
+| `rescan` | Vulnerabilidades novas nas imagens do overlay do prod, na do alert sink e na da sonda do prod, e patch do K3s ([Job rescan](#job-rescan)) | Segunda-feira às 10h23 UTC, sob demanda e PR que muda o próprio workflow ou o `k3s-patch.sh` |
 
 Nenhum dos cinco é check obrigatório da `main`.
 
@@ -200,6 +202,7 @@ O job `from-scratch` roda o `bootstrap.sh` num runner vazio, com backup, restore
 - `tests/ingress/routes.sh`: os três Ingress e os dois IngressRoute respondem, e cada Ingress tem no status o endereço do Traefik;
 - `tests/controls/offline.sh`: sem internet, o webhook sobe, o status do prod continua mudando e o prod não admite pod novo;
 - `tests/signals/run.sh`: os seletores das regras e dos dashboards acham séries;
+- `tests/probe/run.sh`: sem o Ingress do prod, o alerta da sonda dispara e nenhum de SLO reage ([Sonda do prod](observabilidade.md#sonda-do-prod));
 - `tests/rotation/run.sh`: troca da senha da API no dev sob carga;
 - `tests/rollback/run.sh`: o prod volta de um sync que quebra o Postgres e fica preso ([Voltar com um sync preso](entrega.md#voltar-com-um-sync-preso));
 - `tests/reboot/run.sh`: os nós voltam em outra ordem com o mesmo IP.
@@ -222,6 +225,6 @@ O build não usa o cache do Actions. O conteúdo do cache não é assinado, qual
 
 ### Job rescan
 
-O Trivy olha cada imagem que o overlay do prod fixa e a do alert sink, que roda no `monitoring`. Achado HIGH ou CRITICAL com correção reprova o job se a imagem é deste repositório; numa imagem de terceiros, vira aviso para trocar o digest quando o upstream reconstruir. É o caso do `python:3.13-slim` do alert sink, com 5 HIGH em pacotes Python em 22/12/2026 (Trivy 0.77.0).
+O Trivy olha cada imagem que o overlay do prod fixa, a do alert sink e a da sonda do prod, que rodam no `monitoring`. Achado HIGH ou CRITICAL com correção reprova o job se a imagem é deste repositório; numa imagem de terceiros, vira aviso para trocar o digest quando o upstream reconstruir. É o caso do `python:3.13-slim` do alert sink, com 5 HIGH em pacotes Python em 22/12/2026, e do blackbox exporter 0.30.0, com 5 HIGH no Go 1.27.4 em 26/12/2026 (Trivy 0.77.0), a versão mais nova publicada.
 
 O `scripts/k3s-patch.sh` compara a versão do `cluster/k3d.yaml` com o canal do mesmo minor que o K3s publica. Avisa quando há patch novo e quando o minor está três ou mais atrás do `latest`, porque o canal de um minor sem suporte continua respondendo e pareceria em dia. Os avisos não reprovam. Sem resposta que dê para ler, reprova. Ele olha o arquivo, não o cluster no ar ([Versão do K3s](bootstrap.md#versão-do-k3s)).

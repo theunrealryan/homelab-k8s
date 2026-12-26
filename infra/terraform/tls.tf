@@ -28,5 +28,7 @@ resource "helm_release" "homelab_ca" {
   chart     = "${path.module}/charts/homelab-ca"
   namespace = kubernetes_namespace_v1.cert_manager.metadata[0].name
 
+  values = [yamlencode({ probeNamespace = kubernetes_namespace_v1.monitoring.metadata[0].name })]
+
   depends_on = [helm_release.cert_manager]
 }

@@ -2,7 +2,7 @@
 
 [Voltar ao README](../README.md)
 
-A plataforma pesa muito mais que a aplicação: ficou com 91% da memória em uso nas 72 horas medidas. O total, 2.650 MiB na mediana e 138m de CPU na média, ocupa uma fração pequena de um nó de 8 vCPUs e 15.994 MiB. O Argo CD e o cert-manager não tinham request de memória e agora [declaram 464 MiB](#requests-de-memória-do-argo-cd-e-do-cert-manager). O [modelo de custo](#modelo-de-custo) converte esses números em nós, disco e rateio por namespace, com o preço informado por quem lê. No notebook o que se paga é a energia; numa nuvem, só os nós e o disco ficariam de 347 a 4.397 unidades monetárias por mês com os preços de exemplo, e control plane, balanceador e tráfego entram por fora.
+A plataforma pesa muito mais que a aplicação: ficou com 91% da memória em uso nas 72 horas medidas. O total, 2.650 MiB na mediana e 138m de CPU na média, ocupa uma fração pequena de um nó de 8 vCPUs e 15.994 MiB. O Argo CD e o cert-manager não tinham request de memória e agora [declaram 464 MiB](#requests-de-memória-do-argo-cd-e-do-cert-manager), e o Prometheus e o `alert-sink`, que passavam do que pediam, [pedem 272 MiB a mais](#requests-de-memória-do-prometheus-e-do-alert-sink). O [modelo de custo](#modelo-de-custo) converte esses números em nós, disco e rateio por namespace, com o preço informado por quem lê. No notebook o que se paga é a energia; numa nuvem, só os nós e o disco ficariam de 347 a 4.397 unidades monetárias por mês com os preços de exemplo, e control plane, balanceador e tráfego entram por fora.
 
 ## Condições e janela
 
@@ -168,15 +168,15 @@ q "quantile_over_time(0.5, (sum($(w "$MEM") unless on (namespace,workload,contai
 
 | Containers | Origem do valor |
 | --- | --- |
-| API, Postgres, Prometheus e Loki | Valores do primeiro commit dos manifests e do Terraform, de 07/12/2026, anteriores a qualquer medição. Os 100m de CPU da API no prod são o sinal de escala do HPA ([ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)) |
-| Alertmanager e `alert-sink` | Escolhidos com o roteamento de alertas, em 14/12/2026, também antes da medição |
+| API, Postgres, Loki e a CPU do Prometheus | Valores do primeiro commit dos manifests e do Terraform, de 07/12/2026, anteriores a qualquer medição. Os 100m de CPU da API no prod são o sinal de escala do HPA ([ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)) |
+| Alertmanager e a CPU do `alert-sink` | Escolhidos com o roteamento de alertas, em 14/12/2026, também antes da medição |
 | `wal-archiver` do dev | Escolhido com o arquivamento de WAL, em 21/12/2026 |
 | policy-controller e `config-reloader` do Alloy | Padrão dos charts |
 | CoreDNS e metrics-server | Padrão do K3s |
 | Grafana e sidecars, operator do Prometheus, kube-state-metrics e Alloy | Uso típico em 3 dias, medido em 22/12/2026 ([Recursos dos pods](observabilidade.md#recursos-dos-pods)) |
-| Argo CD e cert-manager | p95 desta janela, na seção abaixo |
+| Memória do Argo CD, do cert-manager, do Prometheus e do `alert-sink` | p95 desta janela, nas duas seções abaixo |
 
-Contra o uso desta janela, o request de memória da API do prod é 2,5 vezes a mediana, e os do Postgres, de 3 a 4 vezes. O do Prometheus fica abaixo: pede 512 MiB e usa 702.
+Contra o uso desta janela, o request de memória da API do prod é 2,5 vezes a mediana, e os do Postgres, de 3 a 4 vezes. O do Prometheus ficava abaixo: pedia 512 MiB e usava 702.
 
 ## Requests de memória do Argo CD e do cert-manager
 
@@ -194,6 +194,17 @@ Durante a medição acima, estes 7 containers não tinham request. O request dec
 
 Os sete somam 464 MiB, e com eles o total declarado passa de 2.846 para 3.310 MiB. Não há limite de memória nem request de CPU nesses containers. No chart do Argo CD, o initContainer `copyutil` do repo-server herda o mesmo bloco; como o valor é igual ao do container principal, o que o scheduler reserva para o pod continua sendo 80 MiB.
 
+## Requests de memória do Prometheus e do alert-sink
+
+Os dois passavam do próprio request na medição. O valor novo segue a mesma regra, p95 arredondado para cima em múltiplos de 16 MiB:
+
+| Container | Request antigo | p95 medido (MiB) | Máximo medido (MiB) | Request | Limite |
+| --- | --- | --- | --- | --- | --- |
+| monitoring / prometheus | 512Mi | 753 | 816 | 768Mi | 1536Mi |
+| monitoring / alert-sink | 16Mi | 22 | 22 | 32Mi | 64Mi |
+
+O total declarado passa de 3.310 para 3.582 MiB. O volume do Prometheus é `local-path` e prende o pod ao nó onde foi criado; esse nó tem 15.994 MiB alocáveis, e a soma dos três nós cabe em um só.
+
 ## Modelo de custo
 
 ```text
@@ -207,7 +218,7 @@ As entradas deste cluster:
 
 | Entrada | Valor | Origem |
 | --- | --- | --- |
-| Request de memória | 3.310 MiB | 2.846 medidos mais os 464 novos |
+| Request de memória | 3.582 MiB | 2.846 medidos, mais 464 do Argo CD e do cert-manager, mais 272 do Prometheus e do `alert-sink` |
 | Request de CPU | 1.285m | medido |
 | Disco | 17 GiB | `kubectl get pvc -A`: `monitoring` 10, `tasks-dev` 4, `tasks-prod` 3 |
 
@@ -219,36 +230,36 @@ Os preços são exemplos, numa unidade monetária genérica (u.m.), e o leitor t
 
 | Nó | Preço do nó (u.m./h) | Nós (memória; CPU) | 24 h por dia (u.m./mês) | Horário comercial (u.m./mês) |
 | --- | --- | --- | --- | --- |
-| 2 vCPUs, 2 GiB | 1,0 | 2 (1,62; 0,64) | 1.477 | 457 |
-| 2 vCPUs, 4 GiB | 1,5 | 1 (0,81; 0,64) | 1.112 | 347 |
-| 8 vCPUs, 15.994 MiB (o deste cluster) | 6,0 | 1 (0,21; 0,16) | 4.397 | 1.337 |
+| 2 vCPUs, 2 GiB | 1,0 | 2 (1,75; 0,64) | 1.477 | 457 |
+| 2 vCPUs, 4 GiB | 1,5 | 1 (0,87; 0,64) | 1.112 | 347 |
+| 8 vCPUs, 15.994 MiB (o deste cluster) | 6,0 | 1 (0,22; 0,16) | 4.397 | 1.337 |
 
 A primeira linha, a 24 horas por dia, refeita à mão:
 
 ```text
-nós   = teto(máx(3.310 ÷ 2.048; 1.285 ÷ 2.000)) = teto(máx(1,62; 0,64)) = 2
+nós   = teto(máx(3.582 ÷ 2.048; 1.285 ÷ 2.000)) = teto(máx(1,75; 0,64)) = 2
 custo = 2 × 1,0 × 730 + 17 × 1,0 = 1.460 + 17 = 1.477 u.m.
 ```
 
-Os nós pequenos são os casos apertados, porque a tabela usa o tamanho nominal como alocável. No de 2 GiB, um alocável abaixo de 1.655 MiB leva a 3 nós. No de 4 GiB, os requests ocupam 81% dele, e com um alocável abaixo de 3.310 MiB a conta passa a 2 nós. A conta é só de capacidade, e um nó sozinho não dá redundância. O control plane do K3s não é pod e não entra nos requests, então um cluster autogerenciado precisa de memória além desta conta. Aqui, em 20/12, os containers do k3d somavam 5,2 GiB e os pods 2.761 MiB: cerca de 2,5 GiB eram do próprio K3s e do cache de páginas ([Consumo medido](medicoes.md#consumo-medido)).
+Os nós pequenos são os casos apertados, porque a tabela usa o tamanho nominal como alocável. No de 2 GiB, um alocável abaixo de 1.791 MiB leva a 3 nós. No de 4 GiB, os requests ocupam 87% dele, e com um alocável abaixo de 3.582 MiB a conta passa a 2 nós. A conta é só de capacidade, e um nó sozinho não dá redundância. O control plane do K3s não é pod e não entra nos requests, então um cluster autogerenciado precisa de memória além desta conta. Aqui, em 20/12, os containers do k3d somavam 5,2 GiB e os pods 2.761 MiB: cerca de 2,5 GiB eram do próprio K3s e do cache de páginas ([Consumo medido](medicoes.md#consumo-medido)).
 
 ### Rateio por namespace
 
-Cada container entra com o maior entre o request e o uso p95 por réplica, vezes o número de réplicas, já com os 7 requests novos. A coluna de custo usa o cenário de 1.477 u.m.: os 1.460 dos nós são divididos pela parcela de memória, que é o recurso que define o número de nós, e os 17 do disco vão para quem pediu o volume. Assim a capacidade ociosa é rateada na mesma proporção. O total de memória do rateio, 3.762 MiB, passa em 452 MiB dos 3.310 de request, e 241 deles são do Prometheus, que usa mais do que pede. Por esse total, o nó de 4 GiB ficaria com 92% do tamanho nominal ocupado. As parcelas estão arredondadas, e a soma delas pode diferir em 1 do total.
+Cada container entra com o maior entre o request e o uso p95 por réplica, vezes o número de réplicas, já com os 9 requests novos. A coluna de custo usa o cenário de 1.477 u.m.: os 1.460 dos nós são divididos pela parcela de memória, que é o recurso que define o número de nós, e os 17 do disco vão para quem pediu o volume. Assim a capacidade ociosa é rateada na mesma proporção. O total de memória do rateio, 3.787 MiB, passa em 205 MiB dos 3.582 de request, quase tudo de containers que não têm request. Por esse total, o nó de 4 GiB ficaria com 92% do tamanho nominal ocupado. As parcelas estão arredondadas, e a soma delas pode diferir em 1 do total.
 
 | Namespace | Memória (MiB) | Memória (%) | CPU (m) | CPU (%) | Disco (GiB) | Custo no exemplo (u.m.) |
 | --- | --- | --- | --- | --- | --- | --- |
-| monitoring | 2.102 | 55,9 | 415 | 31,8 | 10 | 826 |
-| tasks-prod | 384 | 10,2 | 300 | 23,0 | 3 | 152 |
-| argocd | 320 | 8,5 | 11 | 0,9 | 0 | 124 |
+| monitoring | 2.127 | 56,2 | 415 | 31,8 | 10 | 830 |
+| tasks-prod | 384 | 10,1 | 300 | 23,0 | 3 | 151 |
+| argocd | 320 | 8,4 | 11 | 0,9 | 0 | 123 |
 | cosign-system | 256 | 6,8 | 200 | 15,3 | 0 | 99 |
 | tasks-dev | 256 | 6,8 | 170 | 13,0 | 4 | 103 |
-| kube-system | 243 | 6,5 | 201 | 15,4 | 0 | 94 |
+| kube-system | 243 | 6,4 | 201 | 15,4 | 0 | 94 |
 | cert-manager | 144 | 3,8 | 3 | 0,3 | 0 | 56 |
 | node-exporter | 58 | 1,5 | 5 | 0,4 | 0 | 22 |
-| Plataforma | 3.122 | 83,0 | 836 | 64,0 | 10 | 1.222 |
-| Aplicação | 640 | 17,0 | 470 | 36,0 | 7 | 255 |
-| Total | 3.762 | 100,0 | 1.306 | 100,0 | 17 | 1.477 |
+| Plataforma | 3.147 | 83,1 | 836 | 64,0 | 10 | 1.223 |
+| Aplicação | 640 | 16,9 | 470 | 36,0 | 7 | 254 |
+| Total | 3.787 | 100,0 | 1.306 | 100,0 | 17 | 1.477 |
 
 ### O que se paga hoje e o que muda num serviço gerenciado
 
