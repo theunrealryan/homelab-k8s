@@ -1,0 +1,12 @@
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: tasks-api-retry
+  labels:
+    app.kubernetes.io/name: tasks-api
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  retry:
+    attempts: 4
+    initialInterval: 100ms

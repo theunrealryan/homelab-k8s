@@ -44,7 +44,7 @@ jobs:
             push) files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename') || files= ;;
             *) files= ;;
           esac
-          if [ -z "$files" ] || printf '%s\n' "$files" | grep -qE '^(\.github/workflows/bootstrap\.yml|scripts/|tests/controls/|tests/evidence/|tests/signals/|tests/rotation/|tests/pitr/|tests/probe/|tests/reboot/|tests/rollback/|cluster/k3d\.yaml|infra/terraform/|k8s/)'; then
+          if [ -z "$files" ] || printf '%s\n' "$files" | grep -qE '^(\.github/workflows/bootstrap\.yml|scripts/|tests/controls/|tests/evidence/|tests/ingress/|tests/signals/|tests/rotation/|tests/pitr/|tests/probe/|tests/reboot/|tests/rollback/|cluster/k3d\.yaml|infra/terraform/|k8s/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -77,6 +77,8 @@ jobs:
         run: bash tests/evidence/summary.sh "Ambiente sobe de um runner vazio" bash scripts/bootstrap.sh
       - name: Network policies, admission, database privileges and Secret access hold on the live cluster
         run: bash tests/evidence/summary.sh "Controles de rede, de admissão, do banco e de leitura de Secrets" bash tests/controls/run.sh
+      - name: Every Ingress and IngressRoute answers and Traefik publishes its address in the Ingress status
+        run: bash tests/evidence/summary.sh "Rotas do Ingress e status publicado pelo Traefik" bash tests/ingress/routes.sh
       - name: Without internet the webhook starts, prod status moves and no image gets in
         run: bash tests/evidence/summary.sh "Sem internet, o webhook sobe e o prod não admite pod novo" bash tests/controls/offline.sh
       - name: Rules and dashboards only select series that exist in the live Prometheus and Loki

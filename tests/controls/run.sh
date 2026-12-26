@@ -215,8 +215,10 @@ expect_privilege f "tasks_app membro de tasks" "pg_has_role('tasks_app', 'tasks'
 expect_privilege f "tasks_app com TRUNCATE em tasks" "has_table_privilege('tasks_app', 'public.tasks', 'TRUNCATE')" || failed=1
 expect_privilege f "tasks_app com INSERT em schema_migrations" "has_table_privilege('tasks_app', 'public.schema_migrations', 'INSERT')" || failed=1
 
-echo "== Secrets: o Traefik lê, os seis componentes de observabilidade não, e o Argo CD só lê os do argocd"
-expect_secret_access yes kube-system deployment/traefik tasks-prod cert-manager argocd monitoring || failed=1
+echo "== Secrets: o cert-manager lê, os seis componentes de observabilidade não, o Argo CD só lê os do argocd, e o Traefik não lê os do argocd nem do cert-manager"
+expect_secret_access yes cert-manager deployment/cert-manager tasks-prod cert-manager argocd monitoring || failed=1
+expect_secret_access yes kube-system deployment/traefik tasks-prod || failed=1
+expect_secret_access no kube-system deployment/traefik cert-manager argocd || failed=1
 for workload in deployment/alloy deployment/kube-prometheus-stack-grafana deployment/kube-prometheus-stack-kube-state-metrics statefulset/loki \
   statefulset/prometheus-kube-prometheus-stack-prometheus statefulset/alertmanager-kube-prometheus-stack-alertmanager; do
   expect_secret_access no monitoring "$workload" tasks-prod cert-manager argocd monitoring || failed=1
