@@ -76,3 +76,4 @@ measure() {
   ' "$work/probe-$1.log")
   echo "== $1, $4: $total requisições, $bad falhas, maior buraco $gap s a partir de $(date -d "@$at" +%T), soma sem resposta $down s"
 }
+steady() { awk -v gap="$gap" -v down="$down" 'BEGIN {exit !(gap <= 3 && down <= 3)}' || die "$1 passou $down s sem responder, $gap s seguidos; o limite é 3 s"; }

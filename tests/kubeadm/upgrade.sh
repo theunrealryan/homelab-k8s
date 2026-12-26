@@ -25,7 +25,17 @@ install() {
   node_ssh "$port" "sudo sh -c 'apt-mark unhold $* && apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq$pkgs && apt-mark hold $*'" \
     >"$work/apt.log" 2>&1 || { tail -20 "$work/apt.log" >&2; die "apt falhou para $*"; }
 }
-new_kubelet() { [ "$(kc get node "$1" -o jsonpath='{.status.nodeInfo.kubeletVersion}' 2>/dev/null)" = "v$target" ]; }
+new_kubelet() { kc wait --for=jsonpath='{.status.nodeInfo.kubeletVersion}'="v$target" "node/$1" --timeout=5s >/dev/null 2>&1; }
+has_rule() { node_ssh "$1" "sudo iptables-save -t filter | grep -q 'default/$2:'"; }
+fresh_rules() {
+  local begin
+  begin=$(now_ms)
+  kc create service clusterip "$1" --tcp=80:80
+  wait_for 120 has_rule "$cp_port" "$1"
+  wait_for 120 has_rule "$w_port" "$1"
+  echo "== Service $1 nas regras dos dois nós $(since "$begin") s depois de criado"
+  kc delete service "$1"
+}
 upgrade_kubelet() {
   local name=$1 port=$2
   shift 2
@@ -72,7 +82,6 @@ kc rollout status deployment/web --timeout=180s
 expect "réplicas da sonda em nós diferentes" 2 "$(kc get pods -l app=web -o json | jq '[.items[].spec.nodeName] | unique | length')"
 on_cp "sudo install -d -m 0700 /var/backups/etcd"
 expect "versões antes" "$(expected "$k8s_version")" "$(versions)"
-etcdctl snapshot save "/var/backups/etcd/antes-do-upgrade.db" >/dev/null 2>&1
 
 probe_all
 begin=$(now_ms)
@@ -88,6 +97,7 @@ step "kubeadm upgrade apply terminou em $(since "$applied") s"
 measure api "$applied" "$(now_ms)" "durante o kubeadm upgrade apply"
 [ "$bad" -gt 0 ] || die "a sonda não viu o apiserver reiniciar; ela não mede nada"
 kc -n kube-system rollout status daemonset/kube-proxy --timeout=180s
+fresh_rules "regras-$cp_name"
 upgrade_kubelet "$cp_name" "$cp_port" kubectl
 step "$cp_name atualizado"
 
@@ -95,6 +105,7 @@ install "$w_port" kubeadm kubectl
 on_w "sudo kubeadm upgrade node"
 kc -n kube-system rollout restart daemonset/kube-proxy
 kc -n kube-system rollout status daemonset/kube-proxy --timeout=180s
+fresh_rules "regras-$w_name"
 upgrade_kubelet "$w_name" "$w_port"
 step "$w_name atualizado"
 kc -n tasks-dev rollout status statefulset/postgres --timeout=300s
@@ -107,7 +118,7 @@ measure api "$begin" "$end" "no upgrade inteiro"
 measure tasks "$begin" "$end" "no upgrade inteiro"
 [ "$bad" -gt 0 ] || die "a tasks-api só cabe no $w_name e não falhou com ele drenado; a sonda não mede nada"
 measure web "$begin" "$end" "no upgrade inteiro"
-awk -v gap="$gap" -v down="$down" 'BEGIN {exit !(gap <= 3 && down <= 3)}' || die "a aplicação com 2 réplicas passou $down s sem responder, $gap s seguidos; o limite é 3 s"
+steady "a aplicação com 2 réplicas"
 echo "ok: aplicação com 2 réplicas no máximo 3 s sem responder"
 bash "$here/netpol-check.sh" "$kubeconfig"
 echo "ok: NetworkPolicy bloqueia e permite depois do upgrade"
