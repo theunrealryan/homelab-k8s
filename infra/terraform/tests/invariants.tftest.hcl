@@ -187,6 +187,14 @@ run "traefik_leaves_a_dead_node_early_and_keeps_the_k3s_tolerations" {
     ])
     error_message = "Helm replaces lists, so the tolerations that K3s sets for Traefik must be repeated here."
   }
+
+  assert {
+    condition = contains(
+      yamldecode(kubernetes_manifest.traefik_config.manifest.spec.valuesContent).additionalArguments,
+      "--serversTransport.forwardingTimeouts.dialTimeout=1s",
+    )
+    error_message = "Without a short dial timeout, a request sent to the pod of a dead node hangs past the 5 s of the clients."
+  }
 }
 
 run "argocd_chart_creates_no_cluster_roles" {
