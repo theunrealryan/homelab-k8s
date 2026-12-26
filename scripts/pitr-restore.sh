@@ -174,11 +174,14 @@ count=$(k exec "$pod" -- psql -XAtq -c 'select count(*) from tasks')
 echo "base: $(k exec "$pod" -- sh -c 'cat /tmp/base')" >&2
 echo "recuperado até o último commit em: $(k exec "$pod" -- sh -c 'cat /tmp/replayed')" >&2
 echo "recuperação em ${elapsed} s" >&2
-k exec "$pod" -- sh -c 'cat /tmp/gap 2>/dev/null || true' >&2
+k exec "$pod" -- sh -c 'cat /tmp/warnings 2>/dev/null || true' >&2
 echo "tarefas em $instant (arquivo $sysid): $count" >&2
 if [ -n "${DUMP:-}" ]; then
   k exec "$pod" -- pg_dump -Fc >"$DUMP.partial"
-  test -s "$DUMP.partial"
+  k exec -i "$pod" -- sh -c 'pg_restore -f - >/dev/null' <"$DUMP.partial" || {
+    echo "não foi possível reler o dump inteiro, e ele foi descartado; confira o espaço em disco de $(dirname "$DUMP")" >&2
+    exit 1
+  }
   mv "$DUMP.partial" "$DUMP"
   echo "dump do banco recuperado em $DUMP" >&2
 fi

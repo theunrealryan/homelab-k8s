@@ -52,7 +52,13 @@ if [ "$include" != "true" ]; then
   echo "o namespace tasks-prod está sem o label policy.sigstore.dev/include=true; o policy-controller não valida as imagens dele" >&2
   exit 1
 fi
-echo "namespace tasks-prod com policy.sigstore.dev/include=true"
+labels=$(kubectl get namespace tasks-prod --context "$ctx" -o jsonpath='{.metadata.labels}') ||
+  { echo "não consegui ler os labels do namespace tasks-prod no contexto $ctx" >&2; exit 1; }
+if grep -qF '"webhooks.knative.dev/exclude"' <<<"$labels"; then
+  echo "o namespace tasks-prod tem o label webhooks.knative.dev/exclude, e com ele o policy-controller não valida as imagens, mesmo com o include" >&2
+  exit 1
+fi
+echo "namespace tasks-prod com policy.sigstore.dev/include=true e sem webhooks.knative.dev/exclude"
 
 if [[ ! "$repo" =~ ^ghcr\.io/([^/]+/[^/]+)/postgres$ ]]; then
   echo "a imagem $repo não é do GHCR deste repositório, então não tem atestado do CI para conferir" >&2

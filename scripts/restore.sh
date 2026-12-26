@@ -8,7 +8,7 @@ ctx="${3:-k3d-homelab}"
 test -s "$file"
 
 if [ "$ns" != "tasks-dev" ] && [ "${CONFIRM:-}" != "$ns" ]; then
-  read -r -p "restore com --clean apaga as tabelas do $ns; digite o namespace para seguir: " answer </dev/tty
+  read -r -p "o restore de $file apaga as tabelas do $ns; digite o namespace para seguir: " answer </dev/tty
   [ "$answer" = "$ns" ] || { echo "cancelado" >&2; exit 1; }
 fi
 
@@ -17,7 +17,7 @@ sql() { timeout -k 2 10 kubectl --context "$ctx" -n "$ns" exec postgres-0 -- psq
 sessions="select count(*) from pg_stat_activity where datname = 'tasks' and application_name = 'pg_restore'"
 tasks_oid="select coalesce(to_regclass('public.tasks')::oid, 0)"
 
-k exec -i postgres-0 -- pg_restore --list <"$file" >/dev/null || { echo "$file não é um dump legível pelo pg_restore; a API não foi parada" >&2; exit 1; }
+k exec -i postgres-0 -- pg_restore -f - <"$file" | grep '^COPY public.tasks ' >/dev/null || { echo "não foi possível ler $file como um dump inteiro com a tabela tasks; a API não foi parada" >&2; exit 1; }
 
 k get secret postgres-api -o name >/dev/null || { echo "o Secret postgres-api não existe em $ns; sem ele o app-role.sh falharia depois do pg_restore. A API não foi parada" >&2; exit 1; }
 

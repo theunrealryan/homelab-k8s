@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage="uso: prod-sync.sh <sha> [contexto] [--dry-run | --terminate=<início da operação em curso>] [--prune]"
+usage="uso: prod-sync.sh <sha> [contexto] [--dry-run | --terminate=<início da operação em curso>] [--prune] [--unmerged]"
 dry_only=0
 prune=false
+unmerged=0
 terminate=""
 args=()
 for arg in "$@"; do
   case "$arg" in
     --dry-run) dry_only=1 ;;
     --prune) prune=true ;;
+    --unmerged) unmerged=1 ;;
     --terminate=?*) terminate="${arg#*=}" ;;
     -*) echo "$usage" >&2; exit 2 ;;
     *) args+=("$arg") ;;
@@ -24,6 +26,18 @@ fi
 if [ "$dry_only" = 1 ] && [ -n "$terminate" ]; then
   echo "$usage; --terminate encerra uma operação de verdade e não combina com --dry-run" >&2
   exit 2
+fi
+root=$(cd "$(dirname "$0")/.." && pwd)
+if [ "$unmerged" = 1 ]; then
+  echo "aviso: --unmerged aceita um commit fora da main, sem os checks e a revisão do merge"
+else
+  timeout 20 git -C "$root" fetch --quiet origin +refs/heads/main:refs/remotes/origin/main ||
+    echo "aviso: o git fetch falhou ou passou de 20 s; a conferência usa a origin/main que já está neste clone" >&2
+  merged=$(git -C "$root" rev-list --first-parent refs/remotes/origin/main) || merged=""
+  if ! grep -qx "$sha" <<<"$merged"; then
+    echo "recusado: não achei $sha entre os merges da origin/main deste clone; use o SHA do merge, e não o de um commit do PR (para sincronizar assim mesmo, --unmerged)" >&2
+    exit 1
+  fi
 fi
 terminate_limit="${TERMINATE_LIMIT_S:-120}"
 dry_limit="${DRY_RUN_LIMIT_S:-180}"

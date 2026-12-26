@@ -166,6 +166,37 @@ run "only_repo_server_and_policy_controller_reach_the_internet" {
   }
 }
 
+run "traefik_leaves_a_dead_node_early_and_keeps_the_k3s_tolerations" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for key in ["node.kubernetes.io/not-ready", "node.kubernetes.io/unreachable"] :
+      anytrue([
+        for t in yamldecode(kubernetes_manifest.traefik_config.manifest.spec.valuesContent).tolerations :
+        t.key == key && t.effect == "NoExecute" && try(t.tolerationSeconds, 300) <= 60
+      ])
+    ])
+    error_message = "Traefik has a single replica: without a short tolerationSeconds it stays on a dead node for the default 300 s and nothing answers."
+  }
+
+  assert {
+    condition = alltrue([
+      for key in ["CriticalAddonsOnly", "node-role.kubernetes.io/control-plane"] :
+      contains([for t in yamldecode(kubernetes_manifest.traefik_config.manifest.spec.valuesContent).tolerations : t.key], key)
+    ])
+    error_message = "Helm replaces lists, so the tolerations that K3s sets for Traefik must be repeated here."
+  }
+
+  assert {
+    condition = contains(
+      yamldecode(kubernetes_manifest.traefik_config.manifest.spec.valuesContent).additionalArguments,
+      "--serversTransport.forwardingTimeouts.dialTimeout=1s",
+    )
+    error_message = "Without a short dial timeout, a request sent to the pod of a dead node hangs past the 5 s of the clients."
+  }
+}
+
 run "argocd_chart_creates_no_cluster_roles" {
   command = plan
 
@@ -187,6 +218,16 @@ run "argocd_roles_never_delete_pvcs_or_touch_secrets" {
       ])
     ])
     error_message = "No Argo CD Role may delete PVCs: a prune would take the Postgres and backup volumes with it (ADR 0008)."
+  }
+
+  assert {
+    condition     = !contains(keys(yamldecode(helm_release.argocd_apps.values[0]).applications["tasks-prod"].syncPolicy), "automated")
+    error_message = "tasks-prod must sync by hand: with automated sync a merge reaches prod without the SLO gate or the preflight (ADR 0008)."
+  }
+
+  assert {
+    condition     = strcontains(file("${path.module}/charts/homelab-ca/templates/issuers.yaml"), "  nameConstraints:\n    critical: true\n    permitted:\n      dnsDomains:\n        - localhost\n      ipRanges:\n        - 127.0.0.0/8\n        - ::1/128\n  issuerRef:")
+    error_message = "The local CA goes into the system trust store, so it may only sign for localhost and loopback."
   }
 
   assert {

@@ -1,6 +1,6 @@
 # Runbook: backup do Postgres
 
-Alertas do grupo `backups` em `infra/terraform/values/kube-prometheus-stack.yaml`. O CronJob `postgres-backup` roda às 21h (`America/Belem`) no `tasks-dev` e no `tasks-prod` ([ADR 0011](../adr/0011-backup-agendado-com-restore-verificado.md)). A cópia cifrada fora do notebook roda às 21h30, no host, pela tarefa agendada `homelab-offsite-backup` ([ADR 0012](../adr/0012-copia-do-backup-fora-do-cluster-com-age.md)). Troque `<NS>` pelo namespace do alerta. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log ([Roteamento de alertas](../observabilidade.md#roteamento-de-alertas)):
+Alertas do grupo `backups` em `infra/terraform/values/kube-prometheus-stack.yaml`. O CronJob `postgres-backup` roda às 21h (`America/Belem`) no `tasks-dev` e no `tasks-prod` ([ADR 0011](../adr/0011-backup-agendado-com-restore-verificado.md)). A cópia cifrada fora do notebook roda às 21h30, no host, pela tarefa agendada `homelab-offsite-backup` ([ADR 0012](../adr/0012-copia-do-backup-fora-do-cluster-com-age.md)). Troque `<NS>` pelo namespace do alerta. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log, com o link da seção certa em `runbook_url` ([Roteamento de alertas](../observabilidade.md#roteamento-de-alertas)):
 
 ```bash
 kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab --tail=20
@@ -17,7 +17,7 @@ kubectl logs job/<JOB> -n <NS> --context k3d-homelab
 
 | Mensagem no log | Causa | O que fazer |
 | --- | --- | --- |
-| `postgres não respondeu em 600 s` | Postgres fora, ou a NetworkPolicy `postgres-backup` sem efeito para o pod novo | `kubectl get pod postgres-0 -n <NS>`; rodar um job manual |
+| `postgres não respondeu em 600 s` | Postgres fora, ou a NetworkPolicy `postgres-backup` sem efeito para o pod novo | `kubectl get pod postgres-0 -n <NS> --context k3d-homelab`; rodar um job manual |
 | `restore com N tarefas, o snapshot do dump tem M` | O dump não reproduz a origem | Não apagar dumps antigos; abrir o dump com `pg_restore --list` e comparar |
 | `password authentication failed for user "backup"` | Papel `backup` ausente ou senha trocada no Secret | `bash scripts/backup-role.sh <NS>` |
 
@@ -43,9 +43,10 @@ O CronJob existe há mais de 26 h e nunca teve sucesso. Num ambiente novo, o PVC
 
 ## OffsiteBackupTooOld
 
-O dump mais novo de `source_namespace` na pasta de destino tem mais de 26 h. Ao fim de cada rodada sem falhas, o `scripts/offsite-backup.sh` grava, por namespace, o horário do dump mais novo que está no destino, lido do nome do arquivo, sem contar os de 0 byte. Com o CronJob às 21h e a tarefa às 21h30, o normal fica abaixo de 24 h 30 min. O alerta vem de uma de duas causas: a tarefa não terminou uma rodada sem falhas, ou terminou sem um dump novo no PVC para copiar. Se o notebook ficou desligado no horário de uma rodada, o alerta dispara uns 10 min depois de ligar no dia seguinte e fica até a próxima rodada sem falhas, mesmo com o dump recuperado no PVC. Rodar a tarefa à mão depois que o job recuperado terminar resolve. Com `OFFSITE_DIR` apontando para a pasta de destino:
+O dump mais novo de `source_namespace` na pasta de destino tem mais de 26 h. Ao fim de cada rodada sem falhas, o `scripts/offsite-backup.sh` grava, por namespace, o horário do dump mais novo que está no destino, lido do nome do arquivo, sem contar os de 0 byte. Com o CronJob às 21h e a tarefa às 21h30, o normal fica abaixo de 24 h 30 min. O alerta vem de uma de duas causas: a tarefa não terminou uma rodada sem falhas, ou terminou sem um dump novo no PVC para copiar. Se o notebook ficou desligado no horário de uma rodada, o alerta dispara uns 10 min depois de ligar no dia seguinte e fica até a próxima rodada sem falhas, mesmo com o dump recuperado no PVC. Rodar a tarefa à mão depois que o job recuperado terminar resolve. A pasta de destino é a do `OFFSITE_DIR` da tarefa:
 
 ```bash
+OFFSITE_DIR=~/OneDrive/homelab-backups
 MSYS_NO_PATHCONV=1 schtasks /Query /TN homelab-offsite-backup /V /FO LIST
 tail -n 20 "$OFFSITE_DIR/offsite-backup.log" "$OFFSITE_DIR/task-output.log"
 kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'time() - homelab_offsite_backup_last_success_timestamp_seconds'
@@ -99,7 +100,7 @@ Os PVs do `data-postgres-0` e do `postgres-backups` do `tasks-prod` têm `reclai
 ```bash
 kubectl scale statefulset postgres -n tasks-prod --replicas=0 --context k3d-homelab
 kubectl get pvc -n tasks-prod --context k3d-homelab
-kubectl get pv --context k3d-homelab -o custom-columns=PV:.metadata.name,FASE:.status.phase,PVC:.spec.claimRef.name,TAMANHO:.spec.capacity.storage,CLASSE:.spec.storageClassName
+kubectl get pv --context k3d-homelab -o custom-columns=PV:.metadata.name,FASE:.status.phase,NAMESPACE:.spec.claimRef.namespace,PVC:.spec.claimRef.name,TAMANHO:.spec.capacity.storage,CLASSE:.spec.storageClassName
 ```
 
 Se o `kubectl get pvc` já mostra um PVC novo e vazio com o mesmo nome (o StatefulSet ou um sync manual do Argo CD o recriam), apague-o: ele aponta para outro PV ou para nenhum. Escolha o PV `Released` que era do PVC apagado, limpe o `claimRef` e crie o PVC apontando para ele, com o nome, o tamanho e a classe que a última consulta mostra:
@@ -130,6 +131,113 @@ kubectl rollout status statefulset/postgres -n tasks-prod --context k3d-homelab
 bash scripts/prod-preflight.sh <REVISÃO> k3d-homelab data-postgres-0,postgres-backups
 ```
 
+## Postgres do prod preso num nó morto
+
+O nó do `postgres-0` caiu, o pod aparece em `Terminating` e o prod responde 503. O Kubernetes não cria outro `postgres-0` enquanto o antigo existir, e o volume `local-path` só existe naquele nó. Vale para um agente; se o nó é o `k3d-homelab-server-0`, a API do Kubernetes caiu junto, e só a primeira parte se aplica.
+
+```bash
+kubectl get nodes --context k3d-homelab
+kubectl get pods -n tasks-prod -o wide --context k3d-homelab
+docker ps -a --filter label=k3d.cluster=homelab --format '{{.Names}} {{.Status}}'
+```
+
+### O nó volta
+
+É o caminho sem perda. Com o container do nó parado, religue:
+
+```bash
+docker start <NÓ>
+bash scripts/post-reboot.sh
+```
+
+O pod preso some, e o StatefulSet cria outro no mesmo volume. Quanto demora está em [Perda de um nó](../medicoes.md#perda-de-um-nó).
+
+### O nó não volta
+
+Os passos abaixo põem o Postgres em outro nó, com um volume vazio, e restauram o último dump. **O que foi gravado depois do dump se perde.** Com as duas rodadas diárias em dia, são até 24 h 30 min ([Se o notebook se perder](../backup-dr.md#se-o-notebook-se-perder)). Só siga se o disco do nó se foi: enquanto o container existir, o `docker start` acima traz tudo.
+
+Primeiro, tenha o dump em mãos. A lista de volumes abaixo diz em que nó está o `postgres-backups` do prod. Se ele está num nó vivo, copie o dump mais novo com os comandos de [Backup agendado](../backup-dr.md#backup-agendado), com `ns=tasks-prod` e até o `docker cp`; o `restore.sh` só entra no passo 3. Se está no nó morto, decifre o mais novo da [cópia fora do cluster](../backup-dr.md#cópia-fora-do-cluster).
+
+A mesma lista mostra o que mais morava naquele disco. Guarde-a: os passos 4 e 5 dependem dela.
+
+```bash
+kubectl get pv --context k3d-homelab -o custom-columns='NÓ:.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0],NAMESPACE:.spec.claimRef.namespace,PVC:.spec.claimRef.name,ESTADO:.status.phase'
+```
+
+| PVC no nó morto | O que acontece |
+| --- | --- |
+| `data-postgres-0` do prod | É o que os passos abaixo recriam |
+| `postgres-backups` do prod | Os dumps que estavam nele se perdem; o passo 4 o recria vazio |
+| `data-postgres-0` do dev | O Postgres do dev fica `Pending` até o nó voltar, e a API do dev fica sem banco. Os dados se perdem com o disco |
+| `postgres-wal-archive` do dev | Vai junto com o disco, e com ele a volta do dev a um instante anterior |
+| `storage-loki-0` | O Loki fica `Pending` e não recebe log. Os logs guardados se perdem com o disco |
+| O do Prometheus | O Prometheus fica `Pending`: nenhum alerta é avaliado, e o histórico se perde com o disco |
+
+1. Zere o StatefulSet e apague o objeto do nó. O `delete node` tira o nó do cluster, e o Kubernetes remove os pods dele sem esperar o kubelet, o que solta o `Terminating`. O disco do nó não é tocado:
+
+   ```bash
+   kubectl scale statefulset postgres -n tasks-prod --replicas=0 --context k3d-homelab
+   kubectl delete node <NÓ> --context k3d-homelab
+   kubectl wait --for=delete pod/postgres-0 -n tasks-prod --timeout=180s --context k3d-homelab
+   ```
+
+2. Apague o PVC, que aponta para o nó morto, e suba o Postgres vazio em outro nó. O PV antigo fica `Released`, porque é `Retain`:
+
+   ```bash
+   kubectl delete pvc data-postgres-0 -n tasks-prod --context k3d-homelab
+   kubectl scale statefulset postgres -n tasks-prod --replicas=1 --context k3d-homelab
+   kubectl rollout status statefulset/postgres -n tasks-prod --timeout=300s --context k3d-homelab
+   ```
+
+3. Restaure. O script para a API, troca as tabelas pelas do dump, recria o papel `tasks_app` e religa a API; ele pede o nome do namespace. Quando ele termina, o prod volta a atender:
+
+   ```bash
+   bash scripts/restore.sh tasks-prod <ARQUIVO.dump>
+   bash scripts/backup-role.sh tasks-prod
+   ```
+
+4. **Só se o `postgres-backups` do prod estava no nó morto**, apague-o. Em outro nó ele continua bom, com o histórico de dumps, e o `delete` ficaria preso em `Terminating` enquanto existir o pod concluído do último backup:
+
+   ```bash
+   kubectl delete pvc postgres-backups -n tasks-prod --context k3d-homelab
+   ```
+
+   O Argo CD o recria no sync. Sincronize na revisão que já está no prod, para não promover nada junto:
+
+   ```bash
+   sha=$(kubectl get application tasks-prod -n argocd --context k3d-homelab -o jsonpath='{.status.history[-1:].revision}')
+   bash scripts/prod-sync.sh "$sha"
+   ```
+
+5. Faça um backup do banco restaurado. O job também prova que o PVC de dumps monta:
+
+   ```bash
+   job=depois-da-troca-$(date +%Y%m%d-%H%M%S)
+   kubectl create job "$job" --from=cronjob/postgres-backup -n tasks-prod --context k3d-homelab
+   kubectl wait --for=condition=complete "job/$job" -n tasks-prod --timeout=300s --context k3d-homelab
+   ```
+
+   Os PVs novos nascem com `Delete`. Liste os do prod e ponha em `Retain` cada um que estiver `Bound`:
+
+   ```bash
+   kubectl get pv --context k3d-homelab -o custom-columns='PV:.metadata.name,NAMESPACE:.spec.claimRef.namespace,PVC:.spec.claimRef.name,POLÍTICA:.spec.persistentVolumeReclaimPolicy,ESTADO:.status.phase'
+   kubectl patch pv <PV_NOVO> --context k3d-homelab -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
+   ```
+
+6. Com o disco do nó perdido mesmo, apague os PVs do prod que ficaram `Released`. O comando remove só o objeto do Kubernetes. Sem isso o `prod-preflight.sh` recusa a próxima promoção, porque exige exatamente os dois PVs do prod:
+
+   ```bash
+   kubectl delete pv <PV_ANTIGO> --context k3d-homelab
+   git fetch origin
+   bash scripts/prod-preflight.sh "$sha" k3d-homelab data-postgres-0,postgres-backups
+   ```
+
+   O `$sha` é o do passo 4; se ele não foi preciso, leia a revisão com a mesma consulta.
+
+Se o nó reaparecer depois, o `docker start` o põe de volta no cluster. O Postgres do prod continua no nó novo, o que estava `Pending` volta com os dados, e o diretório antigo do prod segue no disco do nó, sem PV que aponte para ele.
+
+O ensaio `tests/node-loss/run.sh` faz os dois caminhos no CI, este último com `docker kill` num agente e um dump tirado antes da queda.
+
 ## Restaurar um dump
 
 ```bash
@@ -145,7 +253,8 @@ O `--clean` só apaga o que está no dump: se uma migração posterior a ele cri
 | Mensagem | Causa | O que fazer |
 | --- | --- | --- |
 | `o cluster recusou um pod igual ao da tasks-api em <NS>` | O webhook de imagem negou ou não respondeu, ou outra regra de admissão recusou o pod. Nada foi parado. Se a API já estava em zero e `REPLICAS=<n>` foi informado, o script só avisa e restaura | Ler o motivo na mensagem. Sem internet, religar a rede. Se o restore não pode esperar, usar a [quebra de vidro](../entrega.md#quebra-de-vidro) e repetir |
-| `o dump do estado atual falhou; o restore não começou` | O `pg_dump` não terminou; a API voltou e o banco não mudou | Ver o erro logo acima. Se o banco está quebrado e não aceita dump, `SKIP_SAFETY_DUMP=1 bash scripts/restore.sh <NS> <ARQUIVO.dump>` restaura sem guardar o estado atual, que se perde |
+| `não foi possível ler <ARQUIVO> como um dump inteiro com a tabela tasks` | O `postgres-0` não respondeu (erro do `kubectl` logo acima), o arquivo está cortado ou corrompido, ou veio de um banco sem as migrations. Nada foi parado | Conferir o `postgres-0` antes de trocar de dump |
+| `o dump do estado atual falhou; o restore não começou` | O `pg_dump` não terminou, ou o disco do notebook encheu e o dump saiu incompleto; a API voltou e o banco não mudou | Ver o erro logo acima. Se o banco está quebrado e não aceita dump, `SKIP_SAFETY_DUMP=1 bash scripts/restore.sh <NS> <ARQUIVO.dump>` restaura sem guardar o estado atual, que se perde |
 | `a transação foi desfeita e o banco ficou como antes` | O `pg_restore` falhou. A sessão dele terminou e a tabela `tasks` tem o mesmo OID de antes | Corrigir o erro mostrado e repetir |
 | `a transação foi confirmada: o banco tem os dados do dump, apesar do erro` | A conexão caiu ou o script foi interrompido (Ctrl-C) depois de o dump chegar ao pod, e o `pg_restore` foi até o fim. O script já rodou o `app-role.sh` | Conferir a contagem de tarefas. O script sai com erro mesmo assim |
 | `não foi possível saber se o banco ficou com os dados antigos ou com os do dump` | O `postgres-0` não respondeu, a sessão do `pg_restore` seguiu aberta por 2 min, ou a tabela `tasks` não existia antes nem depois | Rodar no `postgres-0` as duas consultas que a mensagem mostra. Se o OID mudou, rodar `bash scripts/app-role.sh <NS>`, senão a API fica sem permissão nas tabelas |
@@ -212,6 +321,8 @@ Erros do `pitr-restore.sh`:
 | Mensagem | Causa | O que fazer |
 | --- | --- | --- |
 | `nenhuma base verificada em /wal-archive/<ID> termina antes de <instante>`, seguida de `identificadores no arquivo` | O instante vem antes de completar 5 min da base mais antiga guardada (2 bases, uma a cada 24 h; o motivo dos 5 min está na [ADR 0020](../adr/0020-arquivamento-de-wal-e-pitr-no-dev.md#decisão)), ou o diretório do banco em uso não é o que tem os dados (volume recriado) | Escolher um identificador da lista e repetir com `SYSID=<ID>`; se nenhum serve, usar um dump de `postgres-backups` |
+| `AVISO: base <X> recusada` | Um arquivo da base mudou ou não pôde ser lido depois de ela ser aceita; a recuperação tenta a base anterior | Se terminou, o resultado vale: conferir a linha `base:` e a contagem. Olhar o disco do nó: o arquivo de WAL e o banco ficam no mesmo |
+| `nenhuma base que serve para <instante> passou no pg_verifybackup` | Todas as bases que servem estão corrompidas | Usar um dump de `postgres-backups` |
 | `recovery ended before configured recovery target was reached` | Nenhum commit arquivado depois do instante, ou um segmento anterior a ele falta no arquivo | Passo 2 e repetir. Se continuar, rodar com `latest`, que mostra o segmento que falta |
 | `lacuna no arquivo: o segmento <X> falta ou está corrompido` | Com `latest`, a recuperação parou antes do último segmento que havia no arquivo | Para ficar com o que vem antes da lacuna, repetir com `ALLOW_GAP=1 bash scripts/pitr-restore.sh <NS> latest`, que mostra um `AVISO` com o segmento que falta e o último commit recuperado. O que veio depois só volta por um dump |
 | `<ARQUIVO> já existe e pode ser de outra recuperação` | O arquivo de `DUMP=` é de uma execução anterior | Escolher outro nome |
@@ -229,8 +340,9 @@ kubectl exec postgres-0 -c postgres -n tasks-dev --context k3d-homelab -- sh -c 
 
 | Sintoma | Causa | O que fazer |
 | --- | --- | --- |
-| `last_failed_time` maior que `last_archived_time` e o log do `postgres` com o erro do `gzip` ou do `sync` (`No space left on device`, por exemplo) | O disco do nó encheu. O `local-path` não aplica o tamanho do PVC, então o limite real é o do nó | Liberar espaço no nó; o PostgreSQL tenta de novo sozinho |
+| `last_failed_time` maior que `last_archived_time` e o log do `postgres` com o erro do `gzip` ou do `sync` (`No space left on device`, por exemplo) | O disco do nó encheu | Liberar espaço no nó; o PostgreSQL tenta de novo sozinho |
 | `ERRO arquivo acima do orçamento com uma base só` | Uma base e o WAL desde ela passam de `ARCHIVE_CAPACITY_MB` | O arquivador faz uma base nova na próxima rodada e descarta o que ficou para trás; se repetir, subir o orçamento e o PVC |
+| `ERRO base <X> está no futuro` | O relógio do nó adiantou durante uma base e voltou, ou está atrasado agora | Comparar `kubectl exec -n tasks-dev postgres-0 -c wal-archiver --context k3d-homelab -- date -u` com a hora certa. Atrasado: acertar o relógio, e o `ERRO` some. Certo: a base serve para `latest`, mas até o relógio passar dela não sai outra; para voltar às bases diárias, trocar em `/wal-archive/<ID>/base` o nome dela pela hora atual (`AAAAMMDDTHHMMSSZ`) |
 | `ERRO sem espaço para duas bases e uma nova` ou `ERRO base nova falhou e só resta uma base verificada` | A base mais antiga saiu para abrir espaço e a nova falhou no `pg_basebackup` ou no `pg_verifybackup` (o `walctl.sh` tenta de novo em 15 min) | Ler o log logo acima do `ERRO`, corrigir a causa e esperar a base nova; enquanto isso a janela de recuperação é a de uma base só |
 | `AVISO arquivo de outro identificador (<ID>, <N> KiB)` | Um diretório de um banco anterior (volume recriado) fica no PVC. O arquivador não o apaga nem o conta no orçamento | Recuperar o que precisar dele (seção anterior) e apagar com `rm -rf /wal-archive/<ID>` pelo contêiner `wal-archiver` |
 | `failed_count` sobe, o log do `postgres` só diz `archive command failed with exit code 1` e o disco tem espaço | O segmento já existe no arquivo com outro conteúdo (o `archive.sh` não sobrescreve). Acontece se dois bancos usam o mesmo `system_identifier`, por exemplo um volume de dados restaurado de uma cópia física antiga | Mover o diretório `/wal-archive/<ID>` do identificador e deixar o arquivador fazer outra base |

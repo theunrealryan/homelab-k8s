@@ -75,6 +75,21 @@ verdict "arquivo inteiro, latest" "pronto com 300 linhas"
 recover "${instants[0]}"
 verdict "arquivo inteiro, instante no passado" "pronto com 100 linhas"
 
+good=$(in_archive "ls ../base")
+in_archive "cp -a ../base/$good ../base/29990101T000000Z; dd if=/dev/zero of=../base/29990101T000000Z/pg_xact/0000 bs=1 count=60 conv=notrunc 2>/dev/null"
+recover latest
+verdict "base mais nova corrompida depois de aceita, latest" "pronto com 300 linhas"
+says "AVISO: base 29990101T000000Z recusada" "o aviso diz qual base foi recusada"
+says "^base $good\$" "a recuperação usa a base anterior"
+in_archive "chmod 000 ../base/29990101T000000Z/pg_xact/0000"
+recover latest
+verdict "base mais nova ilegível, latest" "pronto com 300 linhas"
+in_archive "mv ../base/$good /wal-archive/good"
+recover latest
+verdict "única base corrompida" "saiu com 1"
+says "passou no pg_verifybackup" "a mensagem diz que nenhuma base serve"
+in_archive "mv /wal-archive/good ../base/$good; rm -r ../base/29990101T000000Z"
+
 late_segment='mkdir /tmp/bin
 printf "#!/bin/sh\ntouch /wal-archive/$SYSID/wal/0000000100000000000000FF.gz\nexec /usr/bin/psql \"\$@\"\n" >/tmp/bin/psql
 chmod +x /tmp/bin/psql
