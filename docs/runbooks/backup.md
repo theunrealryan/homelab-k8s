@@ -336,7 +336,7 @@ kubectl exec postgres-0 -c postgres -n tasks-dev --context k3d-homelab -- sh -c 
 
 | Sintoma | Causa | O que fazer |
 | --- | --- | --- |
-| `last_failed_time` maior que `last_archived_time` e o log do `postgres` com o erro do `gzip` ou do `sync` (`No space left on device`, por exemplo) | O disco do nó encheu. O `local-path` não aplica o tamanho do PVC, então o limite real é o do nó | Liberar espaço no nó; o PostgreSQL tenta de novo sozinho |
+| `last_failed_time` maior que `last_archived_time` e o log do `postgres` com o erro do `gzip` ou do `sync` (`No space left on device`, por exemplo) | O disco do nó encheu | Liberar espaço no nó; o PostgreSQL tenta de novo sozinho |
 | `ERRO arquivo acima do orçamento com uma base só` | Uma base e o WAL desde ela passam de `ARCHIVE_CAPACITY_MB` | O arquivador faz uma base nova na próxima rodada e descarta o que ficou para trás; se repetir, subir o orçamento e o PVC |
 | `ERRO sem espaço para duas bases e uma nova` ou `ERRO base nova falhou e só resta uma base verificada` | A base mais antiga saiu para abrir espaço e a nova falhou no `pg_basebackup` ou no `pg_verifybackup` (o `walctl.sh` tenta de novo em 15 min) | Ler o log logo acima do `ERRO`, corrigir a causa e esperar a base nova; enquanto isso a janela de recuperação é a de uma base só |
 | `AVISO arquivo de outro identificador (<ID>, <N> KiB)` | Um diretório de um banco anterior (volume recriado) fica no PVC. O arquivador não o apaga nem o conta no orçamento | Recuperar o que precisar dele (seção anterior) e apagar com `rm -rf /wal-archive/<ID>` pelo contêiner `wal-archiver` |
