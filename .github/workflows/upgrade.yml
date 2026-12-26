@@ -45,7 +45,7 @@ jobs:
       - name: Upgrade the platform in place from the base commit, with prod under a probe
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+          BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || 'origin/main' }}
         run: bash tests/evidence/summary.sh "Plataforma atualizada no lugar" bash tests/upgrade/run.sh
       - name: Cluster state on failure
         if: failure()

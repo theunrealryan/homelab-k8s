@@ -174,7 +174,7 @@ Seis workflows rodam à parte:
 | Workflow | O que garante | Quando |
 | --- | --- | --- |
 | `bootstrap` | O ambiente inteiro sobe do zero e os controles valem nele ([Subida do zero](#subida-do-zero)) | PR e push na `main` que mudam um caminho do filtro, sob demanda e segunda-feira às 09h17 UTC |
-| `upgrade` | O Terraform do PR entra por cima da plataforma da `main`, no mesmo state, sem destruir recurso nem mudar as linhas do dev e do prod ([Atualização no lugar](#atualização-no-lugar)) | PR que muda `infra/terraform/` ou o próprio ensaio, e sob demanda |
+| `upgrade` | O Terraform do PR entra por cima da plataforma da `main`, no mesmo state, sem destruir recurso do Terraform nem mudar as linhas do dev e do prod ([Atualização no lugar](#atualização-no-lugar)) | PR que muda `infra/terraform/` ou o próprio ensaio, e sob demanda |
 | `recreate` | Um cluster com dados é apagado e recriado na versão nova do K3s, e as linhas do dev e do prod voltam iguais ([ensaio](runbooks/recriar-cluster.md#ensaio)) | PR que muda o K3s, o Postgres da base ou um script do caminho, sob demanda e no dia 1 de cada mês às 09h37 UTC |
 | `drills` | Um nó morre de cada vez sob carga, e o ensaio mede o que cai e o que volta ([medições](medicoes.md#perda-de-um-nó)) | PR que muda `tests/node-loss/` ou o próprio `drills.yml`, sob demanda e no dia 1 de cada mês às 09h57 UTC |
 | `kubeadm-drill` | O cluster kubeadm sobe em duas VMs, passa da 1.35 para a 1.36 sob sondas e volta de um snapshot depois de perder o etcd ([ensaio](runbooks/kubeadm.md#ensaio)) | PR que muda `cluster/kubeadm/` ou o próprio ensaio, e sob demanda |
@@ -217,16 +217,17 @@ O resultado, com as linhas que o comprovam, aparece no resumo de cada run do [`b
 
 ### Atualização no lugar
 
-O `tests/upgrade/run.sh` sobe a `main` com o `bootstrap.sh` dela, grava três tarefas pela API no dev e no prod e aplica o `infra/terraform` do PR sobre o mesmo state. O PR entra já com o merge na `main`, para o plano não desfazer o que ela ganhou depois da branch. Se o `infra/terraform` é igual nos dois lados, termina sem subir o cluster.
+O `tests/upgrade/run.sh` sobe a `main` com o `bootstrap.sh` dela, grava três tarefas pela API no dev e no prod e aplica o `infra/terraform` do PR sobre o mesmo state. O PR entra já com o merge na `main`, para o plano não desfazer o que ela ganhou depois da branch; no disparo manual, entra a branch como está, sobre o ponto em que saiu da `main`. O `k8s/` do PR não entra: o dev e o prod ficam com o da `main`, então um PR que muda os dois lados pode reprovar por depender do manifesto novo. Se o `infra/terraform` é igual nos dois lados, termina sem subir o cluster.
 
 Reprova se:
 
-- o plano destrói ou recria algum recurso, mesmo de propósito. Nesse caso nada é aplicado, e quem revisa decide como fazer a troca no cluster;
+- o plano destrói ou recria algum recurso do Terraform, mesmo de propósito. Nesse caso nada é aplicado, e quem revisa decide como fazer a troca no cluster. Um objeto que some de dentro de um chart aparece só como `update` do release e não reprova;
 - o `apply` falha ou o segundo plano não vem vazio;
+- depois de um refresh, o Argo CD não consegue comparar o `tasks-prod` (`ComparisonError`), ou um alerta de teste não chega ao `alert-sink`;
 - o `post-reboot.sh` não sai com 0 em 20 tentativas, ou falha o `tests/controls/run.sh`, o `tests/ingress/routes.sh` ou o `smoke.sh` do dev ou do prod;
 - as linhas de `tasks` mudam no dev ou no prod.
 
-Uma sonda pede `/ready` do prod a cada segundo, da troca ao fim das conferências, e o resumo do run traz em quantos segundos não veio 200. Esse número não reprova. Do plano, o log mostra só a ação e o endereço de cada recurso.
+Uma sonda pede `/ready` do prod a cada segundo, da troca ao fim das conferências, e o resumo do run traz em quantos segundos não veio 200. Esse número não reprova, e não sai quando o `apply` falha. Do plano, o log mostra só a ação e o endereço de cada recurso.
 
 O Helm não atualiza as CRDs da pasta `crds/` de um chart. Quando a versão muda, o ensaio aplica antes as do chart novo, com `kubectl apply --server-side --force-conflicts`. Vale para o kube-prometheus-stack e para o Alloy (`podlogs.monitoring.grafana.com`). As do chart do Loki são do rollout-operator, desligado aqui, e o ensaio pula CRDs que o cluster não tem. O Argo CD, o cert-manager e o policy-controller não usam essa pasta.
 

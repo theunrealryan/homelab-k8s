@@ -58,6 +58,21 @@ settled() {
   done
   return 1
 }
+argo_compares() {
+  local state
+  kubectl annotate application tasks-prod -n argocd --context "$ctx" --overwrite argocd.argoproj.io/refresh=hard || return 1
+  for _ in $(seq 1 24); do
+    state=$(kubectl get application tasks-prod -n argocd --context "$ctx" -o json)
+    if jq -e '.metadata.annotations["argocd.argoproj.io/refresh"] | not' <<<"$state" >/dev/null; then
+      jq -r '.status.conditions // [] | .[] | "\(.type): \(.message)"' <<<"$state"
+      jq -e '[.status.conditions // [] | .[] | select(.type == "ComparisonError")] == []' <<<"$state" >/dev/null
+      return
+    fi
+    sleep 5
+  done
+  echo "o Argo CD não atualizou a comparação em 120 s"
+  return 1
+}
 same_rows() { rows "$1" | diff -u "$work/$1" -; }
 
 step "plataforma de $base"
@@ -87,7 +102,8 @@ grep -q ' 200$' "$work/probe.log" || fail "a sonda não teve 200 do prod antes d
 while read -r _ chart repo old new; do
   helm show crds "$chart" --repo "$repo" --version "$new" >"$work/crds.yaml"
   [ -s "$work/crds.yaml" ] || continue
-  [ -n "$(kubectl get --ignore-not-found -o name --context "$ctx" -f "$work/crds.yaml")" ] || continue
+  present=$(kubectl get --ignore-not-found -o name --context "$ctx" -f "$work/crds.yaml")
+  [ -n "$present" ] || continue
   step "CRDs do $chart, de $old para $new"
   kubectl apply --server-side --force-conflicts --context "$ctx" -f "$work/crds.yaml"
   kubectl wait --for=condition=Established --timeout=60s --context "$ctx" -f "$work/crds.yaml"
@@ -99,6 +115,8 @@ tf apply -input=false tfplan
 check "segundo plano vazio" no_changes
 check "nós, pods e workloads prontos" settled
 check "controles de rede, de admissão, do banco e de Secrets" bash tests/controls/run.sh
+check "o Argo CD compara o tasks-prod sem erro" argo_compares
+check "alerta entregue no alert-sink" bash tests/signals/delivery.sh "$ctx"
 check "rotas do Ingress" bash tests/ingress/routes.sh
 for ns in tasks-dev tasks-prod; do
   check "smoke no $ns" bash scripts/smoke.sh https://127.0.0.1:8443 "${host[$ns]}" "$work/ca.crt"
