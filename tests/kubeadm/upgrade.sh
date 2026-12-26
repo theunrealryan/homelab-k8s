@@ -75,7 +75,7 @@ expect "versões antes" "$(expected "$k8s_version")" "$(versions)"
 etcdctl snapshot save "/var/backups/etcd/antes-do-upgrade.db" >/dev/null 2>&1
 
 probe_all
-on_cp "while :; do echo \$(date +%T) \$(sudo iptables-save -t nat | grep default/web | grep -o 'to-destination [0-9.:]*' | cut -d' ' -f2 | sort -u | xargs); sleep 1; done" >"$work/rules.log" 2>&1 &
+on_cp "while :; do echo \$(date +%T) \$(sudo iptables-save -t nat 2>/dev/null | grep default/web | grep -o 'to-destination [0-9.:]*' | cut -d' ' -f2 | sort -u | xargs); sleep 1; done" >"$work/rules.log" 2>&1 &
 while :; do echo "$(date +%T) $(timeout 3 kubectl --kubeconfig "$kubeconfig" get endpointslice -l kubernetes.io/service-name=web -o json 2>/dev/null | jq -c '[.items[].endpoints[]? | .nodeName + " " + .addresses[0] + " r=" + (.conditions.ready|tostring) + " s=" + (.conditions.serving|tostring)]')"; sleep 1; done >"$work/slices.log" 2>&1 &
 begin=$(now_ms)
 step "control plane: kubeadm $target"
@@ -106,11 +106,11 @@ measure api "$begin" "$end" "no upgrade inteiro"
 measure tasks "$begin" "$end" "no upgrade inteiro"
 [ "$bad" -gt 0 ] || die "a tasks-api só cabe no $w_name e não falhou com ele drenado; a sonda não mede nada"
 measure web "$begin" "$end" "no upgrade inteiro"
-echo "-- falhas"; awk '$2 != 200 {print strftime("%T", $1 / 1000), $2}' "$work/probe-web.log" | head -40
-echo "-- regras no kcp"; awk '{t=$1; $1=""; if ($0 != p) print t, $0; p=$0}' "$work/rules.log" | head -60
-echo "-- endpointslice"; awk '{t=$1; $1=""; if ($0 != p) print t, $0; p=$0}' "$work/slices.log" | head -80
-echo "-- kube-proxy"; kc -n kube-system logs -l k8s-app=kube-proxy --prefix --timestamps --tail=-1 | cut -c1-300 | head -120
-kc -n kube-system logs -l k8s-app=kube-proxy --prefix --timestamps --tail=-1 --previous | cut -c1-300 | tail -30 || true
+echo "-- falhas"; awk '$2 != 200 {print "F", strftime("%T", $1 / 1000), $2}' "$work/probe-web.log"
+awk '{t=$1; $1=""; if ($0 != p) print "R", t, $0; p=$0}' "$work/rules.log"
+awk '{t=$1; $1=""; if ($0 != p) print "S", t, $0; p=$0}' "$work/slices.log"
+awk '{c=$2 == 200 ? "up" : "down"; if (c != p) print "A", strftime("%T", $1 / 1000), c; p=c}' "$work/probe-api.log"
+kc -n kube-system logs -l k8s-app=kube-proxy --prefix --timestamps --tail=-1 | sed 's/^/K /' | cut -c1-260
 awk -v gap="$gap" 'BEGIN {exit !(gap <= 5)}' || die "a aplicação com 2 réplicas ficou $gap s sem responder; o limite é 5 s"
 echo "ok: aplicação com 2 réplicas sem buraco acima de 5 s"
 bash "$here/netpol-check.sh" "$kubeconfig"
