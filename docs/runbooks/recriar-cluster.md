@@ -167,6 +167,15 @@ terraform -chdir=infra/terraform output -raw grafana_admin_password_command
 terraform -chdir=infra/terraform output -raw argocd_admin_password_command
 ```
 
+O cluster novo tem a imagem do Traefik só no nó em que ele subiu. Baixe-a nos três: quando um nó morre, o Traefik muda para outro depois de 30 s ([Perda de um nó](../medicoes.md#perda-de-um-nó)), e sem a imagem lá a volta espera o download.
+
+```bash
+imagem="docker.io/$(kubectl get deployment traefik -n kube-system --context "$ctx" -o jsonpath='{.spec.template.spec.containers[0].image}')"
+for no in k3d-homelab-server-0 k3d-homelab-agent-0 k3d-homelab-agent-1; do
+  docker exec "$no" crictl pull "$imagem"
+done
+```
+
 Se `certutil -user -store Root "homelab local CA"` acha um certificado, ele é da CA antiga: troque pelo novo ([TLS](../entrega.md#tls)).
 
 ```bash

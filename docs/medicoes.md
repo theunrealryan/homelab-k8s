@@ -10,7 +10,7 @@
 | Com `preStop` de 10 s e keep-alive maior no gunicorn, o rollout não teve resposta fora de 2xx; sem `preStop`, foram 989 | `GET /tasks` a 50 req/s no dev, 1 réplica, 11.252 requisições em 3 rodadas por configuração | O mesmo com escrita ou por HTTPS: as rodadas são de HTTP, antes do TLS. Também não separa o `preStop` do keep-alive, que mudaram juntos; o [controle do `e2e`](#upgrade-e-queda-do-banco-no-e2e) tirou só o `preStop` e teve 37 falhas | [Rollout sob carga](#rollout-sob-carga) |
 | A troca de imagem que aplica a migration 0002 passou sob carga sem resposta fora de 2xx | Uma rodada no `e2e` (run 50947777064): dev com 1 réplica, `maxSurge: 1`, `maxUnavailable: 0` e `preStop` | Que outra migration seja compatível com o pod antigo, que atende enquanto ela roda | [Upgrade e queda do banco](#upgrade-e-queda-do-banco-no-e2e) |
 | Apagado o `postgres-0`, o `/ready` volta a 200 de 1,4 a 3,5 s depois de ele ficar Ready, sem resposta 500 nem reinício da API | Dev no `e2e`, 5 iterações por segundo | Queda longa ou com mais carga. Os 503 subiram de 8 para 30 ou 31, porque agora falham em cerca de 1 s | [Falha rápida sem banco](#falha-rápida-sem-banco) |
-| Com um nó morto, o prod para por cerca de 6 min se o nó tinha o Traefik, falha em metade das requisições por cerca de 50 s se tinha uma das 2 réplicas da API, e só volta com o nó se tinha o Postgres | k3d no CI, um agente morto por vez com `docker kill`, 10 req/s, 3 rodadas | A queda do nó do control plane, a perda de energia e a queda de vários papéis juntos, que o ensaio separa antes de cada caso | [Perda de um nó](#perda-de-um-nó) |
+| Com um nó morto, o prod para por 80 a 107 s se o nó tinha o Traefik (eram 6 min com a tolerância padrão), falha em metade das requisições por cerca de 50 s se tinha uma das 2 réplicas da API, e só volta com o nó se tinha o Postgres | k3d no CI, um agente morto por vez com `docker kill`, 10 req/s, K3s 1.35.12 e Traefik 3.8.1, 4 rodadas antes e 3 depois | A queda do nó do control plane, a perda de energia e a queda de vários papéis juntos, que o ensaio separa antes de cada caso | [Perda de um nó](#perda-de-um-nó) |
 | A 300 req/s, com o HPA começando em 2 réplicas, o p99 passou de 300 ms em 3 de 5 rodadas em 14/12 e em 1 de 5 em 20/12 | Prod no k3d do notebook, k6 no mesmo host, 180 s de carga | A capacidade em outro hardware; a diferença entre os dois dias não foi isolada | [HPA sob carga](#hpa-sob-carga) |
 | Com 4 réplicas prontas desde o início, o p99 passou de 300 ms em 1 de 5 rodadas, e a mediana do p99 caiu de 351 ms para 234 ms | Comparado só com a série que começa em 2 réplicas no mesmo período, 14/12 e 15/12 | Que a diferença se repita: são cinco rodadas por série, e as faixas se sobrepõem | [4 réplicas desde o início](#cinco-rodadas-com-4-réplicas-desde-o-início) |
 | Com a liveness em `GET /metrics`, o pod saturado não reiniciou; com `GET /health`, reiniciou nas 3 rodadas | Dev, 1 réplica com limite de 1 CPU, 300 req/s por 300 s via `port-forward` | Que as falhas diminuam (com `/metrics`, de 14.430 a 39.070 entre rodadas) ou que a sonda perceba todas as threads presas | [Liveness na porta de métricas](#liveness-na-porta-de-métricas-em-2112) |
@@ -132,27 +132,55 @@ O `/ready` volta a 200 em 1,4 a 3,5 s depois do Ready do `postgres-0`: com o pod
 
 `tests/node-loss/run.sh` roda no workflow `drills`, uma vez por mês e em PR que mexa no ensaio. Num ambiente criado pelo `bootstrap.sh`, ele mata um agente por vez com `docker kill`, com 8 `GET` e 2 `POST` por segundo no prod, por HTTPS e com uma conexão nova por requisição. O nó fica fora até os pods dele serem despejados e volta com `docker start`.
 
-O ensaio lê onde cada pod está e, antes de cada caso, move Traefik, CoreDNS e API para que o nó morto tenha só o papel daquele caso. Os casos do Traefik e da API usam o mesmo agente; o do Postgres, o agente do volume. Se o volume nasceu no nó do control plane, o Postgres é recriado num agente. O nó do control plane nunca é morto.
+O ensaio lê onde cada pod está e, antes de cada caso, move Traefik, CoreDNS e API para que o nó morto tenha só o papel daquele caso. Os casos do Traefik e da API usam o mesmo agente; o do Postgres, o agente do volume. Se o volume nasceu no nó do control plane, o Postgres é recriado num agente. O nó do control plane nunca é morto. Salvo onde está escrito, os runs desta seção são no K3s 1.35.12, com o Traefik 3.8.1.
 
-Medido em três rodadas ([51859968433](https://github.com/theunrealryan/homelab-k8s/actions/runs/51859968433), [51864204258](https://github.com/theunrealryan/homelab-k8s/actions/runs/51864204258) e [51868013352](https://github.com/theunrealryan/homelab-k8s/actions/runs/51868013352)), nesta ordem nas colunas:
+### Com a tolerância padrão
+
+Medido em quatro rodadas ([51859968433](https://github.com/theunrealryan/homelab-k8s/actions/runs/51859968433), [51864204258](https://github.com/theunrealryan/homelab-k8s/actions/runs/51864204258), [51868013352](https://github.com/theunrealryan/homelab-k8s/actions/runs/51868013352) e [51872351725](https://github.com/theunrealryan/homelab-k8s/actions/runs/51872351725)), nesta ordem nas colunas:
 
 | Nó morto | Fora de 2xx enquanto durou | Tráfego de volta, desde a morte do nó | O que trouxe de volta |
 | --- | --- | --- | --- |
-| Do Traefik, réplica única | mais de 99% | 362, 375 e 362 s | O despejo do pod, sem o nó |
-| De uma das 2 réplicas da API | 50% | 55, 47 e 51 s | O nó `NotReady`, que tira o pod do Service |
-| Do Postgres do prod | 100% | 11, 16 e 18 s depois de o nó voltar | Só o nó |
+| Do Traefik, réplica única | mais de 99% | 362, 375, 362 e 362 s | O despejo do pod, sem o nó |
+| De uma das 2 réplicas da API | 50% | 55, 47, 51 e 50 s | O nó `NotReady`, que tira o pod do Service |
+| Do Postgres do prod | 100% | 11, 16, 18 e 18 s depois de o nó voltar | Só o nó |
 
 O nó aparece `NotReady` de 45 a 53 s depois de morto. Os pods dele são apagados 300 s mais tarde, o `tolerationSeconds` padrão, e só então o Deployment cria outros.
 
-- **Traefik:** o pod novo ficou `Ready` aos 353, 364 e 349 s. Os 9 a 13 s seguintes são do load balancer do k3d: sem Traefik os três nós recusam a conexão, o nginx marca todos como fora (`no live upstreams`) e só tenta de novo depois do `fail_timeout` de 10 s.
-- **API:** o PDB e o spread não evitam a falha, porque o Traefik continua mandando metade das requisições ao pod morto. Os erros são timeouts de 5 s do cliente. A réplica nova só veio aos 350 a 357 s. Até o nó voltar, de 48 a 55 das cerca de 3.850 requisições de cada rodada passaram de 1 s, porque o load balancer seguiu tentando o nó morto (`upstream timed out`, com `proxy_connect_timeout` de 2 s).
+- **Traefik:** o pod novo ficou `Ready` aos 353, 364, 349 e 359 s. Os 3 a 13 s seguintes são do load balancer do k3d: sem Traefik os três nós recusam a conexão, o nginx marca todos como fora (`no live upstreams`) e só tenta de novo depois do `fail_timeout` de 10 s.
+- **API:** o PDB e o spread não evitam a falha, porque o Traefik continua mandando metade das requisições ao pod morto. Os erros são timeouts de 5 s do cliente. A réplica nova só veio aos 350 a 357 s. Até o nó voltar, de 48 a 55 das cerca de 3.800 requisições de cada rodada passaram de 1 s, porque o load balancer seguiu tentando o nó morto (`upstream timed out`, com `proxy_connect_timeout` de 2 s).
 - **Postgres:** o `postgres-0` fica em `Terminating`, e o StatefulSet não cria outro enquanto o antigo existir. O volume `local-path` também só existe naquele nó. As réplicas da API saem do Service em 14 a 19 s, e a resposta é 503.
 
 Prometheus, Loki, Alertmanager e o Postgres do dev também são StatefulSets e ficaram presos do mesmo jeito quando estavam no nó morto. Sem o Prometheus, nenhum alerta é avaliado.
 
-As 3.643 escritas confirmadas com 201 estavam no banco no fim de cada rodada, e tudo ficou pronto de 15 a 50 s depois de o nó voltar. O `docker kill` mata os processos, mas o cache de página do host continua: isso não prova que a escrita sobrevive a uma perda de energia.
+As 4.932 escritas confirmadas com 201 estavam no banco no fim de cada rodada, e tudo ficou pronto de 15 a 51 s depois de o nó voltar. O `docker kill` mata os processos, mas o cache de página do host continua: isso não prova que a escrita sobrevive a uma perda de energia.
 
-O ensaio reprova se os pods do nó morto não forem despejados, se o prod não responder com o nó fora nos casos do Traefik e da API, se algo não voltar com o nó ou se uma escrita confirmada sumir. As durações são só relatadas.
+### Com 30 s de tolerância no Traefik
+
+`infra/terraform/traefik.tf` deixa o Traefik num nó `not-ready` ou `unreachable` por 30 s, em vez de 300, e desiste em 1 s de abrir conexão com um pod (`dialTimeout`, 30 s por padrão). O mesmo ensaio só com essas duas mudanças, nos runs [51872557709](https://github.com/theunrealryan/homelab-k8s/actions/runs/51872557709), [51899422751](https://github.com/theunrealryan/homelab-k8s/actions/runs/51899422751) e [51903680588](https://github.com/theunrealryan/homelab-k8s/actions/runs/51903680588). O terceiro mediu tudo isto e foi reprovado depois, na troca do PVC de dumps ([Quando o nó do Postgres não volta](#quando-o-nó-do-postgres-não-volta)):
+
+| Nó do Traefik morto | Antes, 4 rodadas | Com 30 s, 3 rodadas |
+| --- | --- | --- |
+| Pod despejado | 346 a 352 s | 76, 87 e 81 s |
+| Pod novo `Ready` em outro nó | 349 a 364 s | 80, 100 e 94 s |
+| Prod sem resposta | 362 a 375 s | 80, 107 e 95 s |
+
+O que sobra é a detecção do nó morto (46 a 58 s), os 30 s da tolerância e a subida do pod, que levou de 4 a 13 s.
+
+Com o CoreDNS no mesmo nó morto, numa rodada no K3s 1.35.5 com o Traefik 3.6.13 ([51897522951](https://github.com/theunrealryan/homelab-k8s/actions/runs/51897522951)), o prod voltou em 83 s, e o CoreDNS só aos 350 s. A falta do DNS não segura a volta do Traefik, e por isso o CoreDNS ficou com a tolerância padrão.
+
+No caso da API, o `dialTimeout` sozinho não muda quanto falha: 257 de 510 requisições em 51 s, 209 de 416 em 42 s e 250 de 494 em 50 s. Muda a resposta, que passa de um timeout de 5 s no cliente para um 504 do Traefik. O caso do Postgres ficou igual, com o tráfego de 13 a 34 s depois de o nó voltar.
+
+Duas mudanças ficaram de fora. Uma segunda réplica do Traefik teria o próprio balde de rate limit, e os 400 req/s por host virariam 800 ([ADR 0006](adr/0006-rate-limit-global-por-host.md)). E o `node-monitor-grace-period`, que encurtaria a detecção, só muda recriando o cluster e pode dar por morto um nó que só está lento.
+
+### Quando o nó do Postgres não volta
+
+O fim do ensaio mata o nó do Postgres de novo e segue o [runbook](runbooks/backup.md#o-nó-não-volta): tira o nó do cluster, sobe o Postgres vazio em outro e restaura um dump tirado antes da queda. O prod voltou a gravar 134, 139 e 135 s depois de o nó morrer, sem contar o tempo de alguém perceber e achar o dump. Nos dois primeiros runs, as 1.679 e 1.713 tarefas do dump voltaram, e a gravada depois dele se perdeu. No segundo, o ensaio foi até o fim do runbook: recriou o PVC de dumps, fez um backup e passou no `prod-preflight.sh`. Com o nó fora, só o Loki continuou parado, porque o volume dele estava lá.
+
+O terceiro run parou porque o ensaio apagava o PVC `postgres-backups` sem olhar o nó. O PVC estava num nó saudável, o pod concluído do último backup o segurou em `Terminating`, e o comando estourou os 120 s. O ensaio passou a seguir a condição do runbook: só apaga se ele era do nó morto.
+
+### O que o ensaio exige
+
+O ensaio reprova se os pods do nó morto não forem despejados, se o prod não responder com o nó fora nos casos do Traefik e da API, se algo não voltar com o nó, se uma escrita confirmada sumir, se o restore não trouxer exatamente o dump, se o `prod-preflight.sh` recusar o prod restaurado ou se, sem o nó, faltar algo que não dependia do disco dele. As durações são só relatadas.
 
 ## HPA sob carga
 
