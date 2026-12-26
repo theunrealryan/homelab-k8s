@@ -387,6 +387,18 @@ def relaxed(selector):
     return render(selector.name, kept)
 
 
+def control_plane_copies():
+    names = '__name__=~"(apiserver|etcd|workqueue|scheduler|apiextensions|aggregator)_.+"'
+    problems = []
+    if not has_series(f'{{job="apiserver",{names}}}', "prometheus"):
+        problems.append("o job apiserver não coleta as métricas do control plane")
+    if not has_series('kubelet_node_name{job="kubelet",metrics_path="/metrics"}', "prometheus"):
+        problems.append("o job kubelet não coleta as métricas do próprio kubelet")
+    if has_series(f'{{job="kubelet",{names}}}', "prometheus"):
+        problems.append("o job kubelet guarda outra cópia das métricas do control plane; confira kubelet.serviceMonitor.metricRelabelings")
+    return problems
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     sys.stderr.reconfigure(encoding="utf-8")
@@ -404,7 +416,8 @@ def main():
         for selector in pending:
             selector.found = has_series(selector.text, selector.kind)
         pending = [s for s in pending if not s.found]
-        if not pending or time.time() >= deadline:
+        copies = control_plane_copies()
+        if not (pending or copies) or time.time() >= deadline:
             break
         time.sleep(POLL_SECONDS)
     waited = time.time() - started
@@ -412,7 +425,7 @@ def main():
     for selector in exempt:
         selector.found = has_series(selector.text, selector.kind)
 
-    failures = list(problems)
+    failures = problems + copies
     for selector in selectors:
         if selector.exemption is None and not selector.found:
             failures.append(f"seletor sem série: {selector.text}\n" + origins(selector) + f"\n  diagnóstico: {diagnose(selector)}")
