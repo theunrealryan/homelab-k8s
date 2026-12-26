@@ -44,6 +44,7 @@ patch_app() {
     then .status.operationState = {phase: "Succeeded", startedAt: "2026-01-02T10:00:00Z", message: "ok", operation: $v, syncResult: {revision: $v.sync.revision, resources: [{kind: "Service", name: "postgres", status: "Synced"}]}}
     else .status.operationState += {phase: "Failed", message: "Operation terminated"} end' "$1"
   if [ -e "$STUB/polls" ]; then edit '.status.operationState.phase = "Running"'; fi
+  if [ -e "$STUB/killed" ]; then kill -TERM "$PPID"; fi
   if [ -e "$STUB/result" ]; then
     edit "$(cat "$STUB/result")"
     rm "$STUB/result"
@@ -550,6 +551,11 @@ for broken in lost flaky; do
   verdict "prod-sync sem resposta ($broken) sai com 1 no limite" "1 1" "$rc $(says 'sem resultado em 2 s')"
   verdict "prod-sync sem resposta ($broken) diz que a operação continua" 1 "$(says "$still_running")"
 done
+
+sync_done
+touch "$state/on-sync/killed"
+prod_sync "$good" ctx
+verdict "prod-sync interrompido durante o pedido diz que ele pode ter chegado" "1 1 0" "$([ "$rc" -ne 0 ] && echo 1 || echo 0) $(says 'pode ter recebido a operação') $(says "$still_running")"
 
 postgres_stuck
 prod_sync "$good" ctx

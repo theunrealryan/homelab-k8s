@@ -51,7 +51,9 @@ die() {
   exit 1
 }
 on_exit() {
-  if [ "$pending" = 1 ]; then
+  if [ "$pending" = asked ]; then
+    echo "o script saiu durante o pedido, e o Argo CD pode ter recebido a operação; confira antes de repetir: $look" >&2
+  elif [ "$pending" = 1 ]; then
     echo "o script saiu antes do resultado, e a operação pedida continua no Argo CD; para olhar: $look" >&2
   fi
 }
@@ -111,9 +113,12 @@ run_sync() {
   id="prod-sync-$(date +%s)-$$-$dry"
   stuck=0
   warned=0
+  pending=asked
   patch_app "$(jq -cn --arg sha "$sha" --arg id "$id" --argjson dry "$dry" --argjson prune "$with_prune" \
-    '[{op: "add", path: "/operation", value: {initiatedBy: {username: "admin"}, info: [{name: "id", value: $id}], sync: ({revision: $sha, syncOptions: ["ServerSideApply=true"]} + if $prune then {prune: true} else {} end + if $dry then {dryRun: true} else {} end)}}]')" >/dev/null ||
+    '[{op: "add", path: "/operation", value: {initiatedBy: {username: "admin"}, info: [{name: "id", value: $id}], sync: ({revision: $sha, syncOptions: ["ServerSideApply=true"]} + if $prune then {prune: true} else {} end + if $dry then {dryRun: true} else {} end)}}]')" >/dev/null || {
+    pending=0
     die "o kubectl não confirmou o pedido; confira antes de repetir: $look"
+  }
   pending=1
   while :; do
     if read_app; then
