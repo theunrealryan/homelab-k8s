@@ -277,7 +277,7 @@ echo "== Postgres do prod no $database; o outro agente é o $other"
 
 place tasks-prod tasks-api "$server" "$database"
 place kube-system traefik "$other"
-place kube-system coredns "$server" "$database"
+place kube-system coredns "$other"
 lose traefik "$other" kube-system traefik
 
 place kube-system traefik "$server"
