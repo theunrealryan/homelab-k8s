@@ -1,0 +1,55 @@
+name: drills
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/drills.yml
+      - tests/node-loss/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drills-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  # renovate: datasource=github-releases depName=k3d-io/k3d
+  K3D_VERSION: v5.9.0
+  K3D_SHA256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
+  # renovate: datasource=github-releases depName=hashicorp/terraform
+  TERRAFORM_VERSION: 1.17.3
+
+jobs:
+  node-loss:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - name: Install k3d
+        run: |
+          base="https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}"
+          dir="$(mktemp -d)"
+          curl -fsSL -o "$dir/k3d-linux-amd64" "$base/k3d-linux-amd64"
+          echo "${K3D_SHA256}  $dir/k3d-linux-amd64" | sha256sum -c -
+          sudo install -m 0755 "$dir/k3d-linux-amd64" /usr/local/bin/k3d
+      - name: Bring everything up from an empty runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash tests/evidence/summary.sh "Ambiente sobe de um runner vazio" bash scripts/bootstrap.sh
+      - name: Lose the node of Traefik, of one API replica and of Postgres under load
+        run: bash tests/evidence/summary.sh "Perda de um nó de cada vez sob carga" bash tests/node-loss/run.sh
+      - name: Cluster state on failure
+        if: failure()
+        run: |
+          kubectl get pods -A --context k3d-homelab -o wide || true
+          kubectl get events -A --context k3d-homelab --sort-by=.lastTimestamp | tail -40 || true
