@@ -76,6 +76,35 @@ place() {
   placed "$ns" "$app" "$@" || fail "$ns/$app não ficou em: $*"
 }
 
+retain_volume() {
+  local pv
+  pv=$(kubectl get pvc "$1" -n tasks-prod --context "$ctx" -o jsonpath='{.spec.volumeName}')
+  kubectl patch pv "$pv" --context "$ctx" -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
+}
+
+volume_node() {
+  local pv
+  pv=$(kubectl get pvc "$1" -n tasks-prod --context "$ctx" -o jsonpath='{.spec.volumeName}')
+  kubectl get pv "$pv" --context "$ctx" -o jsonpath='{.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0]}'
+}
+
+everything_back() {
+  local rc=1 start="$2"
+  while [ $((SECONDS - start)) -lt "$back_limit" ]; do
+    rc=0
+    timeout 60 bash "$repo/scripts/post-reboot.sh" "$ctx" >"$work/post-reboot" 2>&1 || rc=$?
+    if [ "$rc" -eq 0 ] && [ -z "$(unavailable)" ]; then
+      echo "ok: $1: tudo pronto de novo $((SECONDS - start)) s depois de o nó voltar"
+      return 0
+    fi
+    sleep 3
+  done
+  echo "FALHOU: $1: ainda há o que não voltou $back_limit s depois de o nó voltar:" >&2
+  cat "$work/post-reboot" >&2
+  unavailable >&2
+  return 1
+}
+
 move_postgres_off_server() {
   echo "o volume do Postgres do prod nasceu no $server: criando outro num agente"
   kubectl scale statefulset/postgres --replicas=0 -n tasks-prod --context "$ctx"
@@ -85,6 +114,7 @@ move_postgres_off_server() {
   kubectl scale statefulset/postgres --replicas=1 -n tasks-prod --context "$ctx"
   kubectl rollout status statefulset/postgres -n tasks-prod --context "$ctx" --timeout=300s
   kubectl uncordon "$server" --context "$ctx"
+  retain_volume data-postgres-0
   kubectl rollout restart deployment/tasks-api -n tasks-prod --context "$ctx"
   bash "$repo/scripts/app-role.sh" tasks-prod "$ctx"
   kubectl rollout status deployment/tasks-api -n tasks-prod --context "$ctx" --timeout=300s
@@ -130,7 +160,7 @@ balancer_errors() {
 }
 
 lose() {
-  local name="$1" victim="$2" ns="${3:-}" app="${4:-}" killed returned rc start pid
+  local name="$1" victim="$2" ns="${3:-}" app="${4:-}" killed returned start pid
   local log="$work/$name"
   echo "== $name: docker kill no $victim"
   kubectl get pods -n tasks-prod -o wide --context "$ctx"
@@ -170,22 +200,7 @@ lose() {
   returned=$(date +%s.%N)
   docker start "$victim" >/dev/null
   start=$SECONDS
-  rc=1
-  while [ $((SECONDS - start)) -lt "$back_limit" ]; do
-    rc=0
-    timeout 60 bash "$repo/scripts/post-reboot.sh" "$ctx" >"$work/post-reboot" 2>&1 || rc=$?
-    if [ "$rc" -eq 0 ] && [ -z "$(unavailable)" ]; then break; fi
-    rc=1
-    sleep 3
-  done
-  if [ "$rc" -eq 0 ]; then
-    echo "ok: $name: tudo pronto de novo $((SECONDS - start)) s depois de o nó voltar"
-  else
-    echo "FALHOU: $name: ainda há o que não voltou $back_limit s depois de o nó voltar:" >&2
-    cat "$work/post-reboot" >&2
-    unavailable >&2
-    failed=1
-  fi
+  everything_back "$name" "$start" || failed=1
   sleep "$settle"
   for pid in "${pids[@]}"; do
     if ! kill -0 "$pid" 2>/dev/null; then
@@ -197,6 +212,102 @@ lose() {
 
   python3 "$drill" report "$name" "$victim" "$killed" "$returned" "$log.traffic" "$log.timeline" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
   python3 "$drill" verify "$host" "$work/ca.crt" "${logs[@]}" || failed=1
+}
+
+pg() {
+  kubectl exec postgres-0 -c postgres -n tasks-prod --context "$ctx" -- psql -X -U postgres -d tasks -v ON_ERROR_STOP=1 -tAqc "$1"
+}
+
+node_ready() {
+  kubectl get node "$1" --context "$ctx" --request-timeout=5s -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
+}
+
+wait_node() {
+  local start=$SECONDS
+  until [ "$(node_ready "$1" 2>/dev/null)" = "$2" ]; do
+    [ $((SECONDS - start)) -lt 180 ] || fail "$1 não chegou a Ready=$2 em 180 s"
+    sleep 2
+  done
+}
+
+tied_to() {
+  local pinned
+  pinned=$(kubectl get pv --context "$ctx" -o json | jq -c --arg node "$1" '[.items[]
+    | select(any(.spec.nodeAffinity.required.nodeSelectorTerms[]?.matchExpressions[]?; .values | index($node)))
+    | {ns: .spec.claimRef.namespace, pvc: .spec.claimRef.name}]')
+  kubectl get statefulsets -A --context "$ctx" -o json | jq -r --argjson pinned "$pinned" '.items[]
+    | .metadata.namespace as $ns | .metadata.name as $name
+    | ([.spec.volumeClaimTemplates[]?.metadata.name + "-" + $name + "-0"] + [.spec.template.spec.volumes[]?.persistentVolumeClaim.claimName | values]) as $claims
+    | select(any($pinned[]; .ns == $ns and (.pvc as $pvc | $claims | index($pvc))))
+    | "StatefulSet \($ns)/\($name):", (if $ns == "tasks-dev" then "Deployment tasks-dev/tasks-api:" else empty end)'
+}
+
+replace_dead_node() {
+  local victim="$1" revision dump kept after start pinned rest job
+  echo "== restore: o $victim morre e não volta; o prod vem do último dump"
+  revision=$(kubectl get application tasks-prod -n argocd --context "$ctx" -o jsonpath='{.status.history[-1:].revision}')
+  dump=$(BACKUP_DIR="$work" bash "$repo/scripts/backup.sh" tasks-prod "$ctx")
+  kept=$(pg "select count(*) from tasks")
+  pg "insert into tasks (title) values ('gravada depois do dump')"
+  docker kill "$victim" >/dev/null
+  start=$SECONDS
+  wait_node "$victim" Unknown
+
+  kubectl scale statefulset postgres --replicas=0 -n tasks-prod --context "$ctx"
+  kubectl delete node "$victim" --context "$ctx"
+  kubectl wait --for=delete pod/postgres-0 -n tasks-prod --context "$ctx" --timeout=180s
+  kubectl delete pvc data-postgres-0 -n tasks-prod --context "$ctx" --timeout=120s
+  kubectl scale statefulset postgres --replicas=1 -n tasks-prod --context "$ctx"
+  kubectl rollout status statefulset/postgres -n tasks-prod --context "$ctx" --timeout=300s
+  CONFIRM=tasks-prod BACKUP_DIR="$work" bash "$repo/scripts/restore.sh" tasks-prod "$dump" "$ctx"
+  bash "$repo/scripts/backup-role.sh" tasks-prod "$ctx"
+  bash "$repo/scripts/smoke.sh" https://127.0.0.1:8443 "$host" "$work/ca.crt"
+  echo "== restore: prod de volta $((SECONDS - start)) s depois de o nó morrer, no $(nodes_of tasks-prod postgres)"
+  if [ "$(volume_node postgres-backups)" = "$victim" ]; then
+    echo "== restore: o PVC de dumps estava no $victim: apagando para o Argo CD criar outro"
+    kubectl delete pvc postgres-backups -n tasks-prod --context "$ctx" --timeout=120s
+    bash "$repo/scripts/prod-sync.sh" "$revision" "$ctx"
+  else
+    echo "== restore: o PVC de dumps está em outro nó e fica como está"
+  fi
+  job="depois-da-troca-$(date +%s)"
+  kubectl create job "$job" --from=cronjob/postgres-backup -n tasks-prod --context "$ctx"
+  kubectl wait --for=condition=complete "job/$job" -n tasks-prod --context "$ctx" --timeout=300s
+  retain_volume data-postgres-0
+  retain_volume postgres-backups
+  kubectl get pv --context "$ctx" -o json |
+    jq -r '.items[] | select(.status.phase == "Released" and .spec.claimRef.namespace == "tasks-prod") | .metadata.name' |
+    xargs kubectl delete pv --context "$ctx"
+  bash "$repo/scripts/prod-preflight.sh" "$revision" "$ctx" data-postgres-0,postgres-backups
+
+  after=$(pg "select count(*) from tasks")
+  if [ "$after" != "$kept" ] || [ "$(pg "select count(*) from tasks where title = 'gravada depois do dump'")" != 0 ]; then
+    echo "FALHOU: restore: $after tarefas no banco, esperado as $kept do dump" >&2
+    failed=1
+  else
+    echo "ok: restore: as $kept tarefas do dump voltaram, e a gravada depois dele se perdeu"
+  fi
+
+  pinned=$(tied_to "$victim")
+  start=$SECONDS
+  while :; do
+    rest=$(unavailable | grep -vF "${pinned:-nenhum}" || true)
+    [ -n "$rest" ] || break
+    if [ $((SECONDS - start)) -ge 300 ]; then
+      echo "FALHOU: restore: sem o $victim, isto deveria estar de pé: $rest" >&2
+      failed=1
+      break
+    fi
+    sleep 3
+  done
+  echo "== restore: o que só volta com o $victim, porque o volume está nele"
+  unavailable
+
+  docker start "$victim" >/dev/null
+  wait_node "$victim" True
+  everything_back restore "$SECONDS" || failed=1
+  [ "$(nodes_of tasks-prod postgres)" != "$victim" ] || fail "o Postgres voltou para o $victim"
+  echo "ok: restore: o $victim, religado depois, entrou de novo no cluster, e o Postgres ficou no outro nó"
 }
 
 kubectl get secret homelab-ca -n cert-manager --context "$ctx" -o jsonpath='{.data.ca\.crt}' | base64 -d >"$work/ca.crt"
@@ -227,6 +338,8 @@ place kube-system traefik "$server"
 place kube-system coredns "$server" "$other"
 place tasks-prod tasks-api "$server" "$other"
 lose postgres "$database"
+
+replace_dead_node "$database"
 
 [ "$failed" -eq 0 ]
 echo "perda de nó ensaiada em $SECONDS s"
