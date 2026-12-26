@@ -82,6 +82,12 @@ retain_volume() {
   kubectl patch pv "$pv" --context "$ctx" -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
 }
 
+volume_node() {
+  local pv
+  pv=$(kubectl get pvc "$1" -n tasks-prod --context "$ctx" -o jsonpath='{.spec.volumeName}')
+  kubectl get pv "$pv" --context "$ctx" -o jsonpath='{.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0]}'
+}
+
 everything_back() {
   local rc=1 start="$2"
   while [ $((SECONDS - start)) -lt "$back_limit" ]; do
@@ -257,8 +263,13 @@ replace_dead_node() {
   bash "$repo/scripts/backup-role.sh" tasks-prod "$ctx"
   bash "$repo/scripts/smoke.sh" https://127.0.0.1:8443 "$host" "$work/ca.crt"
   echo "== restore: prod de volta $((SECONDS - start)) s depois de o nó morrer, no $(nodes_of tasks-prod postgres)"
-  kubectl delete pvc postgres-backups -n tasks-prod --context "$ctx" --timeout=120s
-  bash "$repo/scripts/prod-sync.sh" "$revision" "$ctx"
+  if [ "$(volume_node postgres-backups)" = "$victim" ]; then
+    echo "== restore: o PVC de dumps estava no $victim: apagando para o Argo CD criar outro"
+    kubectl delete pvc postgres-backups -n tasks-prod --context "$ctx" --timeout=120s
+    bash "$repo/scripts/prod-sync.sh" "$revision" "$ctx"
+  else
+    echo "== restore: o PVC de dumps está em outro nó e fica como está"
+  fi
   job="depois-da-troca-$(date +%s)"
   kubectl create job "$job" --from=cronjob/postgres-backup -n tasks-prod --context "$ctx"
   kubectl wait --for=condition=complete "job/$job" -n tasks-prod --context "$ctx" --timeout=300s
