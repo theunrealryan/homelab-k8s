@@ -83,6 +83,16 @@ if [ -n "$deleting" ]; then
 fi
 echo "nenhum PV do tasks-prod com reclaimPolicy Delete ($(grep -c . <<<"$volumes" || true) PVs)"
 
+claims=$(kubectl get pvc -n tasks-prod --context "$ctx" -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.deletionTimestamp}{"\n"}{end}') ||
+  { echo "não consegui listar os PVCs do tasks-prod no contexto $ctx" >&2; exit 1; }
+leaving=$(awk '$2 != "" {print $1 " (desde " $2 ")"}' <<<"$claims")
+if [ -n "$leaving" ]; then
+  echo "PVCs do tasks-prod marcados para remoção: $(tr '\n' ' ' <<<"$leaving")" >&2
+  echo "cada um some quando o pod que o usa sair, e um sync que troque o pod subiria com o volume vazio; veja \"PVC do prod apagado\" em docs/runbooks/backup.md" >&2
+  exit 1
+fi
+echo "nenhum PVC do tasks-prod marcado para remoção"
+
 if [ -n "$expected_claims" ]; then
   expected=$(tr ',' '\n' <<<"$expected_claims" | sort)
   found=$(awk 'NF {print $3}' <<<"$volumes" | sort)
