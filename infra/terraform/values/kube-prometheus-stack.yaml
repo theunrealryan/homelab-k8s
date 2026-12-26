@@ -172,6 +172,11 @@ grafana:
 
 prometheus-node-exporter:
   namespaceOverride: ${node_exporter_ns}
+  securityContext:
+    fsGroup: 65531
+    runAsGroup: 65531
+    runAsNonRoot: true
+    runAsUser: 65531
   extraArgs:
     - --collector.textfile.directory=/host/textfile
   extraHostVolumeMounts:

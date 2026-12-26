@@ -36,7 +36,7 @@ Limites conhecidos: a API não tem autenticação, e o Grafana continua em HTTP.
 
 O Alloy roda sem root e sem capabilities, e lê os logs pela API do Kubernetes, sem diretório do host. A raiz do sistema de arquivos dele é só leitura; as posições de leitura dos logs ficam num `emptyDir` em `/tmp/alloy` e sobrevivem a um restart do container, não à troca do pod.
 
-O node-exporter usa a rede do nó, onde NetworkPolicy não se aplica; a porta 9100 dele fica aberta na rede do nó.
+O node-exporter usa a rede do nó, onde NetworkPolicy não se aplica; a porta 9100 dele fica aberta na rede do nó. Ele também vê o `/proc` do host, e por ele um processo lê os arquivos de outro que tenha os mesmos UID e GID, inclusive o token da ServiceAccount. O padrão do chart, 65534 nos dois, é também o do prometheus-operator, que escreve Secrets no cluster todo. Por isso o node-exporter roda com UID e GID 65531, só dele, e o `tests/controls/run.sh` reprova outro pod que declare esse UID.
 
 Conferido com dry-run no servidor dos templates dos charts, hooks incluídos, e com o restart de um Deployment de cada namespace.
 
@@ -200,7 +200,7 @@ Os binários baixados no CI (k3d, k6, kubeconform, age e o tester do policy-cont
 O job `from-scratch` roda o `bootstrap.sh` num runner vazio, com backup, restore, recuperação a um instante no dev e sync do prod ([Subir do zero](bootstrap.md#subir-do-zero)). No cluster de pé, roda:
 
 - `tests/backup/placement.sh`: os dumps do prod ficam em outro nó que não o do banco;
-- `tests/controls/run.sh`: bloqueios de rede, de imagem, de Pod Security, do papel da API no banco e de leitura de Secrets, cada grupo com um controle positivo;
+- `tests/controls/run.sh`: bloqueios de rede, de imagem, de Pod Security, do papel da API no banco e de leitura de Secrets, cada grupo com um controle positivo, e o UID só do node-exporter;
 - `tests/ingress/routes.sh`: os três Ingress e os dois IngressRoute respondem, e cada Ingress tem no status o endereço do Traefik;
 - `tests/controls/offline.sh`: sem internet, o webhook sobe, o status do prod continua mudando e o prod não admite pod novo;
 - `tests/signals/run.sh`: os seletores das regras e dos dashboards acham séries;
