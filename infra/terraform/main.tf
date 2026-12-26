@@ -117,6 +117,7 @@ locals {
     alert-sink         = ["alertmanager"]
     kube-state-metrics = ["prometheus"]
     alloy              = ["prometheus"]
+    blackbox-exporter  = ["prometheus"]
   }
 }
 
