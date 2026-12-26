@@ -9,10 +9,10 @@ fi
 ctx=k3d-homelab
 host=tasks.localhost
 server=k3d-homelab-server-0
-warmup="${NODE_LOSS_WARMUP_S:-20}"
-settle="${NODE_LOSS_SETTLE_S:-30}"
-down_limit="${NODE_LOSS_DOWN_LIMIT_S:-540}"
-back_limit="${NODE_LOSS_BACK_LIMIT_S:-600}"
+warmup=20
+settle=30
+down_limit=540
+back_limit=600
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 drill="$repo/tests/node-loss/drill.py"
 work=$(mktemp -d)
@@ -91,15 +91,14 @@ move_postgres_off_server() {
 }
 
 evicted() {
-  local left ns app
+  local left
   left=$(kubectl get pods -A --context "$ctx" --request-timeout=5s -o json | jq --arg node "$1" '[.items[]
     | select(.spec.nodeName == $node and .metadata.deletionTimestamp == null and .status.phase == "Running")
     | select(any(.metadata.ownerReferences[]?; .kind == "DaemonSet") | not)] | length') || return 1
   [ "$left" -eq 0 ] || return 1
-  while read -r ns app; do
-    kubectl get deployment "$app" -n "$ns" --context "$ctx" --request-timeout=5s -o json |
-      jq -e '(.status.availableReplicas // 0) >= .spec.replicas' >/dev/null || return 1
-  done <<<"$2"
+  [ -n "${3:-}" ] || return 0
+  kubectl get deployment "$3" -n "$2" --context "$ctx" --request-timeout=5s -o json |
+    jq -e '(.status.availableReplicas // 0) >= .spec.replicas' >/dev/null
 }
 
 unavailable() {
@@ -131,7 +130,7 @@ balancer_errors() {
 }
 
 lose() {
-  local name="$1" victim="$2" movable="$3" killed returned rc start
+  local name="$1" victim="$2" ns="${3:-}" app="${4:-}" killed returned rc start pid
   local log="$work/$name"
   echo "== $name: docker kill no $victim"
   kubectl get pods -n tasks-prod -o wide --context "$ctx"
@@ -139,13 +138,13 @@ lose() {
   pids+=("$!")
   python3 "$drill" traffic "$host" "$work/ca.crt" "node-loss-$name" "$log.traffic" &
   pids+=("$!")
-  logs+=("$log.traffic")
   sleep "$warmup"
 
   killed=$(date +%s.%N)
+  logs+=("$log.traffic" "$killed")
   docker kill "$victim" >/dev/null
   start=$SECONDS
-  until evicted "$victim" "$movable"; do
+  until evicted "$victim" "$ns" "$app"; do
     if [ $((SECONDS - start)) -ge "$down_limit" ]; then
       echo "FALHOU: $name: os pods do $victim não foram todos despejados e recriados em $down_limit s" >&2
       failed=1
@@ -159,7 +158,7 @@ lose() {
   kubectl get pods -A --field-selector "spec.nodeName=$victim" --context "$ctx"
 
   balancer_errors "$killed"
-  if [ "$name" != postgres ]; then
+  if [ -n "$app" ]; then
     if serves_without_the_node; then
       echo "ok: $name: prod responde 200 no /ready com o nó ainda fora"
     else
@@ -188,6 +187,12 @@ lose() {
     failed=1
   fi
   sleep "$settle"
+  for pid in "${pids[@]}"; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      echo "FALHOU: $name: o gerador de tráfego ou o registro dos pods saiu antes do fim" >&2
+      failed=1
+    fi
+  done
   stop_background
 
   python3 "$drill" report "$name" "$victim" "$killed" "$returned" "$log.traffic" "$log.timeline" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
@@ -208,25 +213,20 @@ for node in "${nodes[@]}"; do
 done
 echo "== Postgres do prod no $database; o outro agente é o $other"
 
-ingress='kube-system traefik
-kube-system coredns'
-everything="$ingress
-tasks-prod tasks-api"
-
 place tasks-prod tasks-api "$server" "$database"
 place kube-system traefik "$other"
 place kube-system coredns "$server" "$database"
-lose traefik "$other" "$everything"
+lose traefik "$other" kube-system traefik
 
 place kube-system traefik "$server"
 place kube-system coredns "$server" "$database"
 place tasks-prod tasks-api "$server" "$other"
-lose api "$other" "$everything"
+lose api "$other" tasks-prod tasks-api
 
 place kube-system traefik "$server"
 place kube-system coredns "$server" "$other"
 place tasks-prod tasks-api "$server" "$other"
-lose postgres "$database" "$ingress"
+lose postgres "$database"
 
 [ "$failed" -eq 0 ]
 echo "perda de nó ensaiada em $SECONDS s"

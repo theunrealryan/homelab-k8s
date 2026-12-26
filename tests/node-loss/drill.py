@@ -212,19 +212,23 @@ def verify(host, ca, logs):
         after = page[-1]["id"]
     titles = collections.Counter(stored.values())
     confirmed = lost = ghosts = 0
-    for path in logs:
-        for _, method, detail, _, task, title in read_traffic(path):
+    for path, killed in zip(logs[::2], logs[1::2], strict=True):
+        before = 0
+        for at, method, detail, _, task, title in read_traffic(path):
             if method != "POST":
                 continue
             if detail == "201":
                 confirmed += 1
+                before += at < float(killed)
                 if stored.get(task) != title:
                     lost += 1
                     print(f"escrita confirmada que sumiu: id {task}, {title}, no banco: {stored.get(task)}")
             elif titles[title]:
                 ghosts += 1
+        if not before:
+            sys.exit(f"FALHOU: nenhuma escrita confirmada antes de o nó morrer em {path}")
     print(f"escritas sem 201 que mesmo assim foram gravadas: {ghosts}")
-    if lost or not confirmed:
+    if lost:
         sys.exit(f"FALHOU: {lost} de {confirmed} escritas confirmadas sumiram")
     print(f"ok: {confirmed} escritas confirmadas com 201, todas no banco")
 
