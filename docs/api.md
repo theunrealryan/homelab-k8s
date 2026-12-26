@@ -12,7 +12,7 @@
 | `GET` | `/health` | Confirma que o processo responde, sem tocar no banco. A sonda de liveness usa a porta `metrics` ([ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)) |
 | `GET` | `/ready` | *Readiness*: testa o Postgres e confere se o schema está na versão que o código espera |
 
-As métricas Prometheus ficam em `:9100/metrics`, na porta `metrics` do mesmo Service. O Ingress só encaminha para a porta `http`, e a NetworkPolicy só deixa o Prometheus chegar na `metrics`. Corpos acima de 16 KiB recebem 413: até 32 KiB quem responde é a API, com o erro em JSON; acima disso é o Traefik, com o texto `Request Entity Too Large` ([Entrada](seguranca.md#entrada)). Um JSON aninhado demais para o parser (16 mil `[` cabem nos 16 KiB) recebe 400 como qualquer corpo inválido. Um método fora dos aceitos pela rota recebe 405 com o header `Allow`.
+As métricas Prometheus ficam em `:9100/metrics`, na porta `metrics` do mesmo Service. O Ingress só encaminha para a porta `http`, e a NetworkPolicy só deixa o Prometheus chegar na `metrics`. Num `POST` ou `PUT`, um corpo acima de 16 KiB recebe 413, com qualquer `Content-Type` e também em blocos (*chunked*): até 32 KiB quem responde é a API, com o erro em JSON; acima disso é o Traefik, com o texto `Request Entity Too Large` ([Entrada](seguranca.md#entrada)). Um JSON aninhado demais para o parser (16 mil `[` cabem nos 16 KiB) recebe 400 como qualquer corpo inválido. Um método fora dos aceitos pela rota recebe 405 com o header `Allow`.
 
 Um 503 num `POST`, `PUT` ou `DELETE` não garante que nada foi gravado: se a conexão com o banco cai depois do `COMMIT` e antes da resposta dele, a API não sabe o resultado. Repetir o `POST` pode criar a tarefa duas vezes, e repetir um `PUT` com o mesmo `If-Match` pode dar 412 por causa da própria escrita. Antes de repetir, leia a tarefa ou a lista.
 
@@ -31,9 +31,11 @@ Cada tarefa tem uma versão inteira, que começa em 1 e sobe de 1 a cada `PUT`. 
 | `"3"` ou `"3", "4"` | escreve se a versão atual for uma das listadas |
 | ETag fraco (`W/"3"`), mal formado ou de outra versão | 412, sem escrever |
 
+Um elemento vazio na lista, como em `"3",`, é ignorado, no `If-Match` e no `If-None-Match`.
+
 A tarefa que não existe dá 404, com ou sem `If-Match`, e um corpo inválido dá 400 antes de qualquer comparação. A comparação de versão está no `WHERE` do `UPDATE` e do `DELETE`, então dois `PUT` com o mesmo ETag dão um 200 e um 412, mesmo simultâneos. O `DELETE` aceita `If-Match` pelo mesmo motivo do `PUT` ([ADR 0019](adr/0019-versao-da-tarefa-e-etag-forte.md)).
 
-O `Cache-Control: no-store` vale também no 304. O `If-None-Match` serve a clientes que guardam o ETag e a cópia por conta própria; navegadores e proxies não guardam nada e não revalidam.
+O `Cache-Control: no-store` vale também no 304. Só o `GET` e o `HEAD` leem o `If-None-Match`; o `PUT` e o `DELETE` o ignoram. O header serve a clientes que guardam o ETag e a cópia por conta própria; navegadores e proxies não guardam nada e não revalidam.
 
 ## Contrato
 

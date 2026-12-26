@@ -46,6 +46,8 @@ kubectl port-forward svc/argocd-server -n argocd 8081:443 --context k3d-homelab
 terraform -chdir=infra/terraform output -raw argocd_admin_password_command
 ```
 
+Para trocar a senha, suba o default de `argocd_admin_password_revision` em `infra/terraform/variables.tf` num PR e, depois do merge, siga [Troca de senha](runbooks/platform.md#troca-de-senha): a senha está em dois Secrets, e o servidor precisa reiniciar.
+
 O sync manual também sai pelo `scripts/prod-sync.sh`, sem a CLI do Argo. Primeiro só o dry-run, depois de verdade:
 
 ```bash

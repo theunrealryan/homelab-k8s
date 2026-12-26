@@ -89,8 +89,8 @@ O rate limit conta requisições, não o tempo que cada uma leva. A API tem 1 wo
 | 8 corpos incompletos, com `Content-Length` ou em blocos (*chunked*), ou 8 streams numa conexão HTTP/2 | `/tasks` passa de 3 s | `/tasks` em até 0,07 s |
 | 200 conexões com o cabeçalho pela metade | `/tasks` em 0,01 s | igual; o Traefik só procura a API com o cabeçalho completo e encerra com 400 aos 60 s |
 | Corpo de 16 KiB a 32 KiB com `Content-Length` | 413 da API, em JSON | igual |
-| Corpo em blocos acima de 16 KiB | 400, ou 502 | 413 |
-| Corpo acima de 32 KiB com `Content-Length` | 413 da API, em JSON | 413 do Traefik, em texto |
+| Corpo em blocos acima de 16 KiB (medido à parte, em 26/12/2026, só no 3.6.13) | 413 da API, em JSON; 502 em 1 de 150 com 1 MB e em 3 de 150 com 5 MB | 413 |
+| Corpo acima de 32 KiB com `Content-Length` | 413 da API, em JSON; na medição de 26/12, 502 em 9 de 150 com 1 MB e em 36 de 150 com 5 MB | 413 do Traefik, em texto |
 | Memória do Traefik por conexão presa, com 2.000 abertas e o maior corpo que cada caso segura | 57 a 81 KiB | 47 a 53 KiB |
 
 Nas outras respostas testadas (criar, ler, 304, `HEAD`, `PUT`, 412, lista com `Link`, 400, 404, 405, `OPTIONS` e `DELETE`), status, headers e corpo são os mesmos. O corpo de até 32 KiB fica em memória, porque o limite é menor que o 1 MiB a partir do qual o Traefik usa disco.
@@ -177,7 +177,7 @@ Cinco workflows rodam à parte:
 | --- | --- | --- |
 | `bootstrap` | O ambiente inteiro sobe do zero e os controles valem nele ([Subida do zero](#subida-do-zero)) | PR e push na `main` que mudam um caminho do filtro, sob demanda e segunda-feira às 09h17 UTC |
 | `recreate` | Um cluster com dados é apagado e recriado na versão nova do K3s, e as linhas do dev e do prod voltam iguais ([ensaio](runbooks/recriar-cluster.md#ensaio)) | PR que muda o K3s, o Postgres da base ou um script do caminho, sob demanda e no dia 1 de cada mês às 09h37 UTC |
-| `drills` | Um nó morre de cada vez sob carga, e o ensaio mede o que cai e o que volta ([medições](medicoes.md#perda-de-um-nó)) | PR que muda `tests/node-loss/`, sob demanda e no dia 1 de cada mês às 09h57 UTC |
+| `drills` | Um nó morre de cada vez sob carga, e o ensaio mede o que cai e o que volta ([medições](medicoes.md#perda-de-um-nó)) | PR que muda `tests/node-loss/` ou o próprio `drills.yml`, sob demanda e no dia 1 de cada mês às 09h57 UTC |
 | `kubeadm-drill` | O cluster kubeadm sobe em duas VMs, passa da 1.35 para a 1.36 sob sondas e volta de um snapshot depois de perder o etcd ([ensaio](runbooks/kubeadm.md#ensaio)) | PR que muda `cluster/kubeadm/` ou o próprio ensaio, e sob demanda |
 | `rescan` | Vulnerabilidades novas nas imagens do overlay do prod, na do alert sink e na da sonda do prod, e patch do K3s ([Job rescan](#job-rescan)) | Segunda-feira às 10h23 UTC, sob demanda e PR que muda o próprio workflow ou o `k3s-patch.sh` |
 
