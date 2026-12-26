@@ -31,7 +31,7 @@ Variáveis de ambiente:
 | `K8S_VERSION` | `1.35.12` | Subir outra versão do Kubernetes (`x.y.z`) |
 | `CONTAINERD_VERSION` | `2.2.1-0ubuntu1~24.04.4` | O Ubuntu trocou o pacote em `noble-updates` e o pin deixou de existir |
 | `OVA_BASE` | `https://cloud-images.ubuntu.com/noble/20261215` | A pasta datada saiu do servidor do Ubuntu |
-| `OVA_SHA256` | SHA-256 do OVA dessa pasta | Sempre junto com `OVA_BASE` |
+| `OVA_SHA256` | SHA-256 do OVA dessa pasta | Sempre junto com `OVA_BASE`. Ao trocar o padrão dos dois no `up.sh`, troque também o `image_sha256` do `tests/kubeadm/cluster.sh`, que baixa da mesma pasta |
 | `K8S_KEY_FINGERPRINT` | `DE15B14486CD377B9E876E1A234654DA9A296436` | O `pkgs.k8s.io` trocou a chave de assinatura da minor (40 dígitos hexadecimais maiúsculos) |
 | `VM_CPUS` | `1` | Repetir o teste com 2 vCPU (ver ADR) |
 | `HOSTONLY_ADAPTER` | `VirtualBox Host-Only Ethernet Adapter` | O adaptador tem outro nome (precisa estar em 192.168.56.1) |
