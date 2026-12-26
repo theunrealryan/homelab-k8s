@@ -114,7 +114,7 @@ Os charts do Alloy, do Grafana, do Loki e do kube-state-metrics davam às suas S
 
 Conferido com `kubectl auth can-i get secrets` e `list secrets` nos namespaces `tasks-prod`, `cert-manager`, `argocd` e `monitoring`: `no` para os quatro; para o Alloy, `no` também em `nodes`, `nodes/metrics`, `nodes/proxy` e `/metrics`. O `tests/controls/run.sh` consulta `get`, `list` e `watch` de Secrets a cada `from-scratch`: `no` nesses namespaces para os quatro, o Prometheus e o Alertmanager, e `yes` para o cert-manager, o controle positivo. Também confere que o K3s responde `Encryption Status: Enabled`.
 
-O controller e o server do Argo CD leem os Secrets do `argocd` e não os do `tasks-prod`, do `cert-manager` e do `monitoring`, na mesma consulta. O controller ainda chega ao Secret do Postgres por um caminho indireto: quem o comprometer pode criar no `tasks-prod` um Deployment com a imagem atestada e montar o Secret nele.
+O controller e o server do Argo CD leem os Secrets do `argocd` e não os do `tasks-prod`, do `cert-manager` e do `monitoring`, na mesma consulta. Os dois ainda chegam ao Secret do Postgres por um caminho indireto: quem comprometer o controller pode criar no `tasks-prod` um Deployment com a imagem atestada e montar o Secret nele; quem comprometer o server pode alterar o Deployment que já existe e ler o valor pelo log.
 
 O Traefik lê Secrets só em `tasks-dev`, `tasks-prod`, `monitoring` e `kube-system`, por Roles do chart (`rbac.namespaced`, em `infra/terraform/traefik.tf`); a mesma consulta dá `no` para ele em `argocd` e `cert-manager`. No `tasks-prod` ele precisa do certificado TLS, e a Role vale para o namespace todo: o Traefik ainda lê os Secrets do Postgres e, no `monitoring`, a senha do Grafana. Um Ingress ou IngressRoute em outro namespace só é servido depois de o namespace entrar em `traefik_routed_namespaces`.
 
@@ -126,7 +126,7 @@ O modo por namespace do chart tem dois efeitos que o Terraform desfaz, porque os
 Continuam lendo Secrets em todo o cluster os componentes que dependem deles:
 
 - cert-manager (certificados TLS);
-- prometheus-operator (configuração do Prometheus e do Alertmanager);
+- prometheus-operator (configuração do Prometheus e do Alertmanager), que também cria, altera e apaga Secrets, ConfigMaps e StatefulSets em todos os namespaces, pela ClusterRole do chart;
 - policy-controller (só `get`);
 - os controladores do próprio Kubernetes;
 - as ServiceAccounts do helm-controller do K3s que instalam o Traefik, com `cluster-admin`.
