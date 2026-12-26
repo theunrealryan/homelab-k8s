@@ -130,6 +130,113 @@ kubectl rollout status statefulset/postgres -n tasks-prod --context k3d-homelab
 bash scripts/prod-preflight.sh <REVISÃO> k3d-homelab data-postgres-0,postgres-backups
 ```
 
+## Postgres do prod preso num nó morto
+
+O nó do `postgres-0` caiu, o pod aparece em `Terminating` e o prod responde 503. O Kubernetes não cria outro `postgres-0` enquanto o antigo existir, e o volume `local-path` só existe naquele nó. Vale para um agente; se o nó é o `k3d-homelab-server-0`, a API do Kubernetes caiu junto, e só a primeira parte se aplica.
+
+```bash
+kubectl get nodes --context k3d-homelab
+kubectl get pods -n tasks-prod -o wide --context k3d-homelab
+docker ps -a --filter label=k3d.cluster=homelab --format '{{.Names}} {{.Status}}'
+```
+
+### O nó volta
+
+É o caminho sem perda. Com o container do nó parado, religue:
+
+```bash
+docker start <NÓ>
+bash scripts/post-reboot.sh
+```
+
+O pod preso some, e o StatefulSet cria outro no mesmo volume. Quanto demora está em [Perda de um nó](../medicoes.md#perda-de-um-nó).
+
+### O nó não volta
+
+Os passos abaixo põem o Postgres em outro nó, com um volume vazio, e restauram o último dump. **O que foi gravado depois do dump se perde.** Com as duas rodadas diárias em dia, são até 24 h 30 min ([Se o notebook se perder](../backup-dr.md#se-o-notebook-se-perder)). Só siga se o disco do nó se foi: enquanto o container existir, o `docker start` acima traz tudo.
+
+Primeiro, tenha o dump em mãos. Os do PVC `postgres-backups` podem estar no mesmo nó morto; nesse caso, decifre o mais novo da [cópia fora do cluster](../backup-dr.md#cópia-fora-do-cluster).
+
+Depois, veja o que mais morava naquele disco. Guarde a lista: os passos 4 e 5 dependem dela.
+
+```bash
+kubectl get pv --context k3d-homelab -o custom-columns='NÓ:.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0],NAMESPACE:.spec.claimRef.namespace,PVC:.spec.claimRef.name,ESTADO:.status.phase'
+```
+
+| PVC no nó morto | O que acontece |
+| --- | --- |
+| `data-postgres-0` do prod | É o que os passos abaixo recriam |
+| `postgres-backups` do prod | Os dumps que estavam nele se perdem; o passo 4 o recria vazio |
+| `data-postgres-0` do dev | O Postgres do dev fica `Pending` até o nó voltar, e a API do dev fica sem banco. Os dados se perdem com o disco |
+| `postgres-wal-archive` do dev | Vai junto com o disco, e com ele a volta do dev a um instante anterior |
+| `storage-loki-0` | O Loki fica `Pending` e não recebe log. Os logs guardados se perdem com o disco |
+| O do Prometheus | O Prometheus fica `Pending`: nenhum alerta é avaliado, e o histórico se perde com o disco |
+
+1. Zere o StatefulSet e apague o objeto do nó. O `delete node` tira o nó do cluster, e o Kubernetes remove os pods dele sem esperar o kubelet, o que solta o `Terminating`. O disco do nó não é tocado:
+
+   ```bash
+   kubectl scale statefulset postgres -n tasks-prod --replicas=0 --context k3d-homelab
+   kubectl delete node <NÓ> --context k3d-homelab
+   kubectl wait --for=delete pod/postgres-0 -n tasks-prod --timeout=180s --context k3d-homelab
+   ```
+
+2. Apague o PVC, que aponta para o nó morto, e suba o Postgres vazio em outro nó. O PV antigo fica `Released`, porque é `Retain`:
+
+   ```bash
+   kubectl delete pvc data-postgres-0 -n tasks-prod --context k3d-homelab
+   kubectl scale statefulset postgres -n tasks-prod --replicas=1 --context k3d-homelab
+   kubectl rollout status statefulset/postgres -n tasks-prod --timeout=300s --context k3d-homelab
+   ```
+
+3. Restaure. O script para a API, troca as tabelas pelas do dump, recria o papel `tasks_app` e religa a API; ele pede o nome do namespace. Quando ele termina, o prod volta a atender:
+
+   ```bash
+   bash scripts/restore.sh tasks-prod <ARQUIVO.dump>
+   bash scripts/backup-role.sh tasks-prod
+   ```
+
+4. **Só se o `postgres-backups` do prod estava no nó morto**, apague-o. Em outro nó ele continua bom, com o histórico de dumps:
+
+   ```bash
+   kubectl delete pvc postgres-backups -n tasks-prod --context k3d-homelab
+   ```
+
+   O Argo CD o recria no sync. Sincronize na revisão que já está no prod, para não promover nada junto:
+
+   ```bash
+   sha=$(kubectl get application tasks-prod -n argocd --context k3d-homelab -o jsonpath='{.status.history[-1:].revision}')
+   bash scripts/prod-sync.sh "$sha"
+   ```
+
+5. Faça um backup do banco restaurado. O job também prova que o PVC de dumps monta:
+
+   ```bash
+   job=depois-da-troca-$(date +%Y%m%d-%H%M%S)
+   kubectl create job "$job" --from=cronjob/postgres-backup -n tasks-prod --context k3d-homelab
+   kubectl wait --for=condition=complete "job/$job" -n tasks-prod --timeout=300s --context k3d-homelab
+   ```
+
+   Os PVs novos nascem com `Delete`. Liste os do prod e ponha em `Retain` cada um que estiver `Bound`:
+
+   ```bash
+   kubectl get pv --context k3d-homelab -o custom-columns='PV:.metadata.name,NAMESPACE:.spec.claimRef.namespace,PVC:.spec.claimRef.name,POLÍTICA:.spec.persistentVolumeReclaimPolicy,ESTADO:.status.phase'
+   kubectl patch pv <PV_NOVO> --context k3d-homelab -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
+   ```
+
+6. Com o disco do nó perdido mesmo, apague os PVs do prod que ficaram `Released`. O comando remove só o objeto do Kubernetes. Sem isso o `prod-preflight.sh` recusa a próxima promoção, porque exige exatamente os dois PVs do prod:
+
+   ```bash
+   kubectl delete pv <PV_ANTIGO> --context k3d-homelab
+   git fetch origin
+   bash scripts/prod-preflight.sh "$sha" k3d-homelab data-postgres-0,postgres-backups
+   ```
+
+   O `$sha` é o do passo 4; se ele não foi preciso, leia a revisão com a mesma consulta.
+
+Se o nó reaparecer depois, o `docker start` o põe de volta no cluster. O Postgres do prod continua no nó novo, o que estava `Pending` volta com os dados, e o diretório antigo do prod segue no disco do nó, sem PV que aponte para ele.
+
+O ensaio `tests/node-loss/run.sh` faz os dois caminhos no CI, este último com `docker kill` num agente e um dump tirado antes da queda.
+
 ## Restaurar um dump
 
 ```bash

@@ -6,7 +6,7 @@
 
 O projeto mostra cada capacidade uma vez, na forma que ela teria num ambiente de produção, num único notebook. Isso define alguns limites:
 
-- Os três nós do k3d são containers no mesmo host e no mesmo disco. Uma falha do notebook derruba tudo. Com um só nó morto, o que cai depende do que estava nele: o do Traefik para o prod por cerca de 6 min, o de uma das 2 réplicas da API faz metade das requisições falhar por cerca de 50 s, e o do Postgres para o prod até o nó voltar ([Perda de um nó](medicoes.md#perda-de-um-nó)).
+- Os três nós do k3d são containers no mesmo host e no mesmo disco. Uma falha do notebook derruba tudo. Com um só nó morto, o que cai depende do que estava nele: o do Traefik para o prod por cerca de 1 min e meio, o de uma das 2 réplicas da API faz metade das requisições falhar por cerca de 50 s, e o do Postgres para o prod até o nó voltar ou até alguém [restaurar o dump em outro nó](runbooks/backup.md#o-nó-não-volta), perdendo o que veio depois dele ([Perda de um nó](medicoes.md#perda-de-um-nó)).
 - Postgres, Alertmanager, Prometheus e o Traefik (o padrão do K3s) têm uma réplica cada. O Prometheus guarda 3 dias.
 - O `local-path` do K3s não impõe o tamanho do PVC: o kubelet reporta a capacidade do disco virtual do Docker (cerca de 1 TB em `kubelet_volume_stats_capacity_bytes`, nos PVCs do Postgres, do Loki e do Prometheus). Os 1, 2 e 5 GiB do diagrama são só declarativos, e o `KubePersistentVolumeFillingUp` não dispara pelo crescimento do volume. O disco virtual é maior que o do notebook, então os alertas de disco do node-exporter também não veem o disco real enchendo.
 - Os alertas vão para um receiver que grava em log dentro do cluster. Ninguém recebe mensagem.
