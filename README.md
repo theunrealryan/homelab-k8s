@@ -41,6 +41,12 @@ Quando o PR muda o Terraform, o workflow `upgrade` ensaia a troca: sobe a plataf
 
 O CI também testa o contrato da API com fuzz (Schemathesis contra o `openapi.yaml`), faz o upgrade da imagem promovida e derruba o Postgres sob carga a cada PR, e confere no `from-scratch` a recuperação do banco do dev a um ponto no tempo, com WAL arquivado. Os jobs estão em [Segurança e CI](docs/seguranca.md#ci).
 
+## A API sob carga
+
+![Painel Tasks API do Grafana no tasks-prod, em 20/12/2026, das 12:45 às 13:50 UTC: cinco picos de 300 req/s, nenhum erro 5xx, p99 de até cerca de 85 ms no primeiro pico e perto de 25 ms nos outros, e a API indo de 2 para 4 réplicas e voltando a cada rodada.](docs/img/grafana-carga-2026-12-20.png)
+
+Cinco rodadas de 300 req/s em 20/12/2026. O painel mostra a latência medida na aplicação. No cliente, o p99 da primeira rodada foi de 2,17 s, e o das outras ficou entre 43 e 52 ms ([medição](docs/medicoes.md#cinco-rodadas-em-2012-com-a-verificação-de-imagem)).
+
 ## O que quebrou e o que aprendi
 
 Medições feitas num notebook com Intel i5-11320H e 32 GB de RAM; o Docker Desktop recebe 8 vCPUs e 16 GB ([Consumo medido](docs/medicoes.md#consumo-medido)).

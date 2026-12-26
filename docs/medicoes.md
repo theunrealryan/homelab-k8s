@@ -213,7 +213,7 @@ O p99 passou de 300 ms em uma rodada de cinco, contra três na série anterior, 
 
 ### Cinco rodadas em 20/12 com a verificação de imagem
 
-Em 20/12/2026, das 12:56 às 13:39 UTC, as cinco rodadas foram repetidas com o mesmo procedimento de 14/12, agora com a verificação de imagem na admissão do `tasks-prod`.
+Em 20/12/2026, das 12:56 às 13:39 UTC, as cinco rodadas foram repetidas com o mesmo procedimento de 14/12, agora com a verificação de imagem na admissão do `tasks-prod`. O [painel do Grafana](img/grafana-carga-2026-12-20.png) mostra as cinco, com a latência medida na aplicação.
 
 Só a rodada 1 passou de 300 ms. Nela, uma das duas réplicas novas foi para um nó sem a imagem e a baixou em 10 s; as duas ficaram prontas em 58 e 56 s, na faixa das rodadas 2 e 3 (50 a 60 s). O `TasksApiLatencyBudgetBurnFast` (`critical`) disparou às 13:00:29 UTC e resolveu às 13:07:59, também como queima planejada. As rodadas 2 a 5 não geraram alerta de SLO.
 
