@@ -80,7 +80,7 @@ O `terraform test` fixa quem sai para a internet: os seletores, a porta e as fai
 
 Em 3 rodadas de 10 s a 800 req/s no dev, passaram 4.197, 4.201 e 4.193 requisições (400 × 10 + 200) e o resto voltou 429; a 300 req/s, a taxa do teste de HPA, nenhum 429 em 3 rodadas.
 
-O valor fica acima da capacidade medida: a 300 req/s, abaixo dele, o p99 do k6 já passou de 300 ms em 3 de 5 rodadas em 14/12 e em 1 de 5 em 20/12 ([HPA sob carga](medicoes.md#hpa-sob-carga)). A latência entre 300 e 800 req/s não foi medida. O limite corta uma enxurrada, mas não mantém o SLO de latência.
+O valor fica acima do que o prod mostrou aguentar dentro da meta: a 300 req/s, abaixo dele, o p99 do k6 já passou de 300 ms em 3 de 5 rodadas em 14/12 e em 1 de 5 em 20/12 ([HPA sob carga](medicoes.md#hpa-sob-carga)). A latência entre 300 e 800 req/s não foi medida no cluster; em contêineres, sem Traefik, duas réplicas atenderam 500 ([Capacidade por réplica](medicoes.md#capacidade-por-réplica)). O limite corta uma enxurrada, mas não mantém o SLO de latência.
 
 O rate limit conta requisições, não o tempo que cada uma leva. A API tem 1 worker com 4 threads, e sem buffering o Traefik repassa o corpo enquanto ele chega: 4 `POST` que anunciam 100 bytes e mandam 1 prendem as 4 threads, e `/tasks` e `/ready` ficam sem resposta por 60 s, até o `readTimeout` do Traefik. O `Middleware` `tasks-api-buffering` lê o corpo inteiro antes de abrir a requisição para a API. Medido em Docker com a imagem do prod, no Traefik 3.6.13 e no 3.8.1:
 

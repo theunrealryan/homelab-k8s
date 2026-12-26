@@ -14,6 +14,7 @@
 | A 300 req/s, com o HPA começando em 2 réplicas, o p99 passou de 300 ms em 3 de 5 rodadas em 14/12 e em 1 de 5 em 20/12 | Prod no k3d do notebook, k6 no mesmo host, 180 s de carga | A capacidade em outro hardware, nem com dados: a lista tinha 0 tarefas. As rodadas são de antes da liveness em `/metrics`, do buffering e do retry. A diferença entre os dois dias não foi isolada | [HPA sob carga](#hpa-sob-carga) |
 | Com 4 réplicas prontas desde o início, o p99 passou de 300 ms em 1 de 5 rodadas, e a mediana do p99 caiu de 351 ms para 234 ms | Comparado só com a série que começa em 2 réplicas no mesmo período, 14/12 e 15/12 | Que a diferença se repita: são cinco rodadas por série, e as faixas se sobrepõem | [4 réplicas desde o início](#cinco-rodadas-com-4-réplicas-desde-o-início) |
 | Com a liveness em `GET /metrics`, o pod saturado não reiniciou; com `GET /health`, reiniciou nas 3 rodadas | Dev, 1 réplica com limite de 1 CPU, 300 req/s por 300 s via `port-forward` | Que as falhas diminuam (com `/metrics`, de 14.430 a 39.070 entre rodadas) ou que a sonda perceba todas as threads presas | [Liveness na porta de métricas](#liveness-na-porta-de-métricas-em-2112) |
+| Na página de 50, uma réplica da API satura entre 250 e 300 req/s; duas atenderam 500 no mesmo notebook | Contêineres sem Kubernetes nem Traefik, k6 no mesmo host, tabela de 10 mil a 85 mil linhas, 5 repetições | A capacidade do prod, com TLS, Traefik e sondas, nem o ganho de 2 para 4 réplicas | [Capacidade por réplica](#capacidade-por-réplica) |
 
 ## Consumo medido
 
@@ -261,6 +262,43 @@ Três rodadas anteriores, pelo Traefik e com `/health`, não reproduziram o rest
 Para ver se a sonda nova ainda reinicia um pod travado, o worker do gunicorn foi congelado com `SIGSTOP`. Congelado uma vez, o master o trocou em 31,5 s, sem restart. Com todo worker novo congelado também, o kubelet reiniciou o container 86 s depois do primeiro congelamento, com 6 falhas de Liveness; a diferença para os 60 s do `failureThreshold` não foi isolada.
 
 A sonda nova não percebe as quatro threads de requisição presas com o processo vivo ([ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md#atualização-de-2026-12-21-liveness-na-porta-de-métricas)), e o `timeout` do gunicorn também não, porque o worker `gthread` o renova na thread principal. Pelo código, nesse caso a readiness tira o pod do Service. O `TasksApiNoReplicasAvailable` só dispara com menos de 1 réplica disponível por 2 min, e os alertas de queima dependem do que o Traefik vê. O `TasksApiTargetDown` não dispara, porque a porta `metrics` continua respondendo. O que impede uma thread de ficar presa no banco são o `statement_timeout` de 5 s e os limites de [Falha rápida sem banco](#falha-rápida-sem-banco).
+
+## Capacidade por réplica
+
+Medida em 26/12/2026 com o `loadtest/capacity.sh`: Postgres e API em contêineres no Docker Desktop, sem Kubernetes, com as imagens, os argumentos do gunicorn e o limite de 384 MiB do prod. Não há Traefik, TLS, sondas nem coleta de métricas no caminho. O k6 roda no mesmo notebook, com até 100 VUs e conexões reaproveitadas. A tabela começa com 10 mil linhas e títulos de 60 caracteres, e cada degrau dura 60 s. A segunda série abaixo sai deste comando, em uns 55 min; o `GUARD_URL` aborta a rodada se o endereço deixar de responder 200:
+
+```bash
+GUARD_URL=https://tasks.localhost:8443/ready bash loadtest/capacity.sh <PASTA> 5 \
+  1/page/250 2/page/300 1cpu/page/200 1/page/300 2/page/400 1/create/250 1cpu/page/300 2/page/500
+```
+
+A primeira série usou uma réplica sem limite de CPU, com três repetições por degrau, com a ordem das operações trocada a cada uma e a taxa sempre subindo. Ela rodou com uma versão anterior do script, com as mesmas imagens, os mesmos limites e a mesma carga:
+
+| Operação | p99 a 200 req/s | p99 a 250 req/s | Concluídas por segundo, pedindo 300 | Descartadas a 300 |
+| --- | --- | --- | --- | --- |
+| `GET /tasks` sem nenhuma tarefa a devolver | 12 a 17 ms | 28 a 115 ms | 299 a 300 | 0 a 0,4% |
+| `GET /tasks`, página de 50 | 13 a 17 ms | 32 a 77 ms | 283 a 287 | 4,2 a 5,8% |
+| `POST /tasks` | 50 a 51 ms | 62 a 440 ms | 267 a 288 | 4,0 a 11,0% |
+
+Nenhuma requisição falhou. De 100 a 200 req/s, cada uma custou de 2,2 a 2,8 ms de CPU da API nas três operações: a página cheia custa quase o mesmo que a vazia. A página de 100 só foi medida a 100 req/s, com 2,6 ms.
+
+Para saber se o teto é da réplica ou do notebook, a segunda série comparou uma e duas réplicas na página de 50. São cinco repetições, com a ordem dos passos girando; a tabela traz a mediana e, entre parênteses, a faixa quando ela varia. No mesmo comando, o `POST` a 250 req/s concluiu todas as requisições nas cinco vezes, com p99 de 73 ms (63 a 278):
+
+| Réplicas | Pedido | Concluídas por segundo | Descartadas | p99 | CPU da API |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 250 req/s | 250 | 0 | 38 ms (34 a 238) | 0,61 (0,61 a 0,86) |
+| 1 | 300 req/s | 288 (256 a 290) | 3,8% (3,2 a 14,6) | na fila | 1,33 |
+| 1, limite de 1 CPU | 200 req/s | 200 | 0 | 11 ms (10 a 28) | 0,46 |
+| 1, limite de 1 CPU | 300 req/s | 230 (226 a 231) | 23,3% (22,9 a 24,5) | na fila | 1,01 |
+| 2 | 300 req/s | 300 | 0 | 14 ms (11 a 28) | 0,79 (0,77 a 0,84) |
+| 2 | 400 req/s | 400 (390 a 400) | 0 (0 a 2,5%) | 31 ms (25 a 390) | 1,16 (1,15 a 1,70) |
+| 2 | 500 req/s | 500 | 0 (0 a 0,1%) | 136 ms (85 a 181) | 1,80 (1,71 a 1,94) |
+
+Na página de 50, uma réplica satura entre 250 e 300 req/s, e perto de 230 com o limite de 1 CPU do dev. Duas atenderam 500 no mesmo notebook, então o teto a 300 é da réplica. A CPU está em núcleos lógicos, dos 8 do Docker Desktop, e a do Postgres não passou de 0,4. O p99 dos passos com fila fica de fora porque quem o define são os 100 VUs. Os piores valores de quatro passos vêm da terceira repetição, em parte da qual houve consultas de leitura ao cluster no mesmo host; ela ficou na conta.
+
+O HPA do prod mira 70m de CPU por pod ([ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)). Pelo custo medido, isso é perto de 28 req/s por réplica, cerca de um décimo do teto medido aqui.
+
+Estes números não dizem a capacidade do prod. No cluster, a 300 req/s e com pelo menos 2 réplicas, o p99 passou de 300 ms em parte das rodadas ([HPA sob carga](#hpa-sob-carga)), e a causa não foi isolada. Em duas delas o log do load balancer do k3d registra `worker_connections are not enough` na entrada do prod: 29 vezes na rodada 3 de 14/12, o mesmo número de conexões fechadas que o k6 viu, e 281 na de 300 s de 20/12. Já havia fila, porque só com ela o k6 abre tantas conexões; o efeito do limite no p99 não foi medido. O cluster no ar ainda tem o limite de 1.027 por worker ([Problemas encontrados](#problemas-encontrados)).
 
 ## Alertas de SLO no cluster
 
