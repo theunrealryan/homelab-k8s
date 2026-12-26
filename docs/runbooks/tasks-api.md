@@ -1,6 +1,6 @@
 # Runbook: API de tarefas
 
-Alertas definidos em `infra/terraform/values/kube-prometheus-stack.yaml`, grupos `tasks-api-slo-alerts` e `tasks-api`; as regras de gravação ficam no grupo `tasks-api-slo`. Os comandos usam o contexto `k3d-homelab`; troque `<NS>` por `tasks-prod` ou `tasks-dev`. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log ([Roteamento de alertas](../observabilidade.md#roteamento-de-alertas)):
+Alertas definidos em `infra/terraform/values/kube-prometheus-stack.yaml`, grupos `tasks-api-slo-alerts` e `tasks-api`; as regras de gravação ficam no grupo `tasks-api-slo`. Os comandos usam o contexto `k3d-homelab`; troque `<NS>` por `tasks-prod` ou `tasks-dev`. Os alertas deste runbook chegam ao receiver `sink`, que grava cada um como uma linha JSON no próprio log, com o link da seção certa em `runbook_url` ([Roteamento de alertas](../observabilidade.md#roteamento-de-alertas)):
 
 ```bash
 kubectl logs deploy/alert-sink -n monitoring --context k3d-homelab --tail=20

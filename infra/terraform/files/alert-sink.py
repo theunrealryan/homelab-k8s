@@ -20,6 +20,7 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length))
             for alert in payload["alerts"]:
                 labels = alert.get("labels", {})
+                annotations = alert.get("annotations", {})
                 print(
                     json.dumps(
                         {
@@ -30,7 +31,8 @@ class Handler(BaseHTTPRequestHandler):
                             "severity": labels.get("severity"),
                             "startsAt": alert.get("startsAt"),
                             "endsAt": alert.get("endsAt"),
-                            "summary": alert.get("annotations", {}).get("summary"),
+                            "summary": annotations.get("summary"),
+                            "runbook_url": annotations.get("runbook_url"),
                         }
                     ),
                     flush=True,
