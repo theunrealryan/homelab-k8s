@@ -35,7 +35,7 @@ Helm instala os componentes de terceiros e os charts locais, e Kustomize cuida d
 - Para voltar, o `prod-sync.sh` roda com a revisão anterior; no ensaio, levou 88 s ([Voltar uma versão](docs/entrega.md#voltar-uma-versão)).
 - No `tasks-prod`, a verificação de proveniência é aplicada na admissão pelo policy-controller, que nega a imagem sem o atestado do `ci.yml` na `main`.
 
-O job `from-scratch` do workflow `bootstrap` sobe tudo num runner vazio quando a mudança toca o cluster, o Terraform, os manifests, os scripts ou os testes deles ([um run completo](https://github.com/theunrealryan/homelab-k8s/actions/runs/51928932655), de 15 min, em 26/12/2026; na [lista de runs da `main`](https://github.com/theunrealryan/homelab-k8s/actions/workflows/bootstrap.yml?query=branch%3Amain), os de poucos segundos são de mudanças fora desses caminhos). Há também um cron semanal, ainda sem execução registrada. O `from-scratch` ainda não é check obrigatório. Detalhes em [Entrega](docs/entrega.md).
+O job `from-scratch` do workflow `bootstrap` sobe tudo num runner vazio quando a mudança toca o cluster, o Terraform, os manifests, os scripts ou os testes deles ([um run completo](https://github.com/theunrealryan/homelab-k8s/actions/runs/51928932655), de 15 min, em 26/12/2026; na [lista de runs da `main`](https://github.com/theunrealryan/homelab-k8s/actions/workflows/bootstrap.yml?query=branch%3Amain), os de poucos segundos são de mudanças fora desses caminhos). Há também um cron semanal, sem nenhuma execução até 26/12/2026. O `from-scratch` ainda não é check obrigatório. Detalhes em [Entrega](docs/entrega.md).
 
 Quando o PR muda o Terraform, o workflow `upgrade` ensaia a troca: sobe a plataforma da `main`, aplica a do PR por cima e mede quantos segundos o prod fica sem responder ([Atualização no lugar](docs/seguranca.md#atualização-no-lugar)).
 
@@ -76,6 +76,7 @@ Se instalou a CA local (`homelab local CA`) no sistema ou no navegador, remova-a
 
 ## Limites conhecidos
 
+- O prod só recebe tráfego de teste. As metas de SLO e o HPA foram conferidos contra carga sintética, até 300 req/s ([ADR 0013](docs/adr/0013-politica-de-orcamento-de-erro.md)); os requests, contra 72 h de tráfego baixo ([Capacidade](docs/capacidade.md)).
 - Os três nós do k3d são containers no mesmo host e no mesmo disco. Uma falha do notebook derruba tudo ([Escopo e limites](docs/arquitetura.md#escopo-e-limites)). Em 23/12/2026 ele foi desligado e o prod ficou 20 h 36 min fora: o [postmortem](docs/postmortems/2026-12-24-boot.md) conta a volta e o que ela quebrou.
 - Quando morre um nó só, o efeito depende do que ele tinha. No CI, o prod ficou de 80 a 107 s fora sem o nó do Traefik. Sem o nó do Postgres, ele só volta com o nó ou com alguém restaurando o último dump em outro ([Perda de um nó](docs/medicoes.md#perda-de-um-nó)).
 - O cluster no ar roda o K3s 1.35.5, e o repositório já fixa a 1.35.12, que corrige duas falhas do Kubernetes. A troca exige recriar o cluster ([Versão do K3s](docs/bootstrap.md#versão-do-k3s)).

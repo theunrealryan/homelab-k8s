@@ -58,7 +58,7 @@ O que entra na conta:
 O que fica fora da medição:
 
 - Uma conexão que cai antes de chegar ao Traefik, como os 29 EOF da mesma rodada 3, não aparece em métrica nenhuma dele.
-- O Traefik tem uma réplica. Se ele cai, o prod para e os SLOs ficam sem dado; quem avisa é a sonda e depois o `TraefikMetricsDown`, `critical`, 5 min depois da última coleta.
+- O Traefik tem uma réplica. Se ele cai, o prod para e os SLOs ficam sem dado; quem avisa é a sonda e depois o `TraefikMetricsDown`, `critical`, 5 min depois da última coleta. A sonda não dispara com menos de 1 min e meio de queda, e a troca do Traefik para outro nó levou de 80 a 107 s ([Perda de um nó](medicoes.md#perda-de-um-nó)): essa parada pode passar sem nenhum alerta do prod.
 - O Prometheus guarda 3 dias, então o orçamento restante do mês não é calculado; os fatores de queima usam a conta de 30 dias.
 
 As regras de gravação calculam as duas razões e a taxa de requisições por namespace em janelas de 5 min, 30 min, 1 h, 2 h, 6 h e 1 dia (`tasks_api:slo_errors:ratio_rate1h`, `tasks_api:slo_slow:ratio_rate5m` e assim por diante). Os alertas seguem o modelo de várias janelas e várias taxas de queima do SRE Workbook do Google:

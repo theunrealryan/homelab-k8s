@@ -26,8 +26,8 @@ O Prometheus guarda 3 dias, então o orçamento restante do mês não é calcula
 
 - **`...BudgetBurnFast` (`critical`):** nenhuma promoção para o prod até o alerta resolver, exceto a correção ou a volta para a revisão anterior (sync do Argo CD na revisão anterior). O PR da correção traz uma seção curta com a linha do tempo, a causa, o que detectou e a ação.
 - **`...BudgetBurnSlow` (`warning`):** a causa é investigada antes da próxima promoção. A promoção segue se a causa for conhecida e não estiver no que vai ser promovido.
-- **Testes que queimam orçamento de propósito** (queda simulada, carga no prod) são registrados no PR ou em [Medições](../medicoes.md) e [SLOs](../observabilidade.md#slos), com o horário, e não acionam a regra acima.
-- **Meta violada sem defeito:** se uma rodada medida passa da meta sem bug, a meta muda num PR com a medição. O alerta não é silenciado.
+- **Testes que queimam orçamento de propósito** (queda simulada, carga no prod) são registrados no PR ou em [Medições](../medicoes.md), com o horário, e não acionam a regra acima.
+- **Meta violada sem defeito:** se uma rodada medida passa da meta sem bug, a meta muda num PR com a medição, ou fica, com o motivo registrado nesta ADR. O alerta não é silenciado.
 - **Gatilho:** a regra age sobre os alertas de queima, não sobre o orçamento restante dos 30 dias, que a retenção de 3 dias não permite calcular.
 
 ## Alternativas
@@ -37,6 +37,7 @@ O Prometheus guarda 3 dias, então o orçamento restante do mês não é calcula
 
 ## Consequências
 
+- Queda com o notebook desligado não entra nos SLOs: eles são uma razão entre requisições, e sem cluster não há requisição nem medição. A de 23/12/2026, de 20 h 36 min, está no [postmortem](../postmortems/2026-12-24-boot.md#impacto).
 - O congelamento é uma regra de operação. O `scripts/slo-gate.sh` do passo de promoção a confere, mas o sync do prod é manual ([ADR 0008](0008-argo-cd-so-no-prod-com-sync-manual.md)) e nada no Argo CD impede um sync com alerta disparado.
 - A meta de latência tinha sido conferida contra uma rodada só. Nas cinco rodadas seguintes a 300 req/s (14/12), o p99 do k6 passou de 300 ms em três, e o `BurnSlow` de latência disparou. Daqui em diante, a conferência de uma meta usa a mediana de cinco rodadas ([HPA sob carga](../medicoes.md#cinco-rodadas-com-o-liveness-atual)).
 - Em 15/12/2026, a regra "Meta violada sem defeito" foi aplicada às rodadas de 300 req/s, e a meta de 300 ms continua. O SLO é uma razão sobre o tráfego de 30 dias; a rodada de 180 s do k6, um degrau de 10 para 300 req/s, é um teste de estresse da elasticidade. Em 14/12, com o HPA começando em 2, a mediana do p99 foi 351 ms, acima da meta; na série seguinte, com 4 réplicas prontas desde o início, foi 234 ms ([comparação das séries](../medicoes.md#cinco-rodadas-com-4-réplicas-desde-o-início)). A meta não foi afrouxada, e o `minReplicas` não subiu até o máximo, o que tiraria o HPA do teste. Em 20/12, de novo com o HPA começando em 2, a mediana foi 49,1 ms ([rodadas de 20/12](../medicoes.md#cinco-rodadas-em-2012-com-a-verificação-de-imagem)). A imagem da API e o estado do host mudaram entre os dias, então a queda não se atribui a uma configuração. A alternativa de escalar por requisições por pod está na [ADR 0004](0004-hpa-por-cpu-sem-limite-de-cpu.md), sem data.
