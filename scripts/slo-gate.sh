@@ -39,7 +39,7 @@ if [ -n "$probe" ]; then
 fi
 
 if [ -z "$measured" ]; then
-  no_data "o Traefik é coletado, mas não há tasks_api:requests:rate5m do tasks-prod: ou o prod não recebeu visita desde que o Traefik subiu (a sonda não conta; faça um GET, espere 1 min e rode de novo), ou a série mudou de nome"
+  no_data "o Traefik é coletado, mas não há tasks_api:requests:rate5m do tasks-prod: ou o prod não recebeu visita desde que o Traefik subiu ou o Ingress voltou (a sonda não conta; faça um GET, espere 1 min e rode de novo), ou a série mudou de nome"
 fi
 
 if [ -n "$fast" ]; then
