@@ -148,6 +148,12 @@ Nenhum alerta vê a perda parcial. O Alloy pede à API o log do container atual,
 
 O `TargetDown` do chart dispara com mais de 10% dos targets de um `job`, `namespace` e `service` fora por 10 min, e cobre também o Loki e o policy-controller, em que um dos dois pods fora dá 50%. Conferido com o `promtool test rules` sobre a regra renderizada do chart 94.5.0, fora do CI, nos três componentes.
 
+### Log de acesso do Traefik
+
+O SLO é medido no Traefik, e um 429, um 499 ou um 503 sem pod pronto nem chega ao log da API. O `infra/terraform/traefik.tf` liga o log de acesso em JSON só para 429, 499, 5xx e respostas de 300 ms ou mais, os critérios do SLO, em todas as rotas que ele serve. Uma resposta 200 rápida, a sonda inclusive, não é registrada. O Alloy leva as linhas ao Loki, e o runbook tem a [consulta](runbooks/tasks-api.md#qual-requisição-falhou).
+
+Cada linha traz método, host, caminho com a *query string*, pod de destino e duração. Os cabeçalhos ficam fora, o padrão do Traefik. O IP registrado é interno do cluster, porque o load balancer do k3d [esconde o do cliente](seguranca.md#entrada). O `tests/ingress/access-log.sh` confere no `from-scratch` que um 503 chega ao Loki e que uma resposta rápida não.
+
 ### Recursos dos pods
 
 Os requests e limites do Grafana, dos dois sidecars dele, do operator, do kube-state-metrics e do Alloy vieram do Prometheus em 22/12/2026 (UTC), com o pico de memória e o p95 de CPU de 3 dias. O request de memória fica perto do uso típico, e o limite em cerca de 2 vezes o pico no Grafana (540 MiB), nos sidecars (98 e 86) e no Alloy (120). No operator (48) e no kube-state-metrics (36), o limite de 128 MiB dá 2,7 e 3,6 vezes. Não há limite de CPU ([ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)). Os valores atuais contra o uso estão em [Capacidade](capacidade.md#por-container).
