@@ -262,6 +262,46 @@ Para ver se a sonda nova ainda reinicia um pod travado, o worker do gunicorn foi
 
 A sonda nova não percebe as quatro threads de requisição presas com o processo vivo ([ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md#atualização-de-2026-12-21-liveness-na-porta-de-métricas)), e o `timeout` do gunicorn também não, porque o worker `gthread` o renova na thread principal. Pelo código, nesse caso a readiness tira o pod do Service. O `TasksApiNoReplicasAvailable` só dispara com menos de 1 réplica disponível por 2 min, e os alertas de queima dependem do que o Traefik vê. O `TasksApiTargetDown` não dispara, porque a porta `metrics` continua respondendo. O que impede uma thread de ficar presa no banco são o `statement_timeout` de 5 s e os limites de [Falha rápida sem banco](#falha-rápida-sem-banco).
 
+## Alertas de SLO no cluster
+
+As regras e os limiares estão em [SLOs](observabilidade.md#slos). As duas quedas abaixo são de 14/12/2026, com a API do prod escalada a zero e 20 req/s: queima planejada, como prevê a [ADR 0013](adr/0013-politica-de-orcamento-de-erro.md). Uma tentativa anterior, com as métricas de service do Traefik, não disparou nada.
+
+Na primeira queda, às 11:25:34 UTC, o `TasksApiAvailabilityBudgetBurnFast` chegou ao sink 177 s depois. A série de router do Traefik tinha sido criada 3,6 min antes, então todas as janelas, de 5 min a 1 dia, viam a mesma história curta, e esse número não mede a detecção numa série estável. O alerta resolveu 29,5 min depois da volta da API, quando a queda saiu da janela de 30 min.
+
+A segunda queda veio depois de 1 h a 20 req/s (71.981 requisições na janela de 1 h):
+
+| Evento | Horário (UTC) | Desde o início |
+| --- | --- | --- |
+| API escalada a zero; o Traefik passa a responder 503 | 14:54:05 | 0 |
+| `TasksApiAvailabilityBudgetBurnFast` em `pending` | 14:55:30 | 1 min 25 s |
+| `...BurnFast` em `firing` | 14:57:30 | 3 min 25 s |
+| `TasksApiNoReplicasAvailable` (`critical`) no sink | 14:57:34 | 3 min 29 s |
+| `...BurnFast` no sink | 14:58:29 | 4 min 24 s |
+| API de volta com 2 réplicas | 14:58:59 | 4 min 54 s |
+| `...BurnSlow` ativo e calado pelo `...BurnFast` no Alertmanager (`suppressed`, nada no sink) | 15:10:29 | 16 min 24 s |
+| `...BurnFast` resolvido (`endsAt`) | 15:28:29 | 29,5 min depois da volta da API |
+| `...BurnSlow` chega ao sink, sem o `critical` para calar | 15:31:28 | |
+| `...BurnFast` chega ao sink como `resolved` | 15:33:28 | preso no `group_interval` de 5 min |
+
+Quem disparou foi o par de 6 h: a primeira queda ainda estava na janela de 6 h (razão de 5,6% às 14:55:30), e a de 30 min passou de 3% em 1,5 min. O par de 1 h chegou a 6,8% às 14:58:30, abaixo dos 7,2%, quando a API voltou. Então 4 min 24 s é o tempo para uma segunda queda dentro de 6 h. O k6 contou 108.301 requisições, 5.745 delas fora de 2xx, todas na janela da queda.
+
+### A mesma rodada no k6 e no Prometheus
+
+Uma rodada só do `loadtest/hpa.js` no prod em 14/12/2026, 300 req/s por 180 s: 0 erros e p99 de 299 ms no k6, com 46 iterações descartadas. No Prometheus, a janela de 5 min chegou a 3,15% de requisições acima de 300 ms; a de 1 h, com 54.488 requisições, ficou em 0,74%, dentro do orçamento de 1%. Nenhum alerta de SLO disparou. As [cinco rodadas seguintes](#cinco-rodadas-com-o-liveness-atual) não confirmaram a folga: o p99 variou de 62 ms a 7,7 s, e o alerta lento de latência disparou.
+
+Os 3,15% são o maior valor de uma janela deslizante no servidor, e o p99 do k6 é do cliente e cobre os 180 s. A regra lê o bucket de 300 ms sem interpolar, então a interpolação não entra na diferença. O efeito da janela aparece na rodada 1 de [20/12](#cinco-rodadas-em-2012-com-a-verificação-de-imagem): a janela de 5 min chegou a 19,5% quando só continha o começo da rodada e ficou em 7,56% quando passou a conter a rodada toda. A diferença de 14/12 não foi isolada: as séries daquele dia já saíram da retenção de 3 dias, e não dá para dizer quais requisições compuseram os 3,15%.
+
+### Teste dos seletores
+
+O `tests/signals/run.sh` ([o que ele confere](observabilidade.md#seletores-contra-séries-reais)), em 22/12/2026 (UTC), no `bootstrap` do PR que o adicionou e num Prometheus local:
+
+| Execução | Resultado |
+| --- | --- |
+| Primeira ([run 50939596198](https://github.com/theunrealryan/homelab-k8s/actions/runs/50939596198)) | 50 consultas viraram 81 seletores no Prometheus e 2 no Loki. Falhou depois dos 100 s de espera, só por três séries do kube-state-metrics que ainda não estavam nas exceções; nenhuma regra ou painel estava quebrado |
+| Com as 9 exceções ([run 50940940638](https://github.com/theunrealryan/homelab-k8s/actions/runs/50940940638) e [50942473842](https://github.com/theunrealryan/homelab-k8s/actions/runs/50942473842)) | Passou em 26 s e em 62 s, com o job `from-scratch` em 5 min 47 s e 6 min 42 s |
+| Três quebras de propósito num branch descartável ([run 50941028327](https://github.com/theunrealryan/homelab-k8s/actions/runs/50941028327)): um valor de `service`, um nome de label e um nome de métrica errados | Falhou com seis linhas, cada uma com arquivo, painel ou regra e seletor, como `o matcher deploy="tasks-api" não acha série (nenhuma série tem o label deploy)` |
+| Consulta de série forçada a achar tudo, num Prometheus descartável | As sete exceções de evento registraram `com série`. Só falharam as duas estruturais daquela versão (a do HPA e a da cópia do backup, hoje de evento) e uma exceção de teste sem seletor |
+
 ## Arquivamento de WAL e recuperação no dev
 
 A decisão e os valores escolhidos estão na [ADR 0020](adr/0020-arquivamento-de-wal-e-pitr-no-dev.md), e os passos no [runbook](runbooks/backup.md#recuperar-o-dev-para-um-instante-pitr).
