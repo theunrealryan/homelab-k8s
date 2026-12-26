@@ -19,7 +19,7 @@ in_archive() { docker exec "$name" sh -c "set -eu; cd /wal-archive/$sysid/wal; $
 docker volume create "$name" >/dev/null
 docker run --rm -u 0 --entrypoint chown -v "$name:/wal-archive" "$image" 999:999 /wal-archive
 docker run -d --name "$name" -e POSTGRES_HOST_AUTH_METHOD=trust -v "$name:/wal-archive" -v "$comp:/wal-scripts:ro" "$image" \
-  postgres -c archive_mode=on -c 'archive_command=sh /wal-scripts/archive.sh %p %f' >/dev/null
+  postgres -c autovacuum=off -c archive_mode=on -c 'archive_command=sh /wal-scripts/archive.sh %p %f' >/dev/null
 timeout 60 bash -c "until docker exec $name pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done"
 
 sysid=$(q "select system_identifier from pg_control_system()")
@@ -74,6 +74,21 @@ recover latest
 verdict "arquivo inteiro, latest" "pronto com 300 linhas"
 recover "${instants[0]}"
 verdict "arquivo inteiro, instante no passado" "pronto com 100 linhas"
+
+good=$(in_archive "ls ../base")
+in_archive "cp -a ../base/$good ../base/29990101T000000Z; dd if=/dev/zero of=../base/29990101T000000Z/pg_xact/0000 bs=1 count=60 conv=notrunc 2>/dev/null"
+recover latest
+verdict "base mais nova corrompida depois de aceita, latest" "pronto com 300 linhas"
+says "AVISO: base 29990101T000000Z recusada" "o aviso diz qual base foi recusada"
+says "^base $good\$" "a recuperação usa a base anterior"
+in_archive "chmod 000 ../base/29990101T000000Z/pg_xact/0000"
+recover latest
+verdict "base mais nova ilegível, latest" "pronto com 300 linhas"
+in_archive "mv ../base/$good /wal-archive/good"
+recover latest
+verdict "única base corrompida" "saiu com 1"
+says "passou no pg_verifybackup" "a mensagem diz que nenhuma base serve"
+in_archive "mv /wal-archive/good ../base/$good; rm -r ../base/29990101T000000Z"
 
 late_segment='mkdir /tmp/bin
 printf "#!/bin/sh\ntouch /wal-archive/$SYSID/wal/0000000100000000000000FF.gz\nexec /usr/bin/psql \"\$@\"\n" >/tmp/bin/psql

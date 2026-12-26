@@ -69,7 +69,7 @@ start "$id-backend" --network "$id" -v "$root/tests/ingress/retry_backend.py:/ba
 chain=$(yq '.patches[].patch | select(contains("router.middlewares")) | from_yaml | .metadata.annotations["traefik.ingress.kubernetes.io/router.middlewares"]' "$root/k8s/overlays/prod/kustomization.yaml" |
   tr ',' '\n' | sed 's/^tasks-prod-tasks-api-//; s/@kubernetescrd$//' | jq -Rnc '[inputs]')
 echo "ordem no prod: $chain; $dial; nó morto em $dead"
-[ "$(jq -r 'last' <<<"$chain")" = retry ] || { echo "FALHOU: o retry tem de ser o último, depois do buffering, senão a segunda tentativa vai sem corpo" >&2; exit 1; }
+[ "$chain" = '["ratelimit","buffering","retry"]' ] || { echo "FALHOU: o prod precisa de ratelimit, buffering e retry, nesta ordem: sem buffering, POST lentos prendem a API, e o retry antes dele manda a segunda tentativa sem corpo" >&2; exit 1; }
 
 jq -n --argjson chain "$chain" --arg dead "http://$dead:5000" --arg alive "http://$id-backend:5000" \
   --argjson ratelimit "$(middleware ratelimit)" --argjson buffering "$(middleware buffering)" --argjson retry "$(middleware retry)" '{

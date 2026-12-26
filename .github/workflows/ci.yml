@@ -118,25 +118,26 @@ jobs:
             echo "enable-oci11 must stay \"false\": with it on, policy-controller v0.15.1 accepts an unsigned in-toto referrer as an attestation" >&2
             exit 1
           fi
-      - name: Changing the image-policies chart bumps its version
+      - name: Changing a local chart bumps its version
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          chart=infra/terraform/charts/image-policies
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          changed=$(git diff --name-only "$BASE_SHA" HEAD -- "$chart")
-          echo "$changed"
-          if printf '%s\n' "$changed" | grep -vx '' | grep -qvx "$chart/Chart.yaml"; then
-            old=$(git show "$BASE_SHA:$chart/Chart.yaml" | sed -n 's/^version: *//p')
-            new=$(sed -n 's/^version: *//p' "$chart/Chart.yaml")
-            echo "chart version: $old -> $new"
-            test -n "$new"
-            if [ "$old" = "$new" ]; then
-              echo "The Helm provider only applies a local chart change when Chart.yaml version goes up" >&2
-              exit 1
+          for chart in infra/terraform/charts/*; do
+            changed=$(git diff --name-only "$BASE_SHA" HEAD -- "$chart")
+            echo "$changed"
+            if printf '%s\n' "$changed" | grep -vx '' | grep -qvx "$chart/Chart.yaml"; then
+              old=$(git show "$BASE_SHA:$chart/Chart.yaml" | sed -n 's/^version: *//p')
+              new=$(sed -n 's/^version: *//p' "$chart/Chart.yaml")
+              echo "$chart version: $old -> $new"
+              test -n "$new"
+              if [ "$old" = "$new" ]; then
+                echo "The Helm provider only applies a local chart change when Chart.yaml version goes up" >&2
+                exit 1
+              fi
             fi
-          fi
+          done
       - name: kubeadm scripts pin the same ServiceMonitor CRD as the e2e job and one busybox digest
         run: |
           set -o pipefail
@@ -177,7 +178,7 @@ jobs:
           diff "$RUNNER_TEMP/dev-images.json" "$RUNNER_TEMP/prod-images.json"
           yq -e '.images[0].digest | test("^sha256:[0-9a-f]{64}$")' k8s/overlays/dev/kustomization.yaml
       - name: Prod namespace opts into image verification
-        run: yq -e '.metadata.labels."policy.sigstore.dev/include" == "true"' k8s/overlays/prod/namespace.yaml
+        run: yq -e '.metadata.labels."policy.sigstore.dev/include" == "true" and (.metadata.labels | has("webhooks.knative.dev/exclude") | not)' k8s/overlays/prod/namespace.yaml
       - name: Post-reboot check, SLO gate and prod preflight refuse stale, missing or untrusted data
         run: bash tests/ops/run.sh
       - name: Backup job removes stale partial dumps and cleans up on SIGTERM
@@ -221,6 +222,8 @@ jobs:
               -schema-location "$RUNNER_TEMP/k8s-schemas/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json" \
               -schema-location "$RUNNER_TEMP/crds-catalog/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
           done
+      - name: Prod keeps its disruption budget and autoscaler, every image by digest and no ServiceAccount token
+        run: kubectl kustomize k8s/overlays/prod | yq ea -o json '[.]' | jq -e -f tests/manifests/prod.jq
       - name: Trivy finds no HIGH or CRITICAL misconfiguration in the overlays, the Terraform or the Dockerfile
         run: |
           mkdir -p "$RUNNER_TEMP/rendered"

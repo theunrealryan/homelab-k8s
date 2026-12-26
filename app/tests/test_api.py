@@ -60,6 +60,12 @@ def test_create_rejects_invalid_title(client, body):
     assert "error" in response.get_json()
 
 
+def test_title_limit_ignores_surrounding_spaces(client):
+    response = client.post("/tasks", json={"title": "  " + "x" * 200 + "  "})
+    assert response.status_code == 201
+    assert response.get_json()["title"] == "x" * 200
+
+
 def test_create_rejects_non_json(client):
     response = client.post("/tasks", data="title=x", content_type="application/x-www-form-urlencoded")
     assert response.status_code == 400
@@ -121,9 +127,11 @@ def test_metrics_group_by_route_and_skip_probes(store):
     client.post("/tasks", json={"title": "a"})
     client.put("/tasks/1", json={"done": True})
     client.get("/health")
+    client.get("/ready")
     body = generate_latest(registry).decode()
     assert 'url_rule="/tasks/<int:task_id>"' in body
     assert 'url_rule="/health"' not in body
+    assert 'url_rule="/ready"' not in body
 
 
 def test_metrics_labels_stay_bounded_for_unknown_methods_and_paths(store):
@@ -229,7 +237,7 @@ def test_list_rejects_invalid_pagination(client, query):
         psycopg.errors.QueryCanceled("canceling statement due to statement timeout"),
     ],
 )
-def test_unreachable_database_returns_503(client, store, exc):
+def test_unreachable_database_returns_503_and_logs_the_cause(client, store, exc, caplog):
     def broken(**_):
         raise exc
 
@@ -237,6 +245,7 @@ def test_unreachable_database_returns_503(client, store, exc):
     response = client.get("/tasks")
     assert response.status_code == 503
     assert response.get_json() == {"error": "Banco de dados indisponível"}
+    assert str(exc) in caplog.text
 
 
 @pytest.mark.parametrize(

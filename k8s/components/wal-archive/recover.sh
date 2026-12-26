@@ -11,14 +11,14 @@ pgdata=/restore/data
 stop=0
 trap 'stop=1' TERM INT
 
-best=
+bases=
 for d in "$root"/base/*; do
   [ -d "$d" ] || continue
   if [ "$target" = latest ] || [ $(($(stamp_epoch "${d##*/}") + margin)) -le "$target_epoch" ]; then
-    best=$d
+    bases="${d##*/} $bases"
   fi
 done
-if [ -z "$best" ]; then
+if [ -z "$bases" ]; then
   echo "nenhuma base verificada em $root termina antes de $target" >&2
   [ "$target" = latest ] || echo "a base precisa terminar $margin s antes do instante, porque um relógio que recuou pode ter carimbado nela dados de depois dele; para mudar, CLOCK_MARGIN_S=<segundos>, e confira os dados recuperados" >&2
   echo "identificadores no arquivo (use SYSID=<identificador>):" >&2
@@ -28,14 +28,26 @@ if [ -z "$best" ]; then
   done
   exit 1
 fi
-echo "base ${best##*/}"
-echo "${best##*/}" >/tmp/base
+
+best=
+for name in $bases; do
+  rm -rf "$pgdata"
+  if cp -a "$root/base/$name" "$pgdata" && pg_verifybackup -q "$pgdata"; then
+    best=$name
+    break
+  fi
+  echo "AVISO: base $name recusada: a cópia ou o pg_verifybackup falhou" | tee -a /tmp/warnings >&2
+done
+if [ -z "$best" ]; then
+  echo "nenhuma base que serve para $target passou no pg_verifybackup" >&2
+  exit 1
+fi
+echo "base $best"
+echo "$best" >/tmp/base
 
 target_conf=
 [ "$target" = latest ] || target_conf="recovery_target_time = '$target'"
 
-mkdir -p "$pgdata"
-cp -a "$best/." "$pgdata/"
 chmod 0700 "$pgdata"
 cat >>"$pgdata/postgresql.conf" <<CONF
 listen_addresses = ''
@@ -70,7 +82,7 @@ while :; do
   fi
   sleep 0.5
 done
-psql -XAtq -c "select coalesce(pg_last_xact_replay_timestamp()::text, 'nenhum depois da base ${best##*/}')" >/tmp/replayed
+psql -XAtq -c "select coalesce(pg_last_xact_replay_timestamp()::text, 'nenhum depois da base $best')" >/tmp/replayed
 
 if [ "$target" = latest ]; then
   promoted=$(psql -XAtq -c 'select left(pg_walfile_name(pg_current_wal_insert_lsn()), 8)')
@@ -84,7 +96,7 @@ if [ "$target" = latest ]; then
       echo "$gap. Para ficar só com o que vem antes da lacuna, rode de novo com ALLOW_GAP=1" >&2
       exit 1
     fi
-    echo "AVISO: $gap. O que veio depois não está neste banco" | tee /tmp/gap >&2
+    echo "AVISO: $gap. O que veio depois não está neste banco" | tee -a /tmp/warnings >&2
   fi
 fi
 

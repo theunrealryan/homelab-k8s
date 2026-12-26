@@ -12,6 +12,7 @@ dest=$dir/$name.gz
 
 if [ -e "$dest" ]; then
   gzip -dc "$dest" | cmp -s - "$src"
+  sync "$dest" "$dir"
   exit 0
 fi
 

@@ -44,16 +44,19 @@ patch_app() {
     then .status.operationState = {phase: "Succeeded", startedAt: "2026-01-02T10:00:00Z", message: "ok", operation: $v, syncResult: {revision: $v.sync.revision, resources: [{kind: "Service", name: "postgres", status: "Synced"}]}}
     else .status.operationState += {phase: "Failed", message: "Operation terminated"} end' "$1"
   if [ -e "$STUB/polls" ]; then edit '.status.operationState.phase = "Running"'; fi
+  if [ -e "$STUB/killed" ]; then kill -TERM "$PPID"; fi
   if [ -e "$STUB/result" ]; then
     edit "$(cat "$STUB/result")"
     rm "$STUB/result"
   fi
 }
+if [[ " $* " != *" --context ctx "* ]]; then echo "simulado: chamada sem --context ctx: kubectl $*" >&2; exit 1; fi
 case "$*" in
   "get nodes "*'READY:.status.conditions[?(@.type=="Ready")].status'*) reply nodes ;;
   "get pods "*'READY:.status.conditions[?(@.type=="Ready")].status'*) reply pods ;;
   "get deployments,statefulsets,daemonsets "*) reply workloads ;;
   "get --raw /api/v1/nodes/"*"/proxy/metrics/resource "*) node="${3#/api/v1/nodes/}"; reply "kubelet-${node%%/*}" ;;
+  "get secret postgres-backup "*"{{len (index .data "*) reply password-size ;;
   "get events "*) echo 'Error: failed to reserve container name "postgres_postgres-0_tasks-prod": name is reserved' ;;
   *' up{job="monitoring/traefik"} == 1') reply up ;;
   *' tasks_api:requests:rate5m{namespace="tasks-prod"}') reply requests ;;
@@ -64,8 +67,10 @@ case "$*" in
   *' probe_success{job="monitoring/prod-probe"} == 1') reply probing ;;
   "get clusterimagepolicy postgres-provenance "*glob*) reply globs ;;
   "get clusterimagepolicy postgres-provenance "*mode*) reply mode ;;
+  "get namespace tasks-prod "*"{.metadata.labels}") reply labels ;;
   "get namespace tasks-prod "*) reply label ;;
   "get pv "*'.items[?(@.spec.claimRef.namespace=="tasks-prod")]'*) reply volumes ;;
+  "get pvc -n tasks-prod "*) reply claims ;;
   "get application tasks-prod "*)
     if countdown flaky; then echo "simulado: leitura recusada" >&2; exit 1; fi
     if [ -e "$STUB/polls" ] && ! countdown polls; then
@@ -87,6 +92,8 @@ cat >"$work/bin/git" <<'EOF'
 case "$*" in
   "-C "*" show rev:k8s/base/postgres-statefulset.yaml") cat "$STUB/manifest" ;;
   "-C "*" show rev:k8s/base/postgres-backup.yaml") cat "$STUB/manifest-backup" ;;
+  "-C "*" fetch --quiet origin +refs/heads/main:refs/remotes/origin/main") [ ! -e "$STUB/offline" ] ;;
+  "-C "*" rev-list --first-parent refs/remotes/origin/main") cat "$STUB/merged" ;;
   *) echo "simulado: chamada desconhecida: git $*" >&2; exit 1 ;;
 esac
 EOF
@@ -238,6 +245,11 @@ post_reboot
 verdict "imagem que não baixa sai com 2" 2 "$rc"
 verdict "imagem que não baixa manda ver os eventos" 1 "$(says 'esperar pode não resolver')"
 
+cluster_up
+row workloads "Deployment tasks-prod tasks-api" "0 <none> <none> <none> <none> <none> 1 1"
+post_reboot
+verdict "API em zero réplicas depois do reboot sai com 2 e aparece na lista" "2 1" "$rc $(says 'tasks-prod/tasks-api: 0 réplicas pedidas')"
+
 for missing in nodes pods workloads; do
   cluster_up
   rm "$state/$missing"
@@ -354,7 +366,9 @@ prod_admits() {
   printf '%s' "$image@sha256:*" >"$state/globs"
   printf 'enforce' >"$state/mode"
   printf 'true' >"$state/label"
+  printf '{"policy.sigstore.dev/include":"true"}' >"$state/labels"
   printf '%s\n' 'pv-data Retain data-postgres-0 Bound' 'pv-backups Retain postgres-backups Bound' >"$state/volumes"
+  printf '%s\n' 'data-postgres-0 ' 'postgres-backups ' >"$state/claims"
   echo "attestation verify oci://$image@$digest --repo example/homelab --signer-workflow example/homelab/.github/workflows/ci.yml --source-ref refs/heads/main --predicate-type https://slsa.dev/provenance/v1" >"$state/attested"
 }
 
@@ -383,6 +397,11 @@ verdict "preflight com o namespace sem o label sai com 1" 1 "$rc"
 verdict "preflight com o namespace sem o label diz o motivo" 1 "$(says 'sem o label policy.sigstore.dev/include=true')"
 
 prod_admits
+printf '{"policy.sigstore.dev/include":"true","webhooks.knative.dev/exclude":""}' >"$state/labels"
+preflight
+verdict "preflight com o label que desliga o webhook recusa e diz o motivo" "1 1" "$rc $(says 'tem o label webhooks.knative.dev/exclude')"
+
+prod_admits
 rm "$state/attested"
 preflight
 verdict "preflight com o atestado recusado sai com 1" 1 "$rc"
@@ -407,7 +426,17 @@ done <<'EOF'
 manifest-backup|s/:18@/:17@/|esperava uma única referência de imagem do Postgres
 volumes|/data-postgres-0/d|PVCs com PV no tasks-prod: [postgres-backups ]
 volumes|/data-postgres-0/s/Bound/Released/|fora de Bound: pv-data
+claims|/data-postgres-0/s/$/2026-01-02T09:00:00Z/|marcados para remoção: data-postgres-0 (desde 2026-01-02T09:00:00Z)
+mode|s/enforce/outro/|está com mode: outro
+label|s/true/false/|sem o label policy.sigstore.dev/include=true
 EOF
+
+for missing in globs mode label labels volumes claims; do
+  prod_admits
+  rm "$state/$missing"
+  preflight
+  verdict "preflight sem resposta do cluster para $missing recusa" "1 1" "$rc $(says 'não consegui l')"
+done
 
 prod_admits
 sed -i 's/@.*//' "$state/manifest" "$state/manifest-backup"
@@ -424,6 +453,7 @@ sync_done() {
   rm -rf "$state"
   mkdir -p "$state/on-dry-run" "$state/on-sync" "$state/on-terminate"
   : >"$state/patches"
+  echo "$good" >"$state/merged"
   echo '{"status":{"operationState":{"phase":"Succeeded","startedAt":"'"$began"'","operation":{"sync":{"revision":"'"$good"'"}},"syncResult":{"revision":"'"$good"'"}}}}' >"$state/app"
 }
 
@@ -501,6 +531,28 @@ change app '.operation = {sync: {revision: "x"}}'
 prod_sync "$good" ctx
 verdict "prod-sync com pedido ainda não iniciado sai com 1 sem mudar nada" "1 " "$rc $(patches)"
 
+sync_done
+prod_sync "$bad" ctx
+verdict "prod-sync com commit fora da main sai com 1 sem mudar nada" "1 " "$rc $(patches)"
+verdict "prod-sync com commit fora da main diz o motivo" 1 "$(says "não achei $bad entre os merges")"
+
+sync_done
+: >"$state/merged"
+prod_sync "$good" ctx --unmerged
+verdict "prod-sync --unmerged avisa e sincroniza" "0 1 dry-run+prune sync " "$rc $(says 'aviso: --unmerged') $(patches)"
+
+sync_done
+rm "$state/merged"
+prod_sync "$good" ctx
+verdict "prod-sync num clone sem a origin/main recusa sem mudar nada" "1 " "$rc $(patches)"
+
+sync_done
+touch "$state/offline"
+prod_sync "$good" ctx
+verdict "prod-sync sem git fetch avisa e confere com a origin/main local" "0 1" "$rc $(says 'o git fetch falhou')"
+prod_sync "$bad" ctx
+verdict "prod-sync sem git fetch ainda recusa commit fora da main" 1 "$rc"
+
 for args in "main" "$good ctx --terminate" "$good ctx --dry-run --terminate=$began" "$good ctx sobra"; do
   sync_stuck
   read -ra words <<<"$args"
@@ -544,6 +596,11 @@ for broken in lost flaky; do
   verdict "prod-sync sem resposta ($broken) diz que a operação continua" 1 "$(says "$still_running")"
 done
 
+sync_done
+touch "$state/on-sync/killed"
+prod_sync "$good" ctx
+verdict "prod-sync interrompido durante o pedido diz que ele pode ter chegado" "1 1 0" "$([ "$rc" -ne 0 ] && echo 1 || echo 0) $(says 'pode ter recebido a operação') $(says "$still_running")"
+
 postgres_stuck
 prod_sync "$good" ctx
 verdict "postgres-0 preso na revisão que falhou: prod-sync manda apagar, uma vez" "0 1" "$rc $(says "$delete_pod")"
@@ -575,6 +632,12 @@ postgres_stuck
 echo 1 >"$state/on-sync/polls"
 prod_sync "$good" ctx
 verdict "prod-sync não manda apagar o pod que só passou por esse estado" "0 0" "$rc $(says "$delete_pod")"
+
+rm -rf "$state"
+mkdir -p "$state"
+echo 0 >"$state/password-size"
+run bash "$repo/scripts/backup-role.sh" tasks-prod ctx
+verdict "backup-role recusa senha vazia" "1 1" "$rc $(says 'postgres-backup em tasks-prod está vazia')"
 
 if [ "$fails" -ne 0 ]; then
   echo "$fails verificação(ões) falharam" >&2
