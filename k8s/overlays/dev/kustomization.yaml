@@ -12,8 +12,8 @@ components:
 images:
   - name: tasks-api
     newName: ghcr.io/theunrealryan/homelab-k8s/tasks-api
-    newTag: sha-73d4af6
-    digest: sha256:3ac92fc50109e92dd0fbf57e06373673877402765611ceb4fd8d1c0fdaea6b2e
+    newTag: sha-ee0ec77
+    digest: sha256:6018a01773388fda088fadc2c5f16562a73560b2ce3624b721cf307d26e943d3
 patches:
   - target:
       kind: Ingress

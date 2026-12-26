@@ -6,7 +6,7 @@
 
 O projeto mostra cada capacidade uma vez, na forma que ela teria num ambiente de produção, num único notebook. Isso define alguns limites:
 
-- Os três nós do k3d são containers no mesmo host e no mesmo disco. Topology spread, PDB e réplicas mostram a configuração; uma falha do notebook derruba tudo.
+- Os três nós do k3d são containers no mesmo host e no mesmo disco. Uma falha do notebook derruba tudo. Com um só nó morto, o que cai depende do que estava nele: o do Traefik para o prod por cerca de 6 min, o de uma das 2 réplicas da API faz metade das requisições falhar por cerca de 50 s, e o do Postgres para o prod até o nó voltar ([Perda de um nó](medicoes.md#perda-de-um-nó)).
 - Postgres, Alertmanager, Prometheus e o Traefik (o padrão do K3s) têm uma réplica cada. O Prometheus guarda 3 dias.
 - O `local-path` do K3s não impõe o tamanho do PVC: o kubelet reporta a capacidade do disco virtual do Docker (cerca de 1 TB em `kubelet_volume_stats_capacity_bytes`, nos PVCs do Postgres, do Loki e do Prometheus). Os 1, 2 e 5 GiB do diagrama são só declarativos, e o `KubePersistentVolumeFillingUp` não dispara pelo crescimento do volume. O disco virtual é maior que o do notebook, então os alertas de disco do node-exporter também não veem o disco real enchendo.
 - Os alertas vão para um receiver que grava em log dentro do cluster. Ninguém recebe mensagem.
@@ -192,7 +192,7 @@ O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubern
 ├─ docs/                    # Arquitetura, entrega, backup e DR, observabilidade, segurança e CI, capacidade, medições, API, bootstrap, kubeadm
 ├─ docs/img/                # Diagramas em PNG e as fontes para regenerar (src/)
 ├─ docs/adr/                # Decisões de arquitetura
-├─ docs/runbooks/           # O que fazer quando cada alerta chega e como recriar o cluster com os dados
+├─ docs/runbooks/           # O que fazer quando cada alerta chega, como recriar o cluster com os dados e como atualizar e restaurar o kubeadm
 ├─ docs/postmortems/        # Incidentes medidos: linha do tempo, causa e o que mudou
 ├─ images/postgres/         # Dockerfile da imagem do Postgres (a oficial sem o gosu nem a chave snakeoil)
 ├─ infra/terraform/         # kube-prometheus-stack, Loki, Alloy, Argo CD, cert-manager, policy-controller, alertas, Secrets, NetworkPolicies da plataforma e dashboard
@@ -208,7 +208,7 @@ O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubern
 │  └─ overlays/{dev,prod}   # Namespace, imagem, HPA e PDB (prod), WAL e quota (dev)
 ├─ loadtest/                # Scripts do k6
 ├─ scripts/                 # bootstrap.sh (sobe tudo do zero), smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, pitr-restore.sh, app-role.sh, backup-role.sh, offsite-backup.sh, verify-backup.sh, post-reboot.sh, slo-gate.sh, prod-preflight.sh, prod-sync.sh e k3s-patch.sh
-├─ tests/                   # argocd-health, backup, controls, evidence, ingress, k3s-patch, ops, pitr, postgres, probe, prometheus, reboot, recreate, resilience, rollback, rotation e signals: health check em Lua do Argo CD, scripts de backup e restore, bloqueios de rede, de admissão, do banco e de leitura de Secrets, resumo do from-scratch no GitHub, conexões do load balancer, aviso de patch do K3s, scripts de pós-boot e promoção, recuperação a um instante, privilégios padrão, sonda do prod sem o Ingress, regras do Prometheus, reinício dos nós em outra ordem, recriação do cluster com os dados, upgrade e queda do banco sob carga, promoção que não fica pronta e volta à revisão anterior, rotação de senha e seletores de regras e dashboards
+├─ tests/                   # argocd-health, backup, controls, evidence, ingress, k3s-patch, kubeadm, ops, pitr, postgres, probe, prometheus, reboot, recreate, resilience, rollback, rotation e signals: health check em Lua do Argo CD, scripts de backup e restore, bloqueios de rede, de admissão, do banco e de leitura de Secrets, resumo do from-scratch no GitHub, conexões do load balancer, aviso de patch do K3s, upgrade e perda do etcd no cluster kubeadm, scripts de pós-boot e promoção, recuperação a um instante, privilégios padrão, sonda do prod sem o Ingress, regras do Prometheus, reinício dos nós em outra ordem, recriação do cluster com os dados, upgrade e queda do banco sob carga, promoção que não fica pronta e volta à revisão anterior, rotação de senha e seletores de regras e dashboards
 └─ .github/                 # CI e Dependabot (Renovate em renovate.json)
 ```
 
