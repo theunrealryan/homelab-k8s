@@ -160,7 +160,7 @@ kubectl get application tasks-prod -n argocd --context k3d-homelab \
   -o jsonpath='{range .status.conditions[*]}{.type}: {.message}{"\n"}{end}'
 ```
 
-Em `OutOfSync`, se a lista traz um recurso que não existe mais no Git (um ConfigMap gerado com hash antigo, por exemplo), ele sobrou de um sync feito sem prune. O sync documentado em [Entrega](../entrega.md#promover-de-dev-para-prod) leva prune: rode `bash scripts/prod-sync.sh <SHA> --dry-run` e confira que só esse recurso aparece em `o prune remove` antes do sync real, com `--prune` no lugar de `--dry-run`. Se a lista traz recursos do Git, faça o sync pela seção [Promover de dev para prod](../entrega.md#promover-de-dev-para-prod) de Entrega.
+Em `OutOfSync`, se a lista traz um recurso que não existe mais no Git (um ConfigMap gerado com hash antigo, por exemplo), ele sobrou de um sync feito sem prune. Rode `bash scripts/prod-sync.sh <SHA> --dry-run` e confira que só esse recurso aparece em `o prune remove` antes do sync real, com `--prune` no lugar de `--dry-run`. Se a lista traz recursos do Git, faça o sync pela seção [Promover de dev para prod](../entrega.md#promover-de-dev-para-prod) de Entrega.
 
 ## ArgoAppUnhealthy
 
@@ -192,11 +192,14 @@ kubectl get pod loki-0 -n monitoring --context k3d-homelab
 kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'up{job=~"alloy|monitoring/loki"}'
 ```
 
-Se o `up` do `alloy` não aparece, confira o ServiceMonitor `alloy` e a NetworkPolicy `alloy`, que só libera o Prometheus. Se o `loki-0` não está pronto, siga o pod até voltar: o Alloy reenvia os lotes e só descarta depois de esgotar as tentativas, o que `loki_write_dropped_entries_total` conta.
+Se o `up` do `alloy` não aparece, confira o ServiceMonitor `alloy` e a NetworkPolicy `alloy`, que só libera o Prometheus. Se o `loki-0` não está pronto, siga o pod até voltar: o Alloy reenvia os lotes até 10 vezes. Ele descarta quando esgota as tentativas e, sem reenviar, quando o Loki responde 4xx diferente de 429 ([documentação do componente](https://grafana.com/docs/alloy/v1.22/reference/components/loki/loki.write/)). O `loki_write_dropped_entries_total` conta os dois casos desde que o pod do Alloy nasceu:
 
 ```bash
-kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'sum(increase(loki_write_dropped_entries_total{job="alloy"}[1h]))'
+kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'loki_write_dropped_entries_total{job="alloy"}'
+kubectl logs deploy/alloy -n monitoring -c alloy --context k3d-homelab | grep 'final error sending batch'
 ```
+
+Um valor que apareceu na troca do pod do Alloy não indica perda por si só. As posições de leitura ficam num `emptyDir`: o pod novo relê os logs desde o começo, e o Loki recusa com 400 as linhas antigas demais, que o pod anterior já tinha entregado. Em 25/12/2026, 00:48 UTC, foram 25.428 entradas, e a comparação com o que o Loki guarda não achou perda. O `increase()` não mostra esse salto, porque a série já nasce com ele.
 
 ## Terraform apply que falhou no meio
 

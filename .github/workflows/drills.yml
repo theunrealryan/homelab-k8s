@@ -7,6 +7,9 @@ on:
   pull_request:
     paths:
       - .github/workflows/drills.yml
+      - cluster/k3d.yaml
+      - infra/terraform/traefik.tf
+      - k8s/base/api-retry.yaml
       - tests/node-loss/**
 
 permissions:

@@ -14,7 +14,7 @@ O devops-api-flask foi o sandbox que montei num estágio de DevOps (jun a nov/20
 | --- | --- | --- |
 | K3s em k3d | Cluster com 1 server e 2 agents, em containers Docker, criado pelo `scripts/bootstrap.sh` | `cluster/k3d.yaml` |
 | API e Postgres | API Flask e Postgres 18 em StatefulSet, em `tasks-dev` e `tasks-prod`; a API conecta com um papel só com DML | `app/`, `k8s/base/`, `k8s/overlays/` |
-| Traefik e cert-manager | Ingress `*.localhost` com TLS de uma CA local | `k8s/components/tls/`, `infra/terraform/tls.tf` |
+| Traefik e cert-manager | Ingress `*.localhost`: a API com TLS de uma CA local, o Grafana em HTTP | `k8s/components/tls/`, `infra/terraform/tls.tf` |
 | Terraform | Atua só dentro do cluster: add-ons por Helm, Secrets write-only e Argo CD. Sem `local-exec` nem provisioner, e o state é local | `infra/terraform/` |
 | Argo CD | Entrega o prod com sync manual da `main` | `infra/terraform/argocd.tf` |
 | GitHub Actions e GHCR | Testa, publica a imagem, gera SBOM e atestado SLSA | `.github/workflows/ci.yml`, `images/postgres/` |
@@ -35,11 +35,17 @@ Helm instala os componentes de terceiros e os charts locais, e Kustomize cuida d
 - Para voltar, o `prod-sync.sh` roda com a revisão anterior; no ensaio, levou 88 s ([Voltar uma versão](docs/entrega.md#voltar-uma-versão)).
 - No `tasks-prod`, a verificação de proveniência é aplicada na admissão pelo policy-controller, que nega a imagem sem o atestado do `ci.yml` na `main`.
 
-O job `from-scratch` do workflow `bootstrap` sobe tudo num runner vazio quando a mudança toca o cluster, o Terraform, os manifests, os scripts ou os testes deles ([runs na `main`](https://github.com/theunrealryan/homelab-k8s/actions/workflows/bootstrap.yml?query=branch%3Amain); os de poucos segundos são de mudanças fora desses caminhos). Há também um cron semanal, ainda sem execução registrada. O `from-scratch` ainda não é check obrigatório: as regras da `main` exigem `app`, `manifests`, `terraform` e `e2e`. Detalhes em [Entrega](docs/entrega.md).
+O job `from-scratch` do workflow `bootstrap` sobe tudo num runner vazio quando a mudança toca o cluster, o Terraform, os manifests, os scripts ou os testes deles ([um run completo](https://github.com/theunrealryan/homelab-k8s/actions/runs/51928932655), de 15 min, em 26/12/2026; na [lista de runs da `main`](https://github.com/theunrealryan/homelab-k8s/actions/workflows/bootstrap.yml?query=branch%3Amain), os de poucos segundos são de mudanças fora desses caminhos). Há também um cron semanal, sem nenhuma execução até 26/12/2026. O `from-scratch` ainda não é check obrigatório. Detalhes em [Entrega](docs/entrega.md).
 
 Quando o PR muda o Terraform, o workflow `upgrade` ensaia a troca: sobe a plataforma da `main`, aplica a do PR por cima e mede quantos segundos o prod fica sem responder ([Atualização no lugar](docs/seguranca.md#atualização-no-lugar)).
 
 O CI também testa o contrato da API com fuzz (Schemathesis contra o `openapi.yaml`), faz o upgrade da imagem promovida e derruba o Postgres sob carga a cada PR, e confere no `from-scratch` a recuperação do banco do dev a um ponto no tempo, com WAL arquivado. Os jobs estão em [Segurança e CI](docs/seguranca.md#ci).
+
+## A API sob carga
+
+![Painel Tasks API do Grafana no tasks-prod, em 20/12/2026, das 12:45 às 13:50 UTC: cinco picos de 300 req/s, nenhum erro 5xx, p99 de até cerca de 85 ms no primeiro pico e perto de 25 ms nos outros, e a API indo de 2 para 4 réplicas e voltando a cada rodada.](docs/img/grafana-carga-2026-12-20.png)
+
+Cinco rodadas de 300 req/s em 20/12/2026. O painel mostra a latência medida na aplicação. No cliente, o p99 da primeira rodada foi de 2,17 s, e o das outras ficou entre 43 e 52 ms ([medição](docs/medicoes.md#cinco-rodadas-em-2012-com-a-verificação-de-imagem)).
 
 ## O que quebrou e o que aprendi
 
@@ -66,16 +72,11 @@ k3d cluster delete homelab
 rm -f infra/terraform/terraform.tfstate*
 ```
 
-Se instalou a CA local no sistema (`homelab local CA`), remova-a:
-
-- Windows: `certutil -user -delstore Root "homelab local CA"`
-- Linux, Debian e Ubuntu: `sudo rm /usr/local/share/ca-certificates/homelab-ca.crt && sudo update-ca-certificates --fresh`
-- macOS: `sudo security remove-trusted-cert -d homelab-ca.crt && sudo security delete-certificate -c "homelab local CA" -t /Library/Keychains/System.keychain`
-
-A instalação e a remoção no Chrome do Linux estão em [TLS](docs/entrega.md#tls).
+Se instalou a CA local (`homelab local CA`) no sistema ou no navegador, remova-a também: os comandos por sistema estão em [TLS](docs/entrega.md#tls).
 
 ## Limites conhecidos
 
+- O prod só recebe tráfego de teste. As metas de SLO e o HPA foram conferidos contra carga sintética, até 300 req/s ([ADR 0013](docs/adr/0013-politica-de-orcamento-de-erro.md)); os requests, contra 72 h de tráfego baixo ([Capacidade](docs/capacidade.md)).
 - Os três nós do k3d são containers no mesmo host e no mesmo disco. Uma falha do notebook derruba tudo ([Escopo e limites](docs/arquitetura.md#escopo-e-limites)). Em 23/12/2026 ele foi desligado e o prod ficou 20 h 36 min fora: o [postmortem](docs/postmortems/2026-12-24-boot.md) conta a volta e o que ela quebrou.
 - Quando morre um nó só, o efeito depende do que ele tinha. No CI, o prod ficou de 80 a 107 s fora sem o nó do Traefik. Sem o nó do Postgres, ele só volta com o nó ou com alguém restaurando o último dump em outro ([Perda de um nó](docs/medicoes.md#perda-de-um-nó)).
 - O cluster no ar roda o K3s 1.35.5, e o repositório já fixa a 1.35.12, que corrige duas falhas do Kubernetes. A troca exige recriar o cluster ([Versão do K3s](docs/bootstrap.md#versão-do-k3s)).

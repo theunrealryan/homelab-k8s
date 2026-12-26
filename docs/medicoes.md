@@ -11,7 +11,7 @@
 | A troca de imagem que aplica a migration 0002 passou sob carga sem resposta fora de 2xx | Uma rodada no `e2e` (run 50947777064): dev com 1 réplica, `maxSurge: 1`, `maxUnavailable: 0` e `preStop` | Que outra migration seja compatível com o pod antigo, que atende enquanto ela roda | [Upgrade e queda do banco](#upgrade-e-queda-do-banco-no-e2e) |
 | Apagado o `postgres-0`, o `/ready` volta a 200 de 1,4 a 3,5 s depois de ele ficar Ready, sem resposta 500 nem reinício da API | Dev no `e2e`, 5 iterações por segundo | Queda longa ou com mais carga. Os 503 subiram de 8 para 30 ou 31, porque agora falham em cerca de 1 s | [Falha rápida sem banco](#falha-rápida-sem-banco) |
 | Com um nó morto, o prod para por 80 a 107 s se o nó tinha o Traefik (eram 6 min com a tolerância padrão), falha em 6% a 8% das requisições por cerca de 50 s se tinha uma das 2 réplicas da API (era metade antes do retry), e só volta com o nó se tinha o Postgres | k3d no CI, um agente morto por vez com `docker kill`, 10 req/s, K3s 1.35.12 e Traefik 3.8.1, 4 rodadas antes; depois, 3 com a mudança do Traefik e 3 com o retry somado, mais 1 no K3s 1.35.5 com o Traefik 3.6.13 | A queda do nó do control plane, a perda de energia e a queda de vários papéis juntos, que o ensaio separa antes de cada caso | [Perda de um nó](#perda-de-um-nó) |
-| A 300 req/s, com o HPA começando em 2 réplicas, o p99 passou de 300 ms em 3 de 5 rodadas em 14/12 e em 1 de 5 em 20/12 | Prod no k3d do notebook, k6 no mesmo host, 180 s de carga | A capacidade em outro hardware; a diferença entre os dois dias não foi isolada | [HPA sob carga](#hpa-sob-carga) |
+| A 300 req/s, com o HPA começando em 2 réplicas, o p99 passou de 300 ms em 3 de 5 rodadas em 14/12 e em 1 de 5 em 20/12 | Prod no k3d do notebook, k6 no mesmo host, 180 s de carga | A capacidade em outro hardware, nem com dados: a lista tinha 0 tarefas. As rodadas são de antes da liveness em `/metrics`, do buffering e do retry. A diferença entre os dois dias não foi isolada | [HPA sob carga](#hpa-sob-carga) |
 | Com 4 réplicas prontas desde o início, o p99 passou de 300 ms em 1 de 5 rodadas, e a mediana do p99 caiu de 351 ms para 234 ms | Comparado só com a série que começa em 2 réplicas no mesmo período, 14/12 e 15/12 | Que a diferença se repita: são cinco rodadas por série, e as faixas se sobrepõem | [4 réplicas desde o início](#cinco-rodadas-com-4-réplicas-desde-o-início) |
 | Com a liveness em `GET /metrics`, o pod saturado não reiniciou; com `GET /health`, reiniciou nas 3 rodadas | Dev, 1 réplica com limite de 1 CPU, 300 req/s por 300 s via `port-forward` | Que as falhas diminuam (com `/metrics`, de 14.430 a 39.070 entre rodadas) ou que a sonda perceba todas as threads presas | [Liveness na porta de métricas](#liveness-na-porta-de-métricas-em-2112) |
 
@@ -104,7 +104,7 @@ Com o pod fora do Service, a única requisição que chega ao pool é a da readi
 
 ## Perda de um nó
 
-`tests/node-loss/run.sh` roda no workflow `drills`, uma vez por mês e em PR que mexa no ensaio. Num ambiente criado pelo `bootstrap.sh`, ele mata um agente por vez com `docker kill`, com 8 `GET` e 2 `POST` por segundo no prod, por HTTPS e com uma conexão nova por requisição. O nó fica fora até os pods dele serem despejados e volta com `docker start`.
+`tests/node-loss/run.sh` roda no workflow `drills`, agendado para o dia 1 de cada mês, e em PR que mexa no ensaio, na versão do K3s, no Traefik ou no retry. Num ambiente criado pelo `bootstrap.sh`, ele mata um agente por vez com `docker kill`, com 8 `GET` e 2 `POST` por segundo no prod, por HTTPS e com uma conexão nova por requisição. O nó fica fora até os pods dele serem despejados e volta com `docker start`.
 
 O ensaio lê onde cada pod está e, antes de cada caso, move Traefik, CoreDNS e API para que o nó morto tenha só o papel daquele caso. Os casos do Traefik e da API usam o mesmo agente; o do Postgres, o agente do volume. Se o volume nasceu no nó do control plane, o Postgres é recriado num agente. O nó do control plane nunca é morto. Salvo onde está escrito, os runs desta seção são no K3s 1.35.12, com o Traefik 3.8.1.
 
@@ -213,7 +213,7 @@ O p99 passou de 300 ms em uma rodada de cinco, contra três na série anterior, 
 
 ### Cinco rodadas em 20/12 com a verificação de imagem
 
-Em 20/12/2026, das 12:56 às 13:39 UTC, as cinco rodadas foram repetidas com o mesmo procedimento de 14/12, agora com a verificação de imagem na admissão do `tasks-prod`.
+Em 20/12/2026, das 12:56 às 13:39 UTC, as cinco rodadas foram repetidas com o mesmo procedimento de 14/12, agora com a verificação de imagem na admissão do `tasks-prod`. O [painel do Grafana](img/grafana-carga-2026-12-20.png) mostra as cinco, com a latência medida na aplicação.
 
 Só a rodada 1 passou de 300 ms. Nela, uma das duas réplicas novas foi para um nó sem a imagem e a baixou em 10 s; as duas ficaram prontas em 58 e 56 s, na faixa das rodadas 2 e 3 (50 a 60 s). O `TasksApiLatencyBudgetBurnFast` (`critical`) disparou às 13:00:29 UTC e resolveu às 13:07:59, também como queima planejada. As rodadas 2 a 5 não geraram alerta de SLO.
 
@@ -262,6 +262,46 @@ Para ver se a sonda nova ainda reinicia um pod travado, o worker do gunicorn foi
 
 A sonda nova não percebe as quatro threads de requisição presas com o processo vivo ([ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md#atualização-de-2026-12-21-liveness-na-porta-de-métricas)), e o `timeout` do gunicorn também não, porque o worker `gthread` o renova na thread principal. Pelo código, nesse caso a readiness tira o pod do Service. O `TasksApiNoReplicasAvailable` só dispara com menos de 1 réplica disponível por 2 min, e os alertas de queima dependem do que o Traefik vê. O `TasksApiTargetDown` não dispara, porque a porta `metrics` continua respondendo. O que impede uma thread de ficar presa no banco são o `statement_timeout` de 5 s e os limites de [Falha rápida sem banco](#falha-rápida-sem-banco).
 
+## Alertas de SLO no cluster
+
+As regras e os limiares estão em [SLOs](observabilidade.md#slos). As duas quedas abaixo são de 14/12/2026, com a API do prod escalada a zero e 20 req/s: queima planejada, como prevê a [ADR 0013](adr/0013-politica-de-orcamento-de-erro.md). Uma tentativa anterior, com as métricas de service do Traefik, não disparou nada.
+
+Na primeira queda, às 11:25:34 UTC, o `TasksApiAvailabilityBudgetBurnFast` chegou ao sink 177 s depois. A série de router do Traefik tinha sido criada 3,6 min antes, então todas as janelas, de 5 min a 1 dia, viam a mesma história curta, e esse número não mede a detecção numa série estável. O alerta resolveu 29,5 min depois da volta da API, quando a queda saiu da janela de 30 min.
+
+A segunda queda veio depois de 1 h a 20 req/s (71.981 requisições na janela de 1 h):
+
+| Evento | Horário (UTC) | Desde o início |
+| --- | --- | --- |
+| API escalada a zero; o Traefik passa a responder 503 | 14:54:05 | 0 |
+| `TasksApiAvailabilityBudgetBurnFast` em `pending` | 14:55:30 | 1 min 25 s |
+| `...BurnFast` em `firing` | 14:57:30 | 3 min 25 s |
+| `TasksApiNoReplicasAvailable` (`critical`) no sink | 14:57:34 | 3 min 29 s |
+| `...BurnFast` no sink | 14:58:29 | 4 min 24 s |
+| API de volta com 2 réplicas | 14:58:59 | 4 min 54 s |
+| `...BurnSlow` ativo e calado pelo `...BurnFast` no Alertmanager (`suppressed`, nada no sink) | 15:10:29 | 16 min 24 s |
+| `...BurnFast` resolvido (`endsAt`) | 15:28:29 | 29,5 min depois da volta da API |
+| `...BurnSlow` chega ao sink, sem o `critical` para calar | 15:31:28 | |
+| `...BurnFast` chega ao sink como `resolved` | 15:33:28 | preso no `group_interval` de 5 min |
+
+Quem disparou foi o par de 6 h: a primeira queda ainda estava na janela de 6 h (razão de 5,6% às 14:55:30), e a de 30 min passou de 3% em 1,5 min. O par de 1 h chegou a 6,8% às 14:58:30, abaixo dos 7,2%, quando a API voltou. Então 4 min 24 s é o tempo para uma segunda queda dentro de 6 h. O k6 contou 108.301 requisições, 5.745 delas fora de 2xx, todas na janela da queda.
+
+### A mesma rodada no k6 e no Prometheus
+
+Uma rodada só do `loadtest/hpa.js` no prod em 14/12/2026, 300 req/s por 180 s: 0 erros e p99 de 299 ms no k6, com 46 iterações descartadas. No Prometheus, a janela de 5 min chegou a 3,15% de requisições acima de 300 ms; a de 1 h, com 54.488 requisições, ficou em 0,74%, dentro do orçamento de 1%. Nenhum alerta de SLO disparou. As [cinco rodadas seguintes](#cinco-rodadas-com-o-liveness-atual) não confirmaram a folga: o p99 variou de 62 ms a 7,7 s, e o alerta lento de latência disparou.
+
+Os 3,15% são o maior valor de uma janela deslizante no servidor, e o p99 do k6 é do cliente e cobre os 180 s. A regra lê o bucket de 300 ms sem interpolar, então a interpolação não entra na diferença. O efeito da janela aparece na rodada 1 de [20/12](#cinco-rodadas-em-2012-com-a-verificação-de-imagem): a janela de 5 min chegou a 19,5% quando só continha o começo da rodada e ficou em 7,56% quando passou a conter a rodada toda. A diferença de 14/12 não foi isolada: as séries daquele dia já saíram da retenção de 3 dias, e não dá para dizer quais requisições compuseram os 3,15%.
+
+### Teste dos seletores
+
+O `tests/signals/run.sh` ([o que ele confere](observabilidade.md#seletores-contra-séries-reais)), em 22/12/2026 (UTC), no `bootstrap` do PR que o adicionou e num Prometheus local:
+
+| Execução | Resultado |
+| --- | --- |
+| Primeira ([run 50939596198](https://github.com/theunrealryan/homelab-k8s/actions/runs/50939596198)) | 50 consultas viraram 81 seletores no Prometheus e 2 no Loki. Falhou depois dos 100 s de espera, só por três séries do kube-state-metrics que ainda não estavam nas exceções; nenhuma regra ou painel estava quebrado |
+| Com as 9 exceções ([run 50940940638](https://github.com/theunrealryan/homelab-k8s/actions/runs/50940940638) e [50942473842](https://github.com/theunrealryan/homelab-k8s/actions/runs/50942473842)) | Passou em 26 s e em 62 s, com o job `from-scratch` em 5 min 47 s e 6 min 42 s |
+| Três quebras de propósito num branch descartável ([run 50941028327](https://github.com/theunrealryan/homelab-k8s/actions/runs/50941028327)): um valor de `service`, um nome de label e um nome de métrica errados | Falhou com seis linhas, cada uma com arquivo, painel ou regra e seletor, como `o matcher deploy="tasks-api" não acha série (nenhuma série tem o label deploy)` |
+| Consulta de série forçada a achar tudo, num Prometheus descartável | As sete exceções de evento registraram `com série`. Só falharam as duas estruturais daquela versão (a do HPA e a da cópia do backup, hoje de evento) e uma exceção de teste sem seletor |
+
 ## Arquivamento de WAL e recuperação no dev
 
 A decisão e os valores escolhidos estão na [ADR 0020](adr/0020-arquivamento-de-wal-e-pitr-no-dev.md), e os passos no [runbook](runbooks/backup.md#recuperar-o-dev-para-um-instante-pitr).
@@ -291,7 +331,7 @@ O pico do arquivo, logo antes de a base nova entrar e a mais velha sair, é `2 b
 | 1 milhão | 80,9 MiB | 255 MiB |
 | 10 milhões (116 por segundo, o dia todo) | 604 MiB | 1.302 MiB |
 
-A conta usa a base de 47 MiB, 22,7 MiB de segmentos forçados por dia e 61 bytes por linha. O orçamento de 1.536 MiB (`ARCHIVE_CAPACITY_MB`, 75% do PVC) comporta até 12 milhões de linhas por dia. O teto físico é maior: um segmento cheio e incompressível a cada minuto seria 22,5 GiB por dia, a partir de 273 KiB/s sustentados, e nenhum PVC de 2 Gi aguenta isso por capacidade.
+A conta usa a base de 47 MiB, 22,7 MiB de segmentos forçados por dia e 61 bytes por linha. O orçamento de 1.536 MiB (`ARCHIVE_CAPACITY_MB`, 75% do PVC) vale para esse tamanho de banco. As bases crescem com os dados. Num Postgres 18.7 descartável, 1 milhão de linhas com título de até 14 caracteres ocupou 87 MiB (65 da tabela e 22 do índice), e a base física foi a 134 MiB; com título de 60 caracteres, as linhas ocuparam 133 MiB. Pela conta, gravando 1 milhão de linhas curtas por dia, por volta do 7º dia o `walctl.sh` já descarta a base mais velha antes de tirar a nova e registra `ERRO`. O teto físico é maior: um segmento cheio e incompressível a cada minuto seria 22,5 GiB por dia, a partir de 273 KiB/s sustentados, e nenhum PVC de 2 Gi aguenta isso por capacidade.
 
 No Docker, com o orçamento de 1.536 MiB e 3 bases de 47 MiB, o `walctl.sh` manteve as 2 mais novas e apagou os segmentos anteriores ao inicial da mais antiga. Com 2 bases e orçamento de 40 MiB, derrubou o arquivo para 1 base e registrou o `ERRO`. Ele mede o arquivo a cada 10 min, e a folga de 512 MiB até o tamanho do PVC cobre nesse intervalo até 0,85 MiB/s de WAL comprimido.
 
