@@ -55,6 +55,7 @@ case "$*" in
   "get pods "*'READY:.status.conditions[?(@.type=="Ready")].status'*) reply pods ;;
   "get deployments,statefulsets,daemonsets "*) reply workloads ;;
   "get --raw /api/v1/nodes/"*"/proxy/metrics/resource "*) node="${3#/api/v1/nodes/}"; reply "kubelet-${node%%/*}" ;;
+  "get secret postgres-backup "*"{{len (index .data "*) reply password-size ;;
   "get events "*) echo 'Error: failed to reserve container name "postgres_postgres-0_tasks-prod": name is reserved' ;;
   *' up{job="monitoring/traefik"} == 1') reply up ;;
   *' tasks_api:requests:rate5m{namespace="tasks-prod"}') reply requests ;;
@@ -593,6 +594,12 @@ postgres_stuck
 echo 1 >"$state/on-sync/polls"
 prod_sync "$good" ctx
 verdict "prod-sync não manda apagar o pod que só passou por esse estado" "0 0" "$rc $(says "$delete_pod")"
+
+rm -rf "$state"
+mkdir -p "$state"
+echo 0 >"$state/password-size"
+run bash "$repo/scripts/backup-role.sh" tasks-prod ctx
+verdict "backup-role recusa senha vazia" "1 1" "$rc $(says 'postgres-backup em tasks-prod está vazia')"
 
 if [ "$fails" -ne 0 ]; then
   echo "$fails verificação(ões) falharam" >&2
