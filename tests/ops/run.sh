@@ -241,6 +241,11 @@ post_reboot
 verdict "imagem que não baixa sai com 2" 2 "$rc"
 verdict "imagem que não baixa manda ver os eventos" 1 "$(says 'esperar pode não resolver')"
 
+cluster_up
+row workloads "Deployment tasks-prod tasks-api" "0 <none> <none> <none> <none> <none> 1 1"
+post_reboot
+verdict "API em zero réplicas depois do reboot sai com 2 e aparece na lista" "2 1" "$rc $(says 'tasks-prod/tasks-api: 0 réplicas pedidas')"
+
 for missing in nodes pods workloads; do
   cluster_up
   rm "$state/$missing"
