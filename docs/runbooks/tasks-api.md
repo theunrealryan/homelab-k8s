@@ -15,7 +15,7 @@ Primeiro olhar:
 ```bash
 kubectl get deploy,pods -n tasks-prod --context k3d-homelab
 kubectl get events -n tasks-prod --context k3d-homelab --sort-by=.lastTimestamp | tail -20
-kubectl logs -n tasks-prod -l app.kubernetes.io/name=tasks-api -c api --prefix --since=15m --tail=-1 --context k3d-homelab | grep -v 'GET /ready' | tail -50
+kubectl logs -n tasks-prod -l app.kubernetes.io/name=tasks-api -c api --prefix --since=15m --tail=-1 --context k3d-homelab | grep -vE '(GET|HEAD) /ready' | tail -50
 ```
 
 No Grafana, o dashboard da API mostra no topo os dois SLOs em 1 h e em 6 h, com os limites do alerta rápido, e abaixo a taxa de 5xx da aplicação, os 5xx, 499 e 429 do Traefik por código e a latência por rota. Se só o Traefik tem 5xx, as requisições nem chegam à API (nenhum pod pronto no Service). A taxa de erro dos últimos 5 min diz se a queda continua:
@@ -114,6 +114,12 @@ Se o script avisar que o `postgres-0` quebrado não é trocado sozinho, apague o
 kubectl delete pod postgres-0 -n tasks-prod --context k3d-homelab
 ```
 
+Se o script parar na lista do prune, a operação antiga já foi encerrada. Confira a lista e rode sem o `--terminate`, que agora seria recusado:
+
+```bash
+bash scripts/prod-sync.sh <SHA da volta> --prune
+```
+
 O script termina com `Succeeded` no SHA pedido. No ensaio, foram 47 s do `--terminate` ao `/ready` em 200, com as mesmas tarefas de antes ([Entrega](../entrega.md#voltar-com-um-sync-preso)).
 
 ## TasksApiAvailabilityBudgetBurnSlow
@@ -182,6 +188,11 @@ O SHA no ar é a última entrada do histórico do Application ([Volta para a rev
 
 ```bash
 kubectl port-forward deploy/blackbox-exporter -n monitoring --context k3d-homelab 9115:9115
+```
+
+Em outro terminal:
+
+```bash
 curl -s 'http://127.0.0.1:9115/probe?module=prod_ready&target=https://traefik.kube-system.svc/ready&debug=true'
 ```
 

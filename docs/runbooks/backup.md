@@ -310,7 +310,17 @@ kubectl exec postgres-0 -c wal-archiver -n tasks-dev --context k3d-homelab -- sh
 SYSID=<IDENTIFICADOR_ANTIGO> bash scripts/pitr-restore.sh tasks-dev latest
 ```
 
-Com `SYSID` e `latest`, o script não consulta o banco em uso. Com um instante no lugar de `latest`, ele ainda precisa do banco em uso para normalizar o fuso; use `latest` se o banco novo ainda não está de pé. A troca do banco novo segue o passo 4 (`DUMP=` e `restore.sh`). Depois de conferir os dados, apague o diretório antigo para liberar o disco do nó:
+Com `SYSID` e `latest`, o script não consulta o banco em uso. Com um instante no lugar de `latest`, ele ainda precisa do banco em uso para normalizar o fuso; use `latest` se o banco novo ainda não está de pé. Para trocar o banco novo pelo recuperado, não use o passo 4: ele começa por um job de backup, que falha no volume novo, onde o papel `backup` ainda não existe. O `restore.sh` guarda o estado atual, e o `backup-role.sh` recria o papel para o backup das 21h:
+
+```bash
+mkdir -p backups
+dump=backups/tasks-dev-pitr-$(date +%Y%m%d-%H%M%S).dump
+SYSID=<IDENTIFICADOR_ANTIGO> DUMP=$dump bash scripts/pitr-restore.sh tasks-dev latest &&
+  bash scripts/restore.sh tasks-dev "$dump" &&
+  bash scripts/backup-role.sh tasks-dev
+```
+
+Depois de conferir os dados, apague o diretório antigo para liberar o disco do nó:
 
 ```bash
 kubectl exec postgres-0 -c wal-archiver -n tasks-dev --context k3d-homelab -- sh -c 'rm -rf /wal-archive/<IDENTIFICADOR_ANTIGO>'

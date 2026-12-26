@@ -11,16 +11,19 @@ Os dois ambientes vivem no mesmo cluster, em namespaces separados ([ADR 0003](ad
    ```bash
    docker build -t tasks-api:dev app && k3d image import tasks-api:dev -c homelab
    kubectl -n tasks-dev set image deployment/tasks-api migrate=tasks-api:dev api=tasks-api:dev --context k3d-homelab
-   bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost homelab-ca.crt
+   kubectl -n tasks-dev rollout status deployment/tasks-api --context k3d-homelab --timeout=180s &&
+     bash scripts/smoke.sh https://127.0.0.1:8443 tasks.dev.localhost homelab-ca.crt
    kubectl apply -k k8s/overlays/dev --context k3d-homelab
    ```
+
+   Sem o `rollout status`, o smoke passa sem testar nada: o pod antigo atende até o novo ficar pronto. Com uma imagem que não existe, ele deu `smoke ok` (26/12/2026).
 
 2. Abrir PR. O CI roda testes com Postgres real, valida os manifests, sobe um K3s descartável com o build do commit, faz o smoke test e um teste de carga curto.
 3. Depois do merge, o CI publica a imagem `ghcr.io/<OWNER>/homelab-k8s/tasks-api:sha-<SHA>` e escaneia o digest publicado. Com achado HIGH ou CRITICAL com correção, o job falha e a imagem fica sem atestado. Esse build é outro, e o digest publicado ainda não rodou em lugar nenhum.
 4. Abrir o PR de promoção:
    - Conferir a origem da imagem com o [`gh attestation verify`](seguranca.md#segurança): repositório, workflow `ci.yml` e `refs/heads/main`, os mesmos que a política de admissão exige.
    - Atualizar `newTag` e `digest` nos overlays `dev` e `prod`. O digest vem de `docker buildx imagetools inspect <imagem>:sha-<SHA>`, com o SHA do commit de código que o CI publicou. O kubelet usa o digest, então um novo push na mesma tag não muda o que roda. O check `manifests` falha se os dois overlays fixarem imagens diferentes, e o workflow `bootstrap` sobe o cluster do zero com os overlays do PR.
-   - Antes do merge, aplicar o overlay dev da branch e rodar o smoke do dev: é ali que o digest publicado roda pela primeira vez.
+   - Antes do merge, aplicar o overlay dev da branch, esperar o `rollout status` como no passo 1 e rodar o smoke do dev: é ali que o digest publicado roda pela primeira vez.
 5. Depois do merge, rodar `bash scripts/slo-gate.sh`, que confere os alertas de SLO disparados no prod pela [ADR 0013](adr/0013-politica-de-orcamento-de-erro.md):
 
    | Situação | Saída |
@@ -79,10 +82,15 @@ O que protege os PVCs do prod, e até onde:
 - Todo PVC do overlay precisa de `Prune=false`; sem a anotação, o prune de um PVC tirado do Git tentaria um delete que o RBAC nega, e o sync falharia. O PVC de dados do Postgres vem do `volumeClaimTemplates` do StatefulSet, e o Argo não o rastreia.
 - As opções de sync `Replace=true` e `Force=true` apagam antes de recriar e falhariam em PVC; nenhuma está em uso.
 
-A UI não tem Ingress. Para abrir, faça um port-forward e entre como `admin` em https://localhost:8081 (certificado autoassinado):
+A UI não tem Ingress. Para abrir, faça um port-forward, que prende o terminal, e entre como `admin` em https://localhost:8081 (certificado autoassinado):
 
 ```bash
 kubectl port-forward svc/argocd-server -n argocd 8081:443 --context k3d-homelab
+```
+
+Em outro terminal, este comando mostra como ler a senha:
+
+```bash
 terraform -chdir=infra/terraform output -raw argocd_admin_password_command
 ```
 
@@ -193,10 +201,15 @@ O webhook tem `failurePolicy: Fail`. Sem ele, nenhum pod novo sobe no prod. Os p
 
 O webhook sobe sem internet porque roda com `disable-tuf`, que adia o download da raiz TUF para a primeira verificação ([ADR 0010](adr/0010-verificacao-de-imagem-no-prod.md)).
 
-Se o release do policy-controller for recriado, as políticas somem junto com as CRDs; rode `terraform -chdir=infra/terraform apply -replace=helm_release.image_policies`. Para liberar o prod, tire o label do namespace. Depois do incidente, devolva o label com `kubectl apply -f`:
+Se o release do policy-controller for recriado, as políticas somem junto com as CRDs; rode `terraform -chdir=infra/terraform apply -replace=helm_release.image_policies`. Para liberar o prod, tire o label do namespace:
 
 ```bash
 kubectl label namespace tasks-prod policy.sigstore.dev/include- --context k3d-homelab
+```
+
+Devolva o label com os pods prontos e o webhook de pé:
+
+```bash
 kubectl apply -f k8s/overlays/prod/namespace.yaml --context k3d-homelab
 ```
 
