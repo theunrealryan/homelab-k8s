@@ -144,7 +144,7 @@ docker logs k3d-homelab-server-0 2>&1 | grep 'loading audit policy file'
 
 A linha diz a regra e o campo errados. Corrija o arquivo e rode o `bootstrap.sh` de novo; não sobra cluster para apagar.
 
-O `tests/audit/run.sh` confere o log a cada `from-scratch`, com um Secret descartável: a criação, a leitura e um `exec` aparecem com usuário e nome, o valor do Secret não aparece e a leitura de um ConfigMap não gera linha. Ele confere também os argumentos do kube-apiserver e as permissões.
+O `tests/audit/run.sh` confere o log a cada `from-scratch`, com um pod e um Secret descartáveis: criar, trocar, alterar e ler o Secret e abrir `exec`, `attach` e `port-forward` no pod aparecem com usuário e nome. O valor do Secret não aparece, toda linha está no nível `Metadata` e a leitura de um ConfigMap não gera linha. Ele confere também os argumentos do kube-apiserver e as permissões.
 
 ### Imagem
 
@@ -210,7 +210,7 @@ Os binários baixados no CI (k3d, k6, kubeconform, age e o tester do policy-cont
 O job `from-scratch` roda o `bootstrap.sh` num runner vazio, com backup, restore, recuperação a um instante no dev e sync do prod ([Subir do zero](bootstrap.md#subir-do-zero)). No cluster de pé, roda:
 
 - `tests/controls/run.sh`: bloqueios de rede, de imagem e de leitura de Secrets, cada um com um controle positivo;
-- `tests/audit/run.sh`: a leitura de um Secret e um `exec` aparecem no audit log da API, sem o valor, e a de um ConfigMap não;
+- `tests/audit/run.sh`: o uso de um Secret e a entrada num pod aparecem no audit log da API, sem o valor do Secret, e a leitura de um ConfigMap não;
 - `tests/controls/offline.sh`: sem internet, o webhook sobe, o status do prod continua mudando e o prod não admite pod novo;
 - `tests/signals/run.sh`: os seletores das regras e dos dashboards acham séries;
 - `tests/rotation/run.sh`: troca da senha da API no dev sob carga;
