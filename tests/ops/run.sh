@@ -65,6 +65,7 @@ case "$*" in
   "get namespace tasks-prod "*"{.metadata.labels}") reply labels ;;
   "get namespace tasks-prod "*) reply label ;;
   "get pv "*'.items[?(@.spec.claimRef.namespace=="tasks-prod")]'*) reply volumes ;;
+  "get pvc -n tasks-prod "*) reply claims ;;
   "get application tasks-prod "*)
     if countdown flaky; then echo "simulado: leitura recusada" >&2; exit 1; fi
     if [ -e "$STUB/polls" ] && ! countdown polls; then
@@ -331,6 +332,7 @@ prod_admits() {
   printf 'true' >"$state/label"
   printf '{"policy.sigstore.dev/include":"true"}' >"$state/labels"
   printf '%s\n' 'pv-data Retain data-postgres-0 Bound' 'pv-backups Retain postgres-backups Bound' >"$state/volumes"
+  printf '%s\n' 'data-postgres-0 ' 'postgres-backups ' >"$state/claims"
   echo "attestation verify oci://$image@$digest --repo example/homelab --signer-workflow example/homelab/.github/workflows/ci.yml --source-ref refs/heads/main --predicate-type https://slsa.dev/provenance/v1" >"$state/attested"
 }
 
@@ -388,6 +390,7 @@ done <<'EOF'
 manifest-backup|s/:18@/:17@/|esperava uma única referência de imagem do Postgres
 volumes|/data-postgres-0/d|PVCs com PV no tasks-prod: [postgres-backups ]
 volumes|/data-postgres-0/s/Bound/Released/|fora de Bound: pv-data
+claims|/data-postgres-0/s/$/2026-01-02T09:00:00Z/|marcados para remoção: data-postgres-0 (desde 2026-01-02T09:00:00Z)
 EOF
 
 prod_admits
