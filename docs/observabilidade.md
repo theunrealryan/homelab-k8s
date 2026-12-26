@@ -144,6 +144,8 @@ O `AlloyNotDeliveringLogs` dispara quando a taxa de `loki_write_sent_entries_tot
 
 O Alloy que cai com o target ainda registrado dispara os dois, e o `KubePodNotReady` depois de 15 min.
 
+Nenhum alerta vê a perda parcial. O Alloy pede à API o log do container atual, então um container que morre antes de o Alloy subir não chega ao Loki. No boot de 24/12/2026, a comparação de `/var/log/pods` com o Loki achou 128 linhas nessa situação, de cinco containers do `agent-1`, num total de 142.528 de 23 a 26/12. Enquanto o pod existe, `kubectl logs --previous` ainda mostra o último container morto.
+
 O `TargetDown` do chart dispara com mais de 10% dos targets de um `job`, `namespace` e `service` fora por 10 min, e cobre também o Loki e o policy-controller, em que um dos dois pods fora dá 50%. Conferido com o `promtool test rules` sobre a regra renderizada do chart 94.5.0, fora do CI, nos três componentes.
 
 ### Recursos dos pods
