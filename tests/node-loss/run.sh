@@ -269,7 +269,7 @@ replace_dead_node() {
   if [ "$(volume_node postgres-backups)" = "$victim" ]; then
     echo "== restore: o PVC de dumps estava no $victim: apagando para o Argo CD criar outro"
     kubectl delete pvc postgres-backups -n tasks-prod --context "$ctx" --timeout=120s
-    bash "$repo/scripts/prod-sync.sh" "$revision" "$ctx"
+    bash "$repo/scripts/prod-sync.sh" "$revision" "$ctx" --unmerged
   else
     echo "== restore: o PVC de dumps está em outro nó e fica como está"
   fi

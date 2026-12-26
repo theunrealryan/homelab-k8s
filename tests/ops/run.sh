@@ -86,6 +86,8 @@ cat >"$work/bin/git" <<'EOF'
 case "$*" in
   "-C "*" show rev:k8s/base/postgres-statefulset.yaml") cat "$STUB/manifest" ;;
   "-C "*" show rev:k8s/base/postgres-backup.yaml") cat "$STUB/manifest-backup" ;;
+  "-C "*" fetch --quiet origin +refs/heads/main:refs/remotes/origin/main") [ ! -e "$STUB/offline" ] ;;
+  "-C "*" rev-list --first-parent refs/remotes/origin/main") cat "$STUB/merged" ;;
   *) echo "simulado: chamada desconhecida: git $*" >&2; exit 1 ;;
 esac
 EOF
@@ -403,6 +405,7 @@ sync_done() {
   rm -rf "$state"
   mkdir -p "$state/on-dry-run" "$state/on-sync" "$state/on-terminate"
   : >"$state/patches"
+  echo "$good" >"$state/merged"
   echo '{"status":{"operationState":{"phase":"Succeeded","startedAt":"'"$began"'","operation":{"sync":{"revision":"'"$good"'"}},"syncResult":{"revision":"'"$good"'"}}}}' >"$state/app"
 }
 
@@ -479,6 +482,28 @@ sync_done
 change app '.operation = {sync: {revision: "x"}}'
 prod_sync "$good" ctx
 verdict "prod-sync com pedido ainda não iniciado sai com 1 sem mudar nada" "1 " "$rc $(patches)"
+
+sync_done
+prod_sync "$bad" ctx
+verdict "prod-sync com commit fora da main sai com 1 sem mudar nada" "1 " "$rc $(patches)"
+verdict "prod-sync com commit fora da main diz o motivo" 1 "$(says "não achei $bad entre os merges")"
+
+sync_done
+: >"$state/merged"
+prod_sync "$good" ctx --unmerged
+verdict "prod-sync --unmerged avisa e sincroniza" "0 1 dry-run+prune sync " "$rc $(says 'aviso: --unmerged') $(patches)"
+
+sync_done
+rm "$state/merged"
+prod_sync "$good" ctx
+verdict "prod-sync num clone sem a origin/main recusa sem mudar nada" "1 " "$rc $(patches)"
+
+sync_done
+touch "$state/offline"
+prod_sync "$good" ctx
+verdict "prod-sync sem git fetch avisa e confere com a origin/main local" "0 1" "$rc $(says 'o git fetch falhou')"
+prod_sync "$bad" ctx
+verdict "prod-sync sem git fetch ainda recusa commit fora da main" 1 "$rc"
 
 for args in "main" "$good ctx --terminate" "$good ctx --dry-run --terminate=$began" "$good ctx sobra"; do
   sync_stuck
