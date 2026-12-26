@@ -10,7 +10,7 @@
 | Com `preStop` de 10 s e keep-alive maior no gunicorn, o rollout não teve resposta fora de 2xx; sem `preStop`, foram 989 | `GET /tasks` a 50 req/s no dev, 1 réplica, 11.252 requisições em 3 rodadas por configuração | O mesmo com escrita ou por HTTPS: as rodadas são de HTTP, antes do TLS. Também não separa o `preStop` do keep-alive, que mudaram juntos; o [controle do `e2e`](#upgrade-e-queda-do-banco-no-e2e) tirou só o `preStop` e teve 37 falhas | [Rollout sob carga](#rollout-sob-carga) |
 | A troca de imagem que aplica a migration 0002 passou sob carga sem resposta fora de 2xx | Uma rodada no `e2e` (run 50947777064): dev com 1 réplica, `maxSurge: 1`, `maxUnavailable: 0` e `preStop` | Que outra migration seja compatível com o pod antigo, que atende enquanto ela roda | [Upgrade e queda do banco](#upgrade-e-queda-do-banco-no-e2e) |
 | Apagado o `postgres-0`, o `/ready` volta a 200 de 1,4 a 3,5 s depois de ele ficar Ready, sem resposta 500 nem reinício da API | Dev no `e2e`, 5 iterações por segundo | Queda longa ou com mais carga. Os 503 subiram de 8 para 30 ou 31, porque agora falham em cerca de 1 s | [Falha rápida sem banco](#falha-rápida-sem-banco) |
-| Com um nó morto, o prod para por 80 a 107 s se o nó tinha o Traefik (eram 6 min com a tolerância padrão), falha em metade das requisições por cerca de 50 s se tinha uma das 2 réplicas da API, e só volta com o nó se tinha o Postgres | k3d no CI, um agente morto por vez com `docker kill`, 10 req/s, K3s 1.35.12 e Traefik 3.8.1, 4 rodadas antes e 3 depois | A queda do nó do control plane, a perda de energia e a queda de vários papéis juntos, que o ensaio separa antes de cada caso | [Perda de um nó](#perda-de-um-nó) |
+| Com um nó morto, o prod para por 80 a 107 s se o nó tinha o Traefik (eram 6 min com a tolerância padrão), falha em 6% a 8% das requisições por cerca de 50 s se tinha uma das 2 réplicas da API (era metade antes do retry), e só volta com o nó se tinha o Postgres | k3d no CI, um agente morto por vez com `docker kill`, 10 req/s, K3s 1.35.12 e Traefik 3.8.1, 4 rodadas antes; depois, 3 com a mudança do Traefik e 3 com o retry somado, mais 1 no K3s 1.35.5 com o Traefik 3.6.13 | A queda do nó do control plane, a perda de energia e a queda de vários papéis juntos, que o ensaio separa antes de cada caso | [Perda de um nó](#perda-de-um-nó) |
 | A 300 req/s, com o HPA começando em 2 réplicas, o p99 passou de 300 ms em 3 de 5 rodadas em 14/12 e em 1 de 5 em 20/12 | Prod no k3d do notebook, k6 no mesmo host, 180 s de carga | A capacidade em outro hardware; a diferença entre os dois dias não foi isolada | [HPA sob carga](#hpa-sob-carga) |
 | Com 4 réplicas prontas desde o início, o p99 passou de 300 ms em 1 de 5 rodadas, e a mediana do p99 caiu de 351 ms para 234 ms | Comparado só com a série que começa em 2 réplicas no mesmo período, 14/12 e 15/12 | Que a diferença se repita: são cinco rodadas por série, e as faixas se sobrepõem | [4 réplicas desde o início](#cinco-rodadas-com-4-réplicas-desde-o-início) |
 | Com a liveness em `GET /metrics`, o pod saturado não reiniciou; com `GET /health`, reiniciou nas 3 rodadas | Dev, 1 réplica com limite de 1 CPU, 300 req/s por 300 s via `port-forward` | Que as falhas diminuam (com `/metrics`, de 14.430 a 39.070 entre rodadas) ou que a sonda perceba todas as threads presas | [Liveness na porta de métricas](#liveness-na-porta-de-métricas-em-2112) |
@@ -172,6 +172,26 @@ No caso da API, o `dialTimeout` sozinho não muda quanto falha: 257 de 510 requi
 
 Duas mudanças ficaram de fora. Uma segunda réplica do Traefik teria o próprio balde de rate limit, e os 400 req/s por host virariam 800 ([ADR 0006](adr/0006-rate-limit-global-por-host.md)). E o `node-monitor-grace-period`, que encurtaria a detecção, só muda recriando o cluster e pode dar por morto um nó que só está lento.
 
+### Com o retry na API
+
+O middleware `tasks-api-retry` (`k8s/base/api-retry.yaml`) faz até 4 tentativas, e só quando o Traefik não chegou a mandar a requisição ao pod. Um `POST` já enviado não é repetido. O caso da API, com 10 requisições por segundo:
+
+| Run | K3s e Traefik | Retry | Falharam | Enquanto durou | 2xx acima de 1 s, até o nó voltar |
+| --- | --- | --- | --- | --- | --- |
+| [51872557709](https://github.com/theunrealryan/homelab-k8s/actions/runs/51872557709) | 1.35.12 e 3.8.1 | não | 257 (50%) | 51 s | 55 |
+| [51899422751](https://github.com/theunrealryan/homelab-k8s/actions/runs/51899422751) | 1.35.12 e 3.8.1 | não | 209 (50%) | 42 s | 52 |
+| [51903680588](https://github.com/theunrealryan/homelab-k8s/actions/runs/51903680588) | 1.35.12 e 3.8.1 | não | 250 (51%) | 50 s | 46 |
+| [51872717784](https://github.com/theunrealryan/homelab-k8s/actions/runs/51872717784) | 1.35.12 e 3.8.1 | sim | 33 (7%) | 50 s | 286 |
+| [51899601348](https://github.com/theunrealryan/homelab-k8s/actions/runs/51899601348) | 1.35.12 e 3.8.1 | sim | 40 (8%) | 53 s | 265 |
+| [51903768016](https://github.com/theunrealryan/homelab-k8s/actions/runs/51903768016) | 1.35.12 e 3.8.1 | sim | 27 (6%) | 47 s | 267 |
+| [51897522951](https://github.com/theunrealryan/homelab-k8s/actions/runs/51897522951) | 1.35.5 e 3.6.13 | sim | 30 (6%) | 50 s | 283 |
+
+Quase todas as que ainda falham são 504: tiveram as 4 tentativas no pod morto, porque as requisições simultâneas se alternam entre os pods. As que passaram na segunda tentativa ou depois demoram mais de 1 s, e por isso as lentas aumentam: elas gastam o orçamento de latência em vez do de disponibilidade.
+
+`tests/ingress/retry.sh` repete isso no CI, com um destino morto e um vivo, nas duas versões do Traefik. De 200 `POST` simultâneos, 50 falham com 2 tentativas e 13 com 4, e o teto é 28. Em 10 `POST` seguidos, cada um chegou ao destino uma vez, com o corpo inteiro. No ensaio do run 51899601348, as 1.769 escritas confirmadas estavam no banco uma vez só.
+
+O retry não cobre uma conexão que o Traefik já tinha aberta com o nó morto. A requisição sai por ela, pode ter chegado, e espera até o cliente desistir.
+
 ### Quando o nó do Postgres não volta
 
 O fim do ensaio mata o nó do Postgres de novo e segue o [runbook](runbooks/backup.md#o-nó-não-volta): tira o nó do cluster, sobe o Postgres vazio em outro e restaura um dump tirado antes da queda. O prod voltou a gravar 134, 139 e 135 s depois de o nó morrer, sem contar o tempo de alguém perceber e achar o dump. Nos dois primeiros runs, as 1.679 e 1.713 tarefas do dump voltaram, e a gravada depois dele se perdeu. No segundo, o ensaio foi até o fim do runbook: recriou o PVC de dumps, fez um backup e passou no `prod-preflight.sh`. Com o nó fora, só o Loki continuou parado, porque o volume dele estava lá.
@@ -180,7 +200,7 @@ O terceiro run parou porque o ensaio apagava o PVC `postgres-backups` sem olhar 
 
 ### O que o ensaio exige
 
-O ensaio reprova se os pods do nó morto não forem despejados, se o prod não responder com o nó fora nos casos do Traefik e da API, se algo não voltar com o nó, se uma escrita confirmada sumir, se o restore não trouxer exatamente o dump, se o `prod-preflight.sh` recusar o prod restaurado ou se, sem o nó, faltar algo que não dependia do disco dele. As durações são só relatadas.
+O ensaio reprova se os pods do nó morto não forem despejados, se o prod não responder com o nó fora nos casos do Traefik e da API, se algo não voltar com o nó, se uma escrita confirmada sumir ou for gravada duas vezes, se mais de 25% das requisições falharem nos 40 s depois da morte do nó da API, se o restore não trouxer exatamente o dump, se o `prod-preflight.sh` recusar o prod restaurado ou se, sem o nó, faltar algo que não dependia do disco dele. As durações são só relatadas.
 
 ## HPA sob carga
 

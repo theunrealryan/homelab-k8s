@@ -211,7 +211,7 @@ def verify(host, ca, logs):
         stored.update((str(task["id"]), task["title"]) for task in page)
         after = page[-1]["id"]
     titles = collections.Counter(stored.values())
-    confirmed = lost = ghosts = 0
+    confirmed = lost = ghosts = repeated = 0
     for path, killed in zip(logs[::2], logs[1::2], strict=True):
         before = 0
         for at, method, detail, _, task, title in read_traffic(path):
@@ -220,6 +220,9 @@ def verify(host, ca, logs):
             if detail == "201":
                 confirmed += 1
                 before += at < float(killed)
+                if titles[title] > 1:
+                    repeated += 1
+                    print(f"escrita confirmada gravada {titles[title]} vezes: {title}")
                 if stored.get(task) != title:
                     lost += 1
                     print(f"escrita confirmada que sumiu: id {task}, {title}, no banco: {stored.get(task)}")
@@ -228,9 +231,19 @@ def verify(host, ca, logs):
         if not before:
             sys.exit(f"FALHOU: nenhuma escrita confirmada antes de o nó morrer em {path}")
     print(f"escritas sem 201 que mesmo assim foram gravadas: {ghosts}")
-    if lost:
-        sys.exit(f"FALHOU: {lost} de {confirmed} escritas confirmadas sumiram")
-    print(f"ok: {confirmed} escritas confirmadas com 201, todas no banco")
+    if lost or repeated:
+        sys.exit(f"FALHOU: de {confirmed} escritas confirmadas, {lost} sumiram e {repeated} foram gravadas mais de uma vez")
+    print(f"ok: {confirmed} escritas confirmadas com 201, todas no banco uma vez só")
+
+
+def ceiling(log, killed, seconds, percent):
+    begin = float(killed)
+    part = [detail for at, _, detail, *_ in read_traffic(log) if begin <= at < begin + float(seconds)]
+    bad = sum(1 for detail in part if not good(detail))
+    summary = f"{bad} de {len(part)} requisições fora de 2xx nos {seconds} s depois de o nó morrer; o teto é {percent}%"
+    if not part or bad * 100 > len(part) * float(percent):
+        sys.exit(f"FALHOU: {summary}")
+    print(f"ok: {summary}")
 
 
 def main():
@@ -243,6 +256,8 @@ def main():
         report(*args)
     elif command == "verify":
         verify(args[0], args[1], args[2:])
+    elif command == "ceiling":
+        ceiling(*args)
     else:
         sys.exit(f"comando desconhecido: {command}")
 

@@ -42,7 +42,7 @@ patches:
       metadata:
         name: tasks-api
         annotations:
-          traefik.ingress.kubernetes.io/router.middlewares: tasks-prod-tasks-api-ratelimit@kubernetescrd,tasks-prod-tasks-api-buffering@kubernetescrd
+          traefik.ingress.kubernetes.io/router.middlewares: tasks-prod-tasks-api-ratelimit@kubernetescrd,tasks-prod-tasks-api-buffering@kubernetescrd,tasks-prod-tasks-api-retry@kubernetescrd
   - target:
       kind: Deployment
       name: tasks-api
