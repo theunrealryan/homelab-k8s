@@ -60,6 +60,8 @@ case "$*" in
   *' tasks_api:requests_non_error:rate1h{namespace="tasks-prod"} * 3600 >= 50 or tasks_api:requests_non_error:rate6h{namespace="tasks-prod"} * 21600 >= 50') reply enough ;;
   *' ALERTS{alertstate="firing",namespace="tasks-prod",slo=~".+",severity="critical"}') reply fast ;;
   *' ALERTS{alertstate="firing",namespace="tasks-prod",slo=~".+",severity="warning"}') reply slow ;;
+  *' ALERTS{alertname="TasksApiProbeFailing",alertstate="firing"}') reply probe ;;
+  *' probe_success{job="monitoring/prod-probe"} == 1') reply probing ;;
   "get clusterimagepolicy postgres-provenance "*glob*) reply globs ;;
   "get clusterimagepolicy postgres-provenance "*mode*) reply mode ;;
   "get namespace tasks-prod "*) reply label ;;
@@ -248,6 +250,7 @@ cluster_up
 post_reboot
 verdict "API do cluster sem nenhum pod listado sai com 2" 2 "$rc"
 
+outage='ALERTS{alertname="TasksApiProbeFailing", alertstate="firing", namespace="tasks-prod", severity="critical"} => 1 @[1767348000]'
 burn='ALERTS{alertname="TasksApiAvailabilityBudgetBurnFast", alertstate="firing", namespace="tasks-prod", severity="critical", slo="availability"} => 1 @[1767348000]'
 
 slo_measured() {
@@ -258,6 +261,8 @@ slo_measured() {
   echo '{namespace="tasks-prod"} => 72 @[1767348000]' >"$state/enough"
   echo >"$state/fast"
   echo >"$state/slow"
+  echo >"$state/probe"
+  echo 'probe_success{job="monitoring/prod-probe", namespace="monitoring"} => 1 @[1767348000]' >"$state/probing"
 }
 
 slo_gate() { run "$@" bash "$repo/scripts/slo-gate.sh" ctx; }
@@ -266,6 +271,7 @@ slo_measured
 slo_gate
 verdict "slo-gate sem alerta e com o Traefik coletado sai com 0" 0 "$rc"
 verdict "slo-gate com tráfego para o alerta disparar não avisa" 0 "$(says 'menos de 50 requisições')"
+verdict "slo-gate com a sonda em 200 não avisa da sonda" 0 "$(says 'sem resposta 200 da sonda')"
 
 slo_measured
 echo >"$state/enough"
@@ -309,7 +315,29 @@ slo_gate
 verdict "queima lenta sai com 0" 0 "$rc"
 verdict "queima lenta aparece na saída" 1 "$(says 'severity="warning"')"
 
-for missing in up requests enough fast slow; do
+slo_measured
+echo "$outage" >"$state/probe"
+echo >"$state/probing"
+slo_gate
+verdict "sonda do prod falhando sai com 1" 1 "$rc"
+verdict "sonda do prod falhando lista o alerta" 1 "$(says 'alertname="TasksApiProbeFailing"')"
+slo_gate SLO_GATE_REASON="devolve o Ingress"
+verdict "sonda do prod falhando com SLO_GATE_REASON sai com 0" 0 "$rc"
+verdict "sonda do prod falhando com SLO_GATE_REASON mostra o motivo" 1 "$(says 'devolve o Ingress')"
+echo >"$state/requests"
+slo_gate SLO_GATE_REASON="devolve o Ingress"
+verdict "SLO_GATE_REASON vale com a sonda falhando e nenhuma visita medida" 0 "$rc"
+echo >"$state/up"
+slo_gate SLO_GATE_REASON="devolve o Ingress"
+verdict "SLO_GATE_REASON não vale com a sonda falhando e sem a coleta do Traefik" 1 "$rc"
+
+slo_measured
+echo >"$state/probing"
+slo_gate
+verdict "slo-gate num cluster sem a sonda sai com 0" 0 "$rc"
+verdict "slo-gate num cluster sem a sonda avisa" 1 "$(says 'sem resposta 200 da sonda')"
+
+for missing in up requests enough fast slow probe probing; do
   slo_measured
   rm "$state/$missing"
   slo_gate SLO_GATE_REASON="corrige o pool"
