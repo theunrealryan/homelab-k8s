@@ -119,7 +119,7 @@ gh attestation verify "oci://<imageID>" --repo theunrealryan/homelab-k8s \
 
 ## CertificateExpiringSoon
 
-Um `Certificate` do cert-manager vence em menos de 20 dias. Os certificados da API valem 90 dias e o cert-manager os renova quando faltam 30, então esse alerta indica renovação travada.
+Um `Certificate` do cert-manager vence em menos de 20 dias. Os certificados da API e o `blackbox-exporter-ca`, da sonda do prod, valem 90 dias e o cert-manager os renova quando faltam 30, então esse alerta indica renovação travada.
 
 ```bash
 kubectl get certificate,certificaterequest -A --context k3d-homelab

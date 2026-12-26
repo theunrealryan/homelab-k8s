@@ -166,6 +166,33 @@ run "only_repo_server_and_policy_controller_reach_the_internet" {
   }
 }
 
+run "probe_mounts_only_the_public_ca_and_reaches_only_traefik" {
+  command = plan
+
+  assert {
+    condition = [
+      for v in kubernetes_deployment_v1.blackbox_exporter.spec[0].template[0].spec[0].volume :
+      [for i in v.secret[0].items : i.key] if length(v.secret) > 0
+    ] == [["ca.crt"]]
+    error_message = "The probe must mount only ca.crt: the same Secret holds the private key of the certificate that cert-manager issued to carry the CA."
+  }
+
+  assert {
+    condition = [
+      for r in kubernetes_network_policy_v1.probe_egress_traefik.spec[0].egress : {
+        pods       = [for t in r.to : t.pod_selector[0].match_labels]
+        namespaces = [for t in r.to : t.namespace_selector[0].match_labels]
+        ports      = [for p in r.ports : "${p.protocol}/${p.port}"]
+      }
+      ] == [{
+        pods       = [tomap({ "app.kubernetes.io/name" = "traefik" })]
+        namespaces = [tomap({ "kubernetes.io/metadata.name" = "kube-system" })]
+        ports      = ["TCP/8443"]
+    }]
+    error_message = "The probe may leave the namespace only for the websecure port of Traefik."
+  }
+}
+
 run "traefik_leaves_a_dead_node_early_and_keeps_the_k3s_tolerations" {
   command = plan
 

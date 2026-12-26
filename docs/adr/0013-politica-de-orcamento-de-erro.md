@@ -6,6 +6,9 @@ Data: 2026-12-14
 
 > Atualizada depois: o 499, de cliente que desiste antes da resposta, e o 429 do rate limit passaram a contar como erro de disponibilidade e saíram da razão de latência ([SLOs](../observabilidade.md#slos)). Com isso, um cliente que desiste cedo demais também gasta o orçamento de disponibilidade; a série `code="499"` do `traefik_router_requests_total` separa essa parte dos 5xx. A exceção é quem desiste enquanto o Traefik ainda tenta abrir conexão com um pod: com o middleware `retry`, isso é registrado como 500 no Traefik 3.6.13 e como 200 no 3.8.1, que não gasta o orçamento de disponibilidade. O passo de [promoção](../entrega.md#promover-de-dev-para-prod) passou a rodar `scripts/slo-gate.sh`, que sai com erro se houver queima rápida disparada no prod, a menos que `SLO_GATE_REASON` registre a correção, e mostra a queima lenta sem bloquear, e a volta para a revisão anterior é seguida do PR que reverte a promoção. Sem a coleta do Traefik, ou sem requisição do prod medida por ele, o script também sai com erro, e o `SLO_GATE_REASON` não vale: ele libera a correção de uma queima vista, e sem dado não dá para ver se há queima.
 
+> Atualizada depois (26/12/2026): a [sonda do prod](../observabilidade.md#sonda-do-prod) fica fora dos dois SLOs. Ela faz 120 requisições por hora, e os 200 dela esconderiam as falhas de quem visita: com 50 visitas numa hora, o alerta rápido passaria a pedir 13 falhas em vez de 4.
+> O `slo-gate.sh` também para com o `TasksApiProbeFailing` disparado, com a mesma saída por `SLO_GATE_REASON`.
+
 ## Contexto
 
 O `tasks-prod` tem dois SLOs em 30 dias, medidos no Traefik: disponibilidade de 99,5% e 99% das respostas fora de 5xx em até 300 ms. Os alertas de burn rate já existem e foram testados. Faltava dizer o que acontece quando eles disparam.
