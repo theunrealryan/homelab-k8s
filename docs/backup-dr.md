@@ -98,7 +98,7 @@ Alertas: último sucesso há mais de 26 h, CronJob há 26 h sem nenhum sucesso, 
 
 O PVC `postgres-backups` usa o local-path, que só cria o volume quando um pod o monta (`WaitForFirstConsumer`). Até o primeiro job, ele fica `Pending`. A saúde padrão do Argo CD trata isso como `Progressing` e prendia o sync; um health check em Lua no `argocd-cm` conta como saudável o PVC do `local-path` em `Pending` que ainda não tem nó escolhido ([Ensaio de recuperação do zero](#ensaio-de-recuperação-do-zero)). O `tests/argocd-health/run.sh` cobre os quatro casos (Bound, Lost, Pending antes e depois da escolha do nó) com a mesma versão do Argo CD que o chart instala, e falha se as duas divergirem.
 
-Os dumps ficam no disco do nó do k3d que hospeda o volume. Para restaurar um deles, copie com `docker cp` e use o `restore.sh` (no Git Bash, `MSYS_NO_PATHCONV=1` evita que o caminho do container vire caminho do Windows):
+Os dumps ficam no disco do nó do k3d que hospeda o volume. O job prefere um nó diferente do que tem o Postgres, para que a perda de um nó não leve o banco e os dumps juntos. A preferência só conta no primeiro job, que cria o volume; depois ele fica preso àquele nó. Para restaurar um deles, copie com `docker cp` e use o `restore.sh` (no Git Bash, `MSYS_NO_PATHCONV=1` evita que o caminho do container vire caminho do Windows):
 
 ```bash
 ns=tasks-dev

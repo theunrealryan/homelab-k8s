@@ -75,6 +75,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SYNC_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
         run: bash tests/evidence/summary.sh "Ambiente sobe de um runner vazio" bash scripts/bootstrap.sh
+      - name: Prod dumps live on another node than the database
+        run: bash tests/evidence/summary.sh "Dumps do prod em outro nó" bash tests/backup/placement.sh
       - name: Network policies, admission, database privileges and Secret access hold on the live cluster
         run: bash tests/evidence/summary.sh "Controles de rede, de admissão, do banco e de leitura de Secrets" bash tests/controls/run.sh
       - name: Without internet the webhook starts, prod status moves and no image gets in
