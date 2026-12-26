@@ -27,8 +27,8 @@ env:
   K8S_SCHEMAS_REF: e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1
   CRDS_CATALOG_REF: b47880ea17febcd167ee477066b2dee882a5c37a
   # renovate: datasource=github-releases depName=prometheus-operator/prometheus-operator
-  PROMETHEUS_OPERATOR_VERSION: v0.95.2
-  SERVICEMONITOR_CRD_SHA256: 373fabaf6f5b68c5a155fa94486d4e8a2863c4aa6478b066a62d0767cd86ab1f
+  PROMETHEUS_OPERATOR_VERSION: v0.96.0
+  SERVICEMONITOR_CRD_SHA256: df0799848d7fcb2beb7c58fbb9443f532a472f55ea12935344c5af8737a3ca75
   # renovate: datasource=github-releases depName=hashicorp/terraform
   TERRAFORM_VERSION: 1.17.3
   # renovate: datasource=docker depName=moby/buildkit

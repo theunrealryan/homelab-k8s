@@ -44,8 +44,8 @@ local_path_helper_image=docker.io/library/busybox:1.37@sha256:5b0da975d434fb4475
 traefik_chart_version=43.3.1
 traefik_version=v3.8.2
 traefik_digest=sha256:941d9c397e4e3a22376d0c7d188c441375f42ff6314330a67ab9ea5a21c32968
-prometheus_operator_version=v0.95.2
-servicemonitor_crd_sha256=373fabaf6f5b68c5a155fa94486d4e8a2863c4aa6478b066a62d0767cd86ab1f
+prometheus_operator_version=v0.96.0
+servicemonitor_crd_sha256=df0799848d7fcb2beb7c58fbb9443f532a472f55ea12935344c5af8737a3ca75
 
 vm_cpus="${VM_CPUS:-1}"
 [[ "$vm_cpus" =~ ^[1-9][0-9]*$ ]] || { echo "VM_CPUS inválido: $vm_cpus" >&2; exit 1; }
