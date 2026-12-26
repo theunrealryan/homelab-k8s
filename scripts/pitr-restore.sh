@@ -174,7 +174,7 @@ count=$(k exec "$pod" -- psql -XAtq -c 'select count(*) from tasks')
 echo "base: $(k exec "$pod" -- sh -c 'cat /tmp/base')" >&2
 echo "recuperado até o último commit em: $(k exec "$pod" -- sh -c 'cat /tmp/replayed')" >&2
 echo "recuperação em ${elapsed} s" >&2
-k exec "$pod" -- sh -c 'cat /tmp/gap 2>/dev/null || true' >&2
+k exec "$pod" -- sh -c 'cat /tmp/warnings 2>/dev/null || true' >&2
 echo "tarefas em $instant (arquivo $sysid): $count" >&2
 if [ -n "${DUMP:-}" ]; then
   k exec "$pod" -- pg_dump -Fc >"$DUMP.partial"

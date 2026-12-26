@@ -74,6 +74,29 @@ check() {
   fi
 }
 
+cat >"$work/bin/pg_controldata" <<'EOS'
+#!/bin/sh
+echo "Database system identifier:           111"
+EOS
+cat >"$work/bin/sync" <<'EOS'
+#!/bin/sh
+echo "$@" >>"$SYNC_CALLS"
+[ -z "${STUB_SYNC_FAIL:-}" ] || exit 1
+[ -z "${STUB_SYNC_KILL:-}" ] || [ ! -d "$1" ] || kill -9 "$PPID"
+EOS
+chmod +x "$work/bin/"*
+sed "s|/wal-archive/|$work/archive/|" "$comp/archive.sh" >"$work/archive.sh"
+head -c 100000 /dev/urandom >"$work/segment"
+archive() { env PATH="$work/bin:$PATH" SYNC_CALLS="$work/calls-sync" "$@" sh "$work/archive.sh" "$work/segment" 000000010000000000000001; }
+archive STUB_SYNC_KILL=1 2>/dev/null || true
+: >"$work/calls-sync"
+check "segmento já arquivado, com o script morto antes do sync do diretório, é aceito na repetição" '[ -f "$work/archive/111/wal/000000010000000000000001.gz" ] && archive'
+check "a repetição persiste o segmento e o diretório antes de confirmar" 'grep -q "000000010000000000000001.gz $work/archive/111/wal$" "$work/calls-sync"'
+check "a repetição não confirma quando o sync falha" '! archive STUB_SYNC_FAIL=1'
+head -c 100000 /dev/urandom >"$work/segment"
+check "segmento já arquivado com outro conteúdo é recusado" '! archive'
+rm "$work/bin/sync"
+
 new_root foreign
 mk_base "$root/111/base" "$(stamp '2 hours')" 1024
 mk_base "$root/111/base" "$(stamp '1 hour')" 1024
@@ -122,6 +145,15 @@ out=$(run_tick ARCHIVE_CAPACITY_MB=100 WALCTL_ROUND=1 CALLS="$work/calls-idle")
 check "rodada sem base devida nem manutenção não executa nenhum cliente do Postgres" '[ ! -s "$work/calls-idle" ]'
 out=$(run_tick ARCHIVE_CAPACITY_MB=100 WALCTL_ROUND=10 CALLS="$work/calls-full")
 check "a cada 10 rodadas consulta o banco de novo" 'grep -q psql "$work/calls-full"'
+
+new_root future
+mk_base "$root/111/base" "$(stamp '-10 days')" 1024
+out=$(run_tick ARCHIVE_CAPACITY_MB=100)
+check "base com carimbo no futuro registra ERRO" 'grep -q "ERRO base .* está no futuro" <<<"$out"'
+new_root near-future
+mk_base "$root/111/base" "$(stamp '-200 seconds')" 1024
+out=$(run_tick ARCHIVE_CAPACITY_MB=100)
+check "um salto dentro da margem de 300 s não registra ERRO" '! grep -q ERRO <<<"$out"'
 
 new_root renewed
 mk_base "$root/111/base" "$(stamp '1 hour')" 1024
