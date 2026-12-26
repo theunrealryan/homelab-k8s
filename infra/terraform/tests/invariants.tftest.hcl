@@ -221,6 +221,16 @@ run "argocd_roles_never_delete_pvcs_or_touch_secrets" {
   }
 
   assert {
+    condition     = !contains(keys(yamldecode(helm_release.argocd_apps.values[0]).applications["tasks-prod"].syncPolicy), "automated")
+    error_message = "tasks-prod must sync by hand: with automated sync a merge reaches prod without the SLO gate or the preflight (ADR 0008)."
+  }
+
+  assert {
+    condition     = strcontains(file("${path.module}/charts/homelab-ca/templates/issuers.yaml"), "  nameConstraints:\n    critical: true\n    permitted:\n      dnsDomains:\n        - localhost\n      ipRanges:\n        - 127.0.0.0/8\n        - ::1/128\n  issuerRef:")
+    error_message = "The local CA goes into the system trust store, so it may only sign for localhost and loopback."
+  }
+
+  assert {
     condition = alltrue([
       for role in [kubernetes_role_v1.argocd_controller, kubernetes_role_v1.argocd_server] :
       !anytrue([

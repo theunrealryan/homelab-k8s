@@ -126,6 +126,10 @@ tests:
         values: '0+600x120'
       - series: 'traefik_router_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", le="0.3"}'
         values: '0+400x120'
+      - series: 'traefik_router_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", le="1.2"}'
+        values: '0+600x120'
+      - series: 'traefik_router_request_duration_seconds_bucket{service="tasks-prod-tasks-api-http@kubernetes", le="+Inf"}'
+        values: '0+600x120'
       - series: 'traefik_router_request_duration_seconds_count{service="tasks-prod-tasks-api-http@kubernetes"}'
         values: '0+600x120'
     alert_rule_test:
@@ -335,10 +339,13 @@ tests:
     interval: 1m
     input_series:
       - series: 'kube_deployment_status_replicas_available{deployment="tasks-api", namespace="tasks-prod"}'
-        values: '0x10'
+        values: '0x10 1x10'
       - series: 'kube_deployment_status_replicas_available{deployment="tasks-api", namespace="tasks-dev"}'
-        values: '0x10'
+        values: '0x10 1x10'
     alert_rule_test:
+      - eval_time: 20m
+        alertname: TasksApiNoReplicasAvailable
+        exp_alerts: []
       - eval_time: 5m
         alertname: TasksApiNoReplicasAvailable
         exp_alerts:
@@ -486,6 +493,8 @@ tests:
     input_series:
       - series: 'up{job="monitoring/traefik"}'
         values: '1x5 0x10'
+      - series: 'up{job="apiserver"}'
+        values: '1x15'
     alert_rule_test:
       - eval_time: 10m
         alertname: TraefikMetricsDown
