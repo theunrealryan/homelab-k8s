@@ -9,10 +9,10 @@ web='^httpd -f'
 
 marker() {
   local out
-  out=$(on_cp "sudo kubectl --kubeconfig /etc/kubernetes/super-admin.conf get configmap $1 -o jsonpath={.metadata.uid}" 2>&1) || true
-  case "$out" in *'(NotFound)'*) echo ausente ;; *) echo "$out" ;; esac
+  out=$(on_cp "sudo kubectl --kubeconfig /etc/kubernetes/super-admin.conf get $1 $2 -o jsonpath={.metadata.uid}" 2>&1) || true
+  case "$out" in *"\"$2\" not found"*) echo ausente ;; *) echo "$out" ;; esac
 }
-markers() { echo "A=$(marker drill-a) B=$(marker drill-b)"; }
+markers() { echo "A=$(marker configmap drill-a) B=$(marker configmap drill-b)"; }
 pids() { on_w "pgrep -f '$1'"; }
 old_web_gone() { [ "$(kc get pods -l app=web -o name | wc -l)" -eq 2 ]; }
 stopped() { on_w "pgrep -f '$1' >/dev/null; test \$? -eq 1"; }
@@ -22,10 +22,13 @@ renewed() {
   local at
   at=$(kc -n kube-node-lease get lease "$1" -o jsonpath='{.spec.renewTime}') && [ "$(date -d "$at" +%s%3N)" -gt "$api_at" ]
 }
-lose_etcd() {
+verify() { on_cp "sudo sha256sum -c $1.sha256" && etcd_tool etcdutl snapshot status "$1" -w table; }
+stop_control_plane() {
   on_cp "sudo sh -c 'mkdir -p $parked && mv $manifests/*.yaml $parked/'"
   wait_for 120 control_plane_stopped
-  on_cp "sudo sh -c 'rm -rf /var/lib/etcd/member && test -z \"\$(ls -A /var/lib/etcd)\"'"
+}
+set_member_aside() {
+  on_cp "sudo sh -c 'mv /var/lib/etcd/member /var/lib/etcd-member-\$(date +%Y%m%d-%H%M%S) && test -z \"\$(ls -A /var/lib/etcd)\"'"
 }
 start_control_plane() {
   on_cp "sudo sh -c 'mv $parked/*.yaml $manifests/ && systemctl restart kubelet'"
@@ -47,11 +50,12 @@ wait_for 60 old_web_gone
 step "snapshot com A, depois B"
 kc create configmap drill-a --from-literal=quando=antes
 etcdctl snapshot save "$snap" >/dev/null 2>&1
+on_cp "sudo sh -c 'sha256sum $snap >$snap.sha256'"
 etcd_tool etcdutl snapshot status "$snap" -w json | jq -r '"== snapshot: revisão \(.revision), \(.totalKey) chaves, \(.totalSize) bytes"'
 kc create configmap drill-b --from-literal=quando=depois
 kc create deployment depois --image="$local_path_helper_image" -- sleep 3600
 kc rollout status deployment/depois --timeout=120s
-uid_a=$(marker drill-a)
+uid_a=$(marker configmap drill-a)
 [[ "$uid_a" =~ ^[0-9a-f-]{36}$ ]] || die "não li o UID de A: $uid_a"
 restored="A=$uid_a B=ausente"
 [ "$(markers)" != "$restored" ] || die "a conferência já passa com B no ar"
@@ -63,13 +67,17 @@ web_pid=$(pids "$web") || die "nenhuma réplica da aplicação roda no $w_name"
 probe_all
 step "perda do etcd"
 lost_at=$(now_ms)
-lose_etcd
+stop_control_plane
 if api_ready; then die "a API respondeu sem etcd"; fi
 expect "processo do pod criado depois do snapshot segue vivo com a API fora, PID" "$later_pid" "$(pids "$later")"
-on_cp "sudo sh -c 'cp $snap $snap.ruim && dd if=/dev/urandom of=$snap.ruim bs=4096 seek=100 count=1 conv=notrunc status=none'"
+on_cp "sudo sh -c 'cp $snap $snap.ruim && dd if=/dev/urandom of=$snap.ruim bs=4096 seek=100 count=1 conv=notrunc status=none && sed s/ensaio.db/ensaio.db.ruim/ $snap.sha256 >$snap.ruim.sha256'"
+if out=$(verify "$snap.ruim" 2>&1); then die "a conferência aceitou o snapshot corrompido"; fi
+grep -q 'ruim: FAILED' <<<"$out" || die "a conferência do snapshot corrompido falhou por outro motivo: $out"
 if out=$(restore "$snap.ruim" /tmp/ruim 2>&1); then die "o etcdutl aceitou o snapshot corrompido"; fi
 grep -q 'expected sha256' <<<"$out" || die "o snapshot corrompido falhou por outro motivo: $out"
-echo "ok: controle: snapshot com 4 KiB trocados é recusado pelo sha256"
+echo "ok: controle: snapshot com 4 KiB trocados é recusado pela conferência e pelo etcdutl, com o diretório do etcd ainda no lugar"
+verify "$snap"
+set_member_aside
 
 step "restore"
 restore_at=$(now_ms)
@@ -80,7 +88,7 @@ echo "== API de volta $(since "$restore_at") s depois do início do restore e $(
 expect "A volta com o mesmo UID e B não existe" "$restored" "$(markers)"
 wait_for 180 stopped "$later"
 echo "== processo do pod criado depois do snapshot parado $(since "$api_at") s depois da API"
-expect "Deployment criado depois do snapshot" "ausente" "$(kc get deployment depois --ignore-not-found -o name | grep . || echo ausente)"
+expect "Deployment criado depois do snapshot" "ausente" "$(marker deployment depois)"
 wait_for 120 renewed "$cp_name"
 wait_for 120 renewed "$w_name"
 echo "ok: kubelet dos dois nós renova o Lease $(since "$api_at") s depois da API"
@@ -100,11 +108,16 @@ bash "$root/scripts/smoke.sh" "http://$w_ip:30080" tasks.dev.localhost
 bash "$here/netpol-check.sh" "$kubeconfig"
 echo "ok: NetworkPolicy bloqueia e permite depois do restore"
 end=$(now_ms)
-for name in api web tasks; do measure "$name" "$lost_at" "$end" "da perda ao fim das conferências"; done
+measure api "$lost_at" "$end" "da perda ao fim das conferências"
+for name in web tasks; do
+  measure "$name" "$lost_at" "$end" "da perda ao fim das conferências"
+  steady "$name"
+done
 
 step "controle: etcd vazio, sem restore"
 pids "$web" >/dev/null || die "sem processo da aplicação para observar"
-lose_etcd
+stop_control_plane
+set_member_aside
 start_control_plane
 expect "sem restore a conferência reprova, A também sumiu" "A=ausente B=ausente" "$(markers)"
 out=$(kc get nodes 2>&1) || true
