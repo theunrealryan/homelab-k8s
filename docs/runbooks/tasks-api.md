@@ -15,7 +15,7 @@ Primeiro olhar:
 ```bash
 kubectl get deploy,pods -n tasks-prod --context k3d-homelab
 kubectl get events -n tasks-prod --context k3d-homelab --sort-by=.lastTimestamp | tail -20
-kubectl logs -n tasks-prod -l app.kubernetes.io/name=tasks-api -c api --prefix --tail=50 --context k3d-homelab
+kubectl logs -n tasks-prod -l app.kubernetes.io/name=tasks-api -c api --prefix --since=15m --tail=-1 --context k3d-homelab | grep -v 'GET /ready' | tail -50
 ```
 
 No Grafana, o dashboard da API mostra a taxa de 5xx da aplicação, os 5xx, 499 e 429 do Traefik por código e a latência por rota. Se só o Traefik tem 5xx, as requisições nem chegam à API (nenhum pod pronto no Service). A taxa de erro dos últimos 5 min diz se a queda continua:
@@ -24,14 +24,14 @@ No Grafana, o dashboard da API mostra a taxa de 5xx da aplicação, os 5xx, 499 
 kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'tasks_api:slo_errors:ratio_rate5m{namespace="tasks-prod"}'
 ```
 
-Uma razão `NaN` quer dizer que a janela não teve nenhuma requisição.
+Uma razão `NaN` quer dizer que a janela não teve nenhuma requisição. Resposta vazia quer dizer que não houve nenhum 5xx, 499 ou 429 desde que o Traefik subiu, ou que ele não está sendo coletado ([TraefikMetricsDown](#traefikmetricsdown)).
 
 Causas já vistas:
 
 | Sintoma | Causa | O que fazer |
 | --- | --- | --- |
-| Nenhum pod pronto, Traefik responde 503 | Postgres fora (o `/ready` consulta o banco, e em uns 15 s, com 3 falhas a cada 5 s, o readiness tira todos os pods do Service), Deployment a zero, pods em `CreateContainerError` depois de reiniciar o host, ou imagem negada pelo policy-controller | Postgres: `kubectl get pod postgres-0 -n tasks-prod` e os logs dele. Deployment a zero: escalar de volta (abaixo). Pods presos depois do reinício: `scripts/post-reboot.sh`. Imagem negada: o evento do ReplicaSet (abaixo) e `gh attestation verify` |
-| API responde 503 com pods prontos | Postgres caindo, nos segundos antes de o readiness tirar os pods; a API devolve 503 sem detalhe quando o banco falha | `kubectl get pod postgres-0 -n tasks-prod`, logs do Postgres |
+| Nenhum pod pronto, Traefik responde 503 | Postgres fora (o `/ready` consulta o banco, e em uns 15 s, com 3 falhas a cada 5 s, o readiness tira todos os pods do Service), Deployment a zero, pods em `CreateContainerError` depois de reiniciar o host, ou imagem negada pelo policy-controller | Postgres: `kubectl get pod postgres-0 -n tasks-prod --context k3d-homelab` e os logs dele. Deployment a zero: escalar de volta (abaixo). Pods presos depois do reinício: `scripts/post-reboot.sh`. Imagem negada: o evento do ReplicaSet (abaixo) e `gh attestation verify` |
+| API responde 503 com pods prontos | Postgres caindo, nos segundos antes de o readiness tirar os pods; a API devolve 503 sem detalhe quando o banco falha | `kubectl get pod postgres-0 -n tasks-prod --context k3d-homelab`, logs do Postgres |
 | 429 no painel de respostas do Traefik | Tráfego acima do rate limit de 400 req/s com *burst* de 200 por host ([ADR 0006](../adr/0006-rate-limit-global-por-host.md)); o limite é do host, então todos os clientes recebem 429 | Ver se há um teste de carga registrado (queima planejada pela ADR 0013). O 429 sai do Traefik e não chega à API, e o Traefik do K3s roda sem log de acesso. O limite fica em `k8s/base/api-ratelimit.yaml` |
 | 499 no painel de respostas do Traefik | O cliente desistiu antes da resposta, ou abriu um `POST` ou `PUT` e não terminou de enviar o corpo ([Entrada](../seguranca.md#entrada)). Com pouco tráfego, poucos deles bastam: a regra só pede 50 requisições na janela | Ver no painel de latência se a API está lenta, o que faz o cliente desistir. Se ela responde rápido, a causa está em quem chama: procurar um script ou teste que abre conexões e não termina o envio |
 | 500 ou 504 no painel de respostas do Traefik, com a API sem 5xx | Um nó morreu com uma réplica da API, e o Traefik tenta o pod dele até o nó ficar `NotReady`, em cerca de 50 s. O 504 é a requisição em que as 4 tentativas do `retry` caíram no pod morto. O 500 é o cliente que desistiu durante uma tentativa; sem o `retry` seria um 499, e no Traefik 3.8.1 vira 200. Uma conexão que o Traefik já tinha aberta com o nó morto não é tentada de novo, porque a requisição pode ter chegado: ela espera até o cliente desistir | `kubectl get nodes --context k3d-homelab`. O tráfego volta sozinho; para o nó, [Perda de um nó](../medicoes.md#perda-de-um-nó) |
@@ -106,7 +106,7 @@ O script termina com `Succeeded` no SHA pedido. No ensaio, foram 47 s do `--term
 
 ## TasksApiAvailabilityBudgetBurnSlow
 
-Taxa de 5xx, 499 e 429 que, mantida, gasta 10% do orçamento de 30 dias por dia: mais de 1,5% no último dia e nas últimas 2 h, por 15 min, com pelo menos 50 requisições no dia. É `warning`: não pede ação imediata. Compare no dashboard a taxa de 5xx da aplicação com a do Traefik e os logs da API no mesmo período. As duas janelas mostram se a taxa continua acima do limiar:
+Taxa de 5xx, 499 e 429 que, mantida, gasta 10% do orçamento de 30 dias por dia: mais de 1,5% no último dia e nas últimas 2 h, por 15 min, com pelo menos 50 requisições no dia. É `warning`: não pede ação imediata. Compare no dashboard a taxa de 5xx da aplicação com a do Traefik e os logs da API no mesmo período. As duas janelas mostram se a taxa continua acima do limiar, e uma janela sem nenhum erro não aparece na resposta:
 
 ```bash
 kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 '{__name__=~"tasks_api:slo_errors:ratio_rate(1d|2h)", namespace="tasks-prod"}'

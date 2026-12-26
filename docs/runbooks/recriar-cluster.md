@@ -44,7 +44,7 @@ Não comece se alguma falhar.
 | O prod roda a `main`. O `bootstrap.sh` sincroniza o prod em `origin/main`; se ela estiver à frente, recriar também promove | `kubectl get application tasks-prod -n argocd --context k3d-homelab -o jsonpath='{.status.sync.status}'` responde `Synced` |
 | Nenhuma mudança à mão nos add-ons | `terraform -chdir=infra/terraform plan` responde `No changes` |
 | Nenhum namespace fora do repositório | `kubectl get ns --context k3d-homelab` lista só os do Kubernetes, `tasks-dev`, `tasks-prod`, `monitoring`, `node-exporter`, `argocd`, `cert-manager` e `cosign-system` |
-| Backup do dia nos dois namespaces | `kubectl get cronjob postgres-backup -A --context k3d-homelab -o custom-columns=NS:.metadata.namespace,SUCESSO:.status.lastSuccessfulTime` |
+| Backup do dia nos dois namespaces | `kubectl get cronjob -A --context k3d-homelab -o custom-columns=NS:.metadata.namespace,SUCESSO:.status.lastSuccessfulTime` |
 | Cópia externa do dia | `cat "$OFFSITE_DIR/last-success"`, e o cliente da nuvem sem envio pendente |
 | Chave age fora do notebook | `diff <(age-keygen -y "$chave") ~/.config/homelab-k8s/age-recipient.txt` não mostra diferença |
 | State copiado | `sha256sum < infra/terraform/terraform.tfstate` igual a `cut -d' ' -f1 "$OFFSITE_DIR/terraform/last.sha256"`. Diferente quer dizer que houve um `apply` depois da última cópia: rode `bash scripts/offsite-backup.sh` antes de começar |

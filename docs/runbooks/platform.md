@@ -129,7 +129,7 @@ kubectl logs deploy/cert-manager -n cert-manager --context k3d-homelab --tail=10
 
 Confira se o `ClusterIssuer` `homelab-ca` está `Ready` e se o webhook do cert-manager responde: a NetworkPolicy `cert-manager-webhook` precisa deixar a porta 10250 aberta para o kube-apiserver.
 
-Corrigida a causa, o cert-manager só tenta de novo depois do intervalo da última falha: 1 h depois da primeira, 2 h depois da segunda, dobrando a cada falha seguida (descrição de `failedIssuanceAttempts` no CRD). Para reemitir na hora, a documentação do cert-manager indica o [`cmctl renew`](https://cert-manager.io/docs/reference/cmctl/#renew):
+Corrigida a causa, o cert-manager só tenta de novo depois do intervalo da última falha: 1 h depois da primeira, 2 h depois da segunda, dobrando a cada falha seguida (descrição de `failedIssuanceAttempts` no CRD). Para reemitir na hora, a documentação do cert-manager indica o [`cmctl renew`](https://cert-manager.io/docs/reference/cmctl/#renew), uma ferramenta à parte que precisa ser [instalada](https://cert-manager.io/docs/reference/cmctl/#installation):
 
 ```bash
 cmctl renew <NOME> -n <NS> --context k3d-homelab

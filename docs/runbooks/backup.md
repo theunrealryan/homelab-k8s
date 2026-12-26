@@ -17,7 +17,7 @@ kubectl logs job/<JOB> -n <NS> --context k3d-homelab
 
 | Mensagem no log | Causa | O que fazer |
 | --- | --- | --- |
-| `postgres não respondeu em 600 s` | Postgres fora, ou a NetworkPolicy `postgres-backup` sem efeito para o pod novo | `kubectl get pod postgres-0 -n <NS>`; rodar um job manual |
+| `postgres não respondeu em 600 s` | Postgres fora, ou a NetworkPolicy `postgres-backup` sem efeito para o pod novo | `kubectl get pod postgres-0 -n <NS> --context k3d-homelab`; rodar um job manual |
 | `restore com N tarefas, o snapshot do dump tem M` | O dump não reproduz a origem | Não apagar dumps antigos; abrir o dump com `pg_restore --list` e comparar |
 | `password authentication failed for user "backup"` | Papel `backup` ausente ou senha trocada no Secret | `bash scripts/backup-role.sh <NS>` |
 
@@ -43,9 +43,10 @@ O CronJob existe há mais de 26 h e nunca teve sucesso. Num ambiente novo, o PVC
 
 ## OffsiteBackupTooOld
 
-O dump mais novo de `source_namespace` na pasta de destino tem mais de 26 h. Ao fim de cada rodada sem falhas, o `scripts/offsite-backup.sh` grava, por namespace, o horário do dump mais novo que está no destino, lido do nome do arquivo, sem contar os de 0 byte. Com o CronJob às 21h e a tarefa às 21h30, o normal fica abaixo de 24 h 30 min. O alerta vem de uma de duas causas: a tarefa não terminou uma rodada sem falhas, ou terminou sem um dump novo no PVC para copiar. Se o notebook ficou desligado no horário de uma rodada, o alerta dispara uns 10 min depois de ligar no dia seguinte e fica até a próxima rodada sem falhas, mesmo com o dump recuperado no PVC. Rodar a tarefa à mão depois que o job recuperado terminar resolve. Com `OFFSITE_DIR` apontando para a pasta de destino:
+O dump mais novo de `source_namespace` na pasta de destino tem mais de 26 h. Ao fim de cada rodada sem falhas, o `scripts/offsite-backup.sh` grava, por namespace, o horário do dump mais novo que está no destino, lido do nome do arquivo, sem contar os de 0 byte. Com o CronJob às 21h e a tarefa às 21h30, o normal fica abaixo de 24 h 30 min. O alerta vem de uma de duas causas: a tarefa não terminou uma rodada sem falhas, ou terminou sem um dump novo no PVC para copiar. Se o notebook ficou desligado no horário de uma rodada, o alerta dispara uns 10 min depois de ligar no dia seguinte e fica até a próxima rodada sem falhas, mesmo com o dump recuperado no PVC. Rodar a tarefa à mão depois que o job recuperado terminar resolve. A pasta de destino é a do `OFFSITE_DIR` da tarefa:
 
 ```bash
+OFFSITE_DIR=~/OneDrive/homelab-backups
 MSYS_NO_PATHCONV=1 schtasks /Query /TN homelab-offsite-backup /V /FO LIST
 tail -n 20 "$OFFSITE_DIR/offsite-backup.log" "$OFFSITE_DIR/task-output.log"
 kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'time() - homelab_offsite_backup_last_success_timestamp_seconds'
@@ -99,7 +100,7 @@ Os PVs do `data-postgres-0` e do `postgres-backups` do `tasks-prod` têm `reclai
 ```bash
 kubectl scale statefulset postgres -n tasks-prod --replicas=0 --context k3d-homelab
 kubectl get pvc -n tasks-prod --context k3d-homelab
-kubectl get pv --context k3d-homelab -o custom-columns=PV:.metadata.name,FASE:.status.phase,PVC:.spec.claimRef.name,TAMANHO:.spec.capacity.storage,CLASSE:.spec.storageClassName
+kubectl get pv --context k3d-homelab -o custom-columns=PV:.metadata.name,FASE:.status.phase,NAMESPACE:.spec.claimRef.namespace,PVC:.spec.claimRef.name,TAMANHO:.spec.capacity.storage,CLASSE:.spec.storageClassName
 ```
 
 Se o `kubectl get pvc` já mostra um PVC novo e vazio com o mesmo nome (o StatefulSet ou um sync manual do Argo CD o recriam), apague-o: ele aponta para outro PV ou para nenhum. Escolha o PV `Released` que era do PVC apagado, limpe o `claimRef` e crie o PVC apontando para ele, com o nome, o tamanho e a classe que a última consulta mostra:
@@ -155,9 +156,9 @@ O pod preso some, e o StatefulSet cria outro no mesmo volume. Quanto demora est�
 
 Os passos abaixo põem o Postgres em outro nó, com um volume vazio, e restauram o último dump. **O que foi gravado depois do dump se perde.** Com as duas rodadas diárias em dia, são até 24 h 30 min ([Se o notebook se perder](../backup-dr.md#se-o-notebook-se-perder)). Só siga se o disco do nó se foi: enquanto o container existir, o `docker start` acima traz tudo.
 
-Primeiro, tenha o dump em mãos. Os do PVC `postgres-backups` podem estar no mesmo nó morto; nesse caso, decifre o mais novo da [cópia fora do cluster](../backup-dr.md#cópia-fora-do-cluster).
+Primeiro, tenha o dump em mãos. A lista de volumes abaixo diz em que nó está o `postgres-backups` do prod. Se ele está num nó vivo, copie o dump mais novo com os comandos de [Backup agendado](../backup-dr.md#backup-agendado), com `ns=tasks-prod` e até o `docker cp`; o `restore.sh` só entra no passo 3. Se está no nó morto, decifre o mais novo da [cópia fora do cluster](../backup-dr.md#cópia-fora-do-cluster).
 
-Depois, veja o que mais morava naquele disco. Guarde a lista: os passos 4 e 5 dependem dela.
+A mesma lista mostra o que mais morava naquele disco. Guarde-a: os passos 4 e 5 dependem dela.
 
 ```bash
 kubectl get pv --context k3d-homelab -o custom-columns='NÓ:.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0],NAMESPACE:.spec.claimRef.namespace,PVC:.spec.claimRef.name,ESTADO:.status.phase'
