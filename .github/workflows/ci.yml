@@ -222,6 +222,8 @@ jobs:
               -schema-location "$RUNNER_TEMP/k8s-schemas/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json" \
               -schema-location "$RUNNER_TEMP/crds-catalog/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
           done
+      - name: Prod keeps its disruption budget and autoscaler, every image by digest and no ServiceAccount token
+        run: kubectl kustomize k8s/overlays/prod | yq ea -o json '[.]' | jq -e -f tests/manifests/prod.jq
       - name: Trivy finds no HIGH or CRITICAL misconfiguration in the overlays, the Terraform or the Dockerfile
         run: |
           mkdir -p "$RUNNER_TEMP/rendered"
