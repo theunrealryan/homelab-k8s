@@ -35,7 +35,7 @@ Helm instala os componentes de terceiros e os charts locais, e Kustomize cuida d
 - Para voltar, o `prod-sync.sh` roda com a revisão anterior; no ensaio, levou 88 s ([Voltar uma versão](docs/entrega.md#voltar-uma-versão)).
 - No `tasks-prod`, a verificação de proveniência é aplicada na admissão pelo policy-controller, que nega a imagem sem o atestado do `ci.yml` na `main`.
 
-O job `from-scratch` do workflow `bootstrap` sobe tudo num runner vazio quando a mudança toca o cluster, o Terraform, os manifests, os scripts ou os testes deles ([runs na `main`](https://github.com/theunrealryan/homelab-k8s/actions/workflows/bootstrap.yml?query=branch%3Amain); os de poucos segundos são de mudanças fora desses caminhos). Há também um cron semanal, ainda sem execução registrada. O `from-scratch` ainda não é check obrigatório. Detalhes em [Entrega](docs/entrega.md).
+O job `from-scratch` do workflow `bootstrap` sobe tudo num runner vazio quando a mudança toca o cluster, o Terraform, os manifests, os scripts ou os testes deles ([um run completo](https://github.com/theunrealryan/homelab-k8s/actions/runs/51928932655), de 15 min, em 26/12/2026; na [lista de runs da `main`](https://github.com/theunrealryan/homelab-k8s/actions/workflows/bootstrap.yml?query=branch%3Amain), os de poucos segundos são de mudanças fora desses caminhos). Há também um cron semanal, ainda sem execução registrada. O `from-scratch` ainda não é check obrigatório. Detalhes em [Entrega](docs/entrega.md).
 
 Quando o PR muda o Terraform, o workflow `upgrade` ensaia a troca: sobe a plataforma da `main`, aplica a do PR por cima e mede quantos segundos o prod fica sem responder ([Atualização no lugar](docs/seguranca.md#atualização-no-lugar)).
 
