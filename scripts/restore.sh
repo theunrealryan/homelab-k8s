@@ -8,7 +8,7 @@ ctx="${3:-k3d-homelab}"
 test -s "$file"
 
 if [ "$ns" != "tasks-dev" ] && [ "${CONFIRM:-}" != "$ns" ]; then
-  read -r -p "restore com --clean apaga as tabelas do $ns; digite o namespace para seguir: " answer </dev/tty
+  read -r -p "o restore de $file apaga as tabelas do $ns; digite o namespace para seguir: " answer </dev/tty
   [ "$answer" = "$ns" ] || { echo "cancelado" >&2; exit 1; }
 fi
 

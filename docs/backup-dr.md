@@ -108,8 +108,8 @@ pv=$(kubectl get pvc postgres-backups -n $ns --context k3d-homelab -o jsonpath='
 node=$(kubectl get pv $pv --context k3d-homelab -o jsonpath='{.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0]}')
 dir=$(kubectl get pv $pv --context k3d-homelab -o jsonpath='{.spec.local.path}')
 f=$(MSYS_NO_PATHCONV=1 docker exec $node sh -c "ls -1r $dir/tasks-*.dump | head -1")
-mkdir -p backups && MSYS_NO_PATHCONV=1 docker cp "$node:$f" backups/
-bash scripts/restore.sh $ns "backups/$(basename $f)"
+mkdir -p backups && MSYS_NO_PATHCONV=1 docker cp "$node:$f" "backups/$ns-$(basename $f)"
+bash scripts/restore.sh $ns "backups/$ns-$(basename $f)"
 ```
 
 No `tasks-dev`, o dump mais recente do PVC, copiado assim, voltou com as 6 tarefas, e o smoke passou em seguida.
