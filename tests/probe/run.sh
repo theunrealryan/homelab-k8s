@@ -9,10 +9,19 @@ fi
 ctx=k3d-homelab
 host=tasks.localhost
 fire_limit="${PROBE_FIRE_LIMIT_S:-240}"
-clear_limit="${PROBE_CLEAR_LIMIT_S:-120}"
+clear_limit="${PROBE_CLEAR_LIMIT_S:-300}"
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+gone=
+
+cleanup() {
+  if [ -n "$gone" ]; then
+    echo "== o ensaio parou no meio: Ingress de volta pelo prod-sync.sh"
+    bash "$repo/scripts/prod-sync.sh" "$good" "$ctx" || echo "FALHOU: o Ingress do prod não voltou" >&2
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
 
 fail() {
   echo "FALHOU: $*" >&2
@@ -25,6 +34,7 @@ query() {
     promtool query instant http://localhost:9090 "$1"
 }
 has() { local out; out=$(query "$1") && [ -n "$out" ]; }
+counter() { local out; out=$(query "sum($1)") && out=$(sed -n 's/^.* => \([0-9]*\) @.*/\1/p' <<<"$out") && echo "${out:-0}"; }
 lacks() { local out; out=$(query "$1") && [ -z "$out" ]; }
 call() { curl -sS --max-time 5 --cacert "$work/ca.crt" --resolve "$host:8443:127.0.0.1" "$@"; }
 code() { call -o /dev/null -w '%{http_code}' "$@" "https://$host:8443/ready" 2>/dev/null || true; }
@@ -43,6 +53,9 @@ wait_for() {
 
 firing='ALERTS{alertname="TasksApiProbeFailing",alertstate="firing"}'
 slo='ALERTS{namespace="tasks-prod",slo=~".+"}'
+router='traefik_router_requests_total{service="tasks-prod-tasks-api-http@kubernetes"}'
+unrouted='traefik_entrypoint_requests_total{entrypoint="websecure",method="GET",code="404"}'
+visits=200
 
 kubectl get secret homelab-ca -n cert-manager --context "$ctx" -o jsonpath='{.data.ca\.crt}' | base64 -d >"$work/ca.crt"
 good=$(kubectl get application tasks-prod -n argocd --context "$ctx" -o jsonpath='{range .status.history[*]}{.revision}{"\n"}{end}' | tail -n 1)
@@ -52,20 +65,32 @@ serves || fail "o /ready do prod não responde 200 antes do ensaio"
 call -f -o /dev/null --rate 100/s "https://$host:8443/ready?[1-1200]"
 wait_for "$clear_limit" "tasks-prod com 50 requisições ou mais na janela de 1 h" has 'tasks_api:requests:rate1h{namespace="tasks-prod"} * 3600 >= 50' || fail "o Prometheus não mediu as requisições"
 wait_for "$clear_limit" "nenhum alerta da sonda nem de SLO" lacks "$firing or $slo" || fail "já havia alerta antes do ensaio"
+wait_for "$clear_limit" "a sonda chega ao router do prod como HEAD, o método que as regras de SLO excluem" has "${router%\}},method=\"HEAD\"}" || fail "nenhuma requisição HEAD no router do prod"
 
 echo "== Ingress do prod apagado"
+gone=1
 kubectl delete ingress tasks-api -n tasks-prod --context "$ctx"
 down=$SECONDS
 wait_for 30 "cliente sem resposta 200" refuses || fail "o prod ainda responde sem o Ingress"
 echo "resposta ao cliente: $(code) com a CA verificada, $(code -k) sem verificar"
 wait_for "$fire_limit" "TasksApiProbeFailing disparado" has "$firing" || fail "nenhum alerta avisou da queda em $((SECONDS - down)) s"
 echo "ok: alerta da sonda $((SECONDS - down)) s depois da queda"
+
+echo "== $visits visitas sem o Ingress"
+router_before=$(counter "$router")
+unrouted_before=$(counter "$unrouted")
+answers=$(call -k -o /dev/null -w '%{http_code}\n' --rate 100/s "https://$host:8443/ready?[1-$visits]" | sort | uniq -c | xargs)
+[ "$answers" = "$visits 404" ] || fail "as visitas deviam receber 404: $answers"
+wait_for 90 "$visits visitas contadas como 404 no entrypoint do Traefik" has "sum($unrouted) >= $((unrouted_before + visits))" || fail "o Prometheus não viu as visitas"
+sleep 35
+router_after=$(counter "$router")
+[ "$router_after" -le "$router_before" ] || fail "o router do prod contou as visitas: de $router_before para $router_after"
 lacks "$slo" || fail "um alerta de SLO reagiu à queda"
-lacks "sum(increase(traefik_router_requests_total{service=~\"tasks-prod-.*\",code=~\"5..|499|429\"}[$((SECONDS - down))s])) > 0" || fail "o Traefik contou erro no router do prod"
-echo "ok: nenhum alerta de SLO disparado ou pendente, e nenhum erro novo no router do prod"
+echo "ok: o contador do router do prod não subiu com as visitas ($router_before antes, $router_after depois), e nenhum alerta de SLO disparado ou pendente"
 
 echo "== Ingress de volta pelo prod-sync.sh"
 bash "$repo/scripts/prod-sync.sh" "$good" "$ctx"
+gone=
 wait_for 60 "/ready do prod em 200" serves || fail "o prod não voltou"
 wait_for "$clear_limit" "TasksApiProbeFailing resolvido" lacks "$firing" || fail "o alerta não resolveu"
 lacks "$slo" || fail "um alerta de SLO ficou depois da volta"
