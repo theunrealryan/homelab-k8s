@@ -48,6 +48,8 @@ jobs:
           SYNC_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
         run: bash tests/evidence/summary.sh "Ambiente sobe de um runner vazio" bash scripts/bootstrap.sh
       - name: Lose the node of Traefik, of one API replica and of Postgres under load
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash tests/evidence/summary.sh "Perda de um nó de cada vez sob carga" bash tests/node-loss/run.sh
       - name: Cluster state on failure
         if: failure()
