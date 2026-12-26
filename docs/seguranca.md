@@ -15,7 +15,7 @@
 | Banco | A API conecta com o papel `tasks_app`, sem superuser e só com DML nas tabelas do `public`: `SELECT`, `INSERT`, `UPDATE` e `DELETE`, sem `CREATE` no schema e sem permissão de escrita em `schema_migrations`. O initContainer `migrate` conecta com o papel `tasks`, dono do banco e das tabelas ([ADR 0018](adr/0018-api-com-papel-so-dml.md)) |
 | Aplicação | SQL parametrizado, validação de entrada, limite de 16 KiB por requisição, erros de banco viram 503 sem detalhe interno, métricas fora do Ingress |
 | Segredos | Nenhuma senha no Git nem no state do Terraform (campos *write-only*); Secrets cifrados no datastore do K3s (`--secrets-encryption`). As ServiceAccounts do Alloy, do Grafana, do Loki e do kube-state-metrics tiveram a leitura de Secrets cortada; Traefik, cert-manager e outros componentes continuam lendo Secrets em todo o cluster. O gitleaks não achou segredo em 15/12/2026. [Detalhes](#segredos) |
-| Auditoria | A API do Kubernetes registra cada chamada que lê ou escreve Secrets e quem abriu `exec`, `attach` ou `port-forward` num pod, sem o conteúdo. Uma leitura por `list` ou `watch` não diz quais Secrets voltaram. O log fica no nó do server. [Detalhes](#audit-log-da-api) |
+| Auditoria | A API do Kubernetes registra cada chamada que lê ou escreve Secrets e quem abriu `exec`, `attach` ou `port-forward` num pod ou emitiu token de ServiceAccount, sem o conteúdo. Uma leitura por `list` ou `watch` não diz quais Secrets voltaram. O log fica no nó do server. [Detalhes](#audit-log-da-api) |
 | Imagem | No `tasks-prod`, a API e o Postgres só entram com a proveniência do CI deste repositório ([Verificação de imagem](entrega.md#verificação-de-imagem)). As 25 imagens da plataforma ficam fora dessa política de admissão. A base é fixada por digest, e as dependências Python têm hash. [Detalhes](#imagem) |
 | Repositório | Actions fixadas por SHA; `GITHUB_TOKEN` só leitura, com exceções nos jobs de imagem e atestado; Dependabot e `renovate.json` com 3 dias de espera (o app do Renovate ainda não está instalado); CodeQL pelo *default setup*; secret scanning com push protection e `main` protegida. [Detalhes](#repositório) |
 
@@ -113,7 +113,7 @@ Em 15/12/2026, o gitleaks 8.30.1 varreu as branches do repositório, 217 commits
 
 ### Audit log da API
 
-O kube-apiserver grava uma linha JSON por chamada, no nível `Metadata`: horário, usuário, verbo, objeto, origem e resultado. A política, em `cluster/audit-policy.yaml`, cobre leitura e escrita de Secrets e as chamadas de `exec`, `attach` e `port-forward` em pods. O resto fica em `None`. O `cluster/k3d.yaml` copia a política para o server e liga o log na criação do cluster, então um cluster que já existe só passa a ter o log depois de recriado.
+O kube-apiserver grava uma linha JSON por chamada, no nível `Metadata`: horário, usuário, verbo, objeto, origem e resultado. A política, em `cluster/audit-policy.yaml`, cobre leitura e escrita de Secrets e as chamadas de `exec`, `attach` e `port-forward` em pods e a emissão de token de ServiceAccount. O resto fica em `None`. O `cluster/k3d.yaml` copia a política para o server e liga o log na criação do cluster, então um cluster que já existe só passa a ter o log depois de recriado.
 
 Para ver só o que veio do host (`kubectl`, Terraform e scripts):
 
@@ -122,7 +122,7 @@ docker exec k3d-homelab-server-0 sh -c 'cat /var/lib/rancher/k3s/server/logs/aud
   jq -r 'select(.stage == "ResponseComplete" and .user.username == "system:admin") | [.requestReceivedTimestamp, .verb, .objectRef.namespace, .objectRef.resource, .objectRef.subresource, .objectRef.name, .responseStatus.code] | @tsv'
 ```
 
-Sem o filtro de usuário aparecem também os nós, os controladores e as ServiceAccounts. Nenhum foi excluído da política: num runner do CI, com o ambiente de pé e sem carga por 15 min, o log cresceu no ritmo de 0,6 MB por hora, e os componentes do Kubernetes e do K3s foram 17% disso. Durante a subida do zero, o ritmo foi de 9,6 MB por hora ([run 51867847373](https://github.com/theunrealryan/homelab-k8s/actions/runs/51867847373)).
+Sem o filtro de usuário aparecem também os nós, os controladores e as ServiceAccounts. Nenhum foi excluído da política: num runner do CI, com o ambiente de pé e sem carga por 15 min, o log cresceu no ritmo de 0,6 MB por hora, e os componentes do Kubernetes e do K3s foram 17% disso. Durante a subida do zero, o ritmo foi de 9,6 MB por hora ([run 51867847373](https://github.com/theunrealryan/homelab-k8s/actions/runs/51867847373)). A emissão de tokens, que o kubelet pede para cada pod, entrou depois dessa medição e somou 21 linhas e 22 KB em 75 min sem carga ([run 51898814165](https://github.com/theunrealryan/homelab-k8s/actions/runs/51898814165)).
 
 A rotação é aos 100 MB, com até 10 arquivos antigos por no máximo 30 dias, os valores do [guia de hardening do K3s](https://docs.k3s.io/security/hardening-guide). O teto fica perto de 1,1 GB. O diretório tem modo 700 e o arquivo, 600.
 
@@ -130,7 +130,6 @@ O que ele não cobre:
 
 - O log fica no mesmo nó que ele audita e não vai para o Loki. Quem tem root no nó, ou acesso ao Docker do host, lê, altera e apaga. Recriar o cluster também apaga.
 - `list` e `watch` geram linha com o usuário e o escopo da consulta, sem o nome dos Secrets devolvidos. Traefik, cert-manager, prometheus-operator e Argo CD acompanham os Secrets assim; dessas leituras o log mostra quem e onde, não quais.
-- O `kubectl create token` (`serviceaccounts/token`) emite credencial de uma ServiceAccount sem deixar linha.
 - Tudo que vem do host entra como `system:admin`: o log não diz se foi uma pessoa, o Terraform ou um script.
 - Um pod que recebe o Secret como variável ou volume não gera linha com o nome do pod: quem lê é o kubelet, que aparece como `system:node:<nó>`.
 - O container criado pelo `kubectl debug`, o acesso ao kubelet por `nodes/proxy` e o `crictl` dentro do nó não geram linha.
@@ -146,7 +145,7 @@ docker logs k3d-homelab-server-0 2>&1 | grep 'loading audit policy file'
 
 A linha diz a regra e o campo errados. Corrija o arquivo e rode o `bootstrap.sh` de novo; não sobra cluster para apagar.
 
-O `tests/audit/run.sh` confere o log a cada `from-scratch`, com um pod e um Secret descartáveis: criar, trocar, alterar e ler o Secret e abrir `exec`, `attach` e `port-forward` no pod aparecem com usuário e nome. O valor do Secret não aparece, toda linha está no nível `Metadata` e a leitura de um ConfigMap não gera linha. Ele confere também os argumentos do kube-apiserver e as permissões.
+O `tests/audit/run.sh` confere o log a cada `from-scratch`, com um pod, um Secret e uma ServiceAccount descartáveis: criar, trocar, alterar e ler o Secret, abrir `exec`, `attach` e `port-forward` no pod e emitir um token aparecem com usuário e nome. O valor do Secret e o token não aparecem, toda linha está no nível `Metadata` e a leitura de um ConfigMap não gera linha. Ele confere também os argumentos do kube-apiserver e as permissões.
 
 ### Imagem
 

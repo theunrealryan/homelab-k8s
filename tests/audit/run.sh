@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [ "${GITHUB_ACTIONS:-}" != true ]; then
-  echo "recusado: o teste cria um pod e um Secret no default; só roda no runner do CI" >&2
+  echo "recusado: o teste cria um pod, um Secret e uma ServiceAccount no default; só roda no runner do CI" >&2
   exit 2
 fi
 
@@ -19,7 +19,7 @@ streams=()
 
 cleanup() {
   [ "${#streams[@]}" -eq 0 ] || kill "${streams[@]}" 2>/dev/null || true
-  kubectl delete pod,secret,configmap "$name" -n default --ignore-not-found --now --context "$ctx" || true
+  kubectl delete pod,secret,configmap,serviceaccount "$name" -n default --ignore-not-found --now --context "$ctx" || true
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -70,6 +70,8 @@ if [ "$read_secret" != "$encoded" ] || [ "$read_configmap" != "$name" ]; then
   echo "FALHOU: o Secret ou o ConfigMap não foi lido" >&2
   exit 1
 fi
+kubectl create serviceaccount "$name" -n default --context "$ctx"
+token=$(kubectl create token "$name" -n default --context "$ctx")
 kubectl run "$name" -n default --image="$image" --restart=Never --context "$ctx" --command -- sleep 600
 kubectl wait --for=condition=Ready "pod/$name" -n default --timeout=120s --context "$ctx"
 kubectl exec "$name" -n default --context "$ctx" -- true
@@ -95,11 +97,12 @@ done
 for sub in exec attach portforward; do
   check "pod, $sub" "$(events "$probe" "$name" "pods/$sub" 'get create')" "$user default/$name 101"
 done
+check "token da ServiceAccount" "$(events "$probe" "$name" serviceaccounts/token create)" "$user default/$name 201"
 check "linhas do ConfigMap lido" "$(events "$probe" "$name" configmaps/ 'get create' | wc -l)" 0
-check "linhas com o valor do Secret" "$(grep -cF -e "$value" -e "$encoded" "$full" || true)" 0
+check "linhas com o valor do Secret ou o token" "$(grep -cF -e "$value" -e "$encoded" -e "$token" "$full" || true)" 0
 check "linhas fora do nível Metadata" "$(jq -n '[inputs | select(.level != "Metadata")] | length' "$full")" 0
 check "linhas de recurso fora da política" "$(jq -n '[inputs.objectRef | .resource + "/" + (.subresource // "")
-  | select(test("^(secrets/|pods/(exec|attach|portforward))$") | not)] | length' "$full")" 0
+  | select(test("^(secrets/|pods/(exec|attach|portforward)|serviceaccounts/token)$") | not)] | length' "$full")" 0
 
 if [ -s "$full" ]; then
   jq -rs --argjson bytes "$(wc -c <"$full")" '
