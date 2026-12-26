@@ -32,7 +32,7 @@ Causas já vistas:
 | --- | --- | --- |
 | Nenhum pod pronto, Traefik responde 503 | Postgres fora (o `/ready` consulta o banco, e em uns 15 s, com 3 falhas a cada 5 s, o readiness tira todos os pods do Service), Deployment a zero, pods em `CreateContainerError` depois de reiniciar o host, ou imagem negada pelo policy-controller | Postgres: `kubectl get pod postgres-0 -n tasks-prod --context k3d-homelab` e os logs dele. Deployment a zero: escalar de volta (abaixo). Pods presos depois do reinício: `scripts/post-reboot.sh`. Imagem negada: o evento do ReplicaSet (abaixo) e `gh attestation verify` |
 | API responde 503 com pods prontos | Postgres caindo, nos segundos antes de o readiness tirar os pods; a API devolve 503 sem detalhe quando o banco falha | `kubectl get pod postgres-0 -n tasks-prod --context k3d-homelab`, logs do Postgres |
-| 429 no painel de respostas do Traefik | Tráfego acima do rate limit de 400 req/s com *burst* de 200 por host ([ADR 0006](../adr/0006-rate-limit-global-por-host.md)); o limite é do host, então todos os clientes recebem 429 | Ver se há um teste de carga registrado (queima planejada pela ADR 0013). O 429 sai do Traefik e não chega à API, e o Traefik do K3s roda sem log de acesso. O limite fica em `k8s/base/api-ratelimit.yaml` |
+| 429 no painel de respostas do Traefik | Tráfego acima do rate limit de 400 req/s com *burst* de 200 por host ([ADR 0006](../adr/0006-rate-limit-global-por-host.md)); o limite é do host, então todos os clientes recebem 429 | Ver se há um teste de carga registrado (queima planejada pela ADR 0013). O 429 sai do Traefik e não chega à API; o [log de acesso](#qual-requisição-falhou) diz de que rota ele veio. O limite fica em `k8s/base/api-ratelimit.yaml` |
 | 499 no painel de respostas do Traefik | O cliente desistiu antes da resposta, ou abriu um `POST` ou `PUT` e não terminou de enviar o corpo ([Entrada](../seguranca.md#entrada)). Com pouco tráfego, poucos deles bastam: a regra só pede 50 requisições na janela | Ver no painel de latência se a API está lenta, o que faz o cliente desistir. Se ela responde rápido, a causa está em quem chama: procurar um script ou teste que abre conexões e não termina o envio |
 | 500 ou 504 no painel de respostas do Traefik, com a API sem 5xx | Um nó morreu com uma réplica da API, e o Traefik tenta o pod dele até o nó ficar `NotReady`, em cerca de 50 s. O 504 é a requisição em que as 4 tentativas do `retry` caíram no pod morto. O 500 é o cliente que desistiu durante uma tentativa; sem o `retry` seria um 499, e no Traefik 3.8.1 vira 200. Uma conexão que o Traefik já tinha aberta com o nó morto não é tentada de novo, porque a requisição pode ter chegado: ela espera até o cliente desistir | `kubectl get nodes --context k3d-homelab`. O tráfego volta sozinho; para o nó, [Perda de um nó](../medicoes.md#perda-de-um-nó) |
 | Pods novos em `CreateContainerConfigError` com `secret "postgres-api" not found` nos eventos | O Secret `postgres-api`, que o Terraform cria, não existe no namespace. O `maxUnavailable: 0` mantém os pods antigos e o rollout fica parado | `kubectl get secret postgres-api -n <NS> --context k3d-homelab`. Se faltar, `terraform apply` em `infra/terraform`, depois `bash scripts/app-role.sh <NS>` |
@@ -50,6 +50,18 @@ kubectl get events -n tasks-prod --field-selector involvedObject.kind=ReplicaSet
 Com o Deployment a zero, o HPA para de ajustar as réplicas até alguém escalar de novo. O `restore.sh` também recusa rodar com o Deployment a zero (uma execução anterior pode ter morrido sem devolver as réplicas); depois de escalar, ou com `REPLICAS=<n>`, ele segue. Uma imagem negada aparece como `FailedCreate`, com o motivo do policy-controller, por exemplo `no matching CertificateIdentity found` ([Verificação de imagem](../entrega.md#verificação-de-imagem)).
 
 O alerta some quando nenhum dos dois pares vale mais. A janela de 5 min do par de 1 h limpa 5 min depois da volta. Se o par de 6 h também ficou verdadeiro (queda longa, ou outra queda nas últimas 6 h), o alerta só some quando a janela de 30 min limpa, uns 30 min depois da volta: nas duas quedas medidas no prod, 29,5 min.
+
+### Qual requisição falhou
+
+O Traefik registra em JSON cada resposta 429, 499 ou 5xx, e as que levaram 300 ms ou mais, o limite do SLO de latência. No Grafana, em Explore, com o Loki:
+
+```logql
+{namespace="kube-system", container="traefik"} |= `DownstreamStatus` | json
+  | RequestHost="tasks.localhost"
+  | line_format "{{.DownstreamStatus}} {{.RequestMethod}} {{.RequestPath}} {{.ServiceURL}} {{.Duration}}"
+```
+
+`Duration` está em nanossegundos. `ServiceURL` é o último pod que o Traefik tentou; vazio, ele não tentou nenhum. Um 200 de 1 s ou mais pode ser o `retry` depois de um pod sem resposta: o campo `RetryAttempts` veio `0` até nesse caso, no Traefik 3.6.13 e no 3.8.1.
 
 ### Volta para a revisão anterior
 

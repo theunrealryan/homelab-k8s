@@ -202,6 +202,7 @@ O job `from-scratch` roda o `bootstrap.sh` num runner vazio, com backup, restore
 - `tests/backup/placement.sh`: os dumps do prod ficam em outro nó que não o do banco;
 - `tests/controls/run.sh`: bloqueios de rede, de imagem, de Pod Security, do papel da API no banco e de leitura de Secrets, cada grupo com um controle positivo, e o UID só do node-exporter;
 - `tests/ingress/routes.sh`: os três Ingress e os dois IngressRoute respondem, e cada Ingress tem no status o endereço do Traefik;
+- `tests/ingress/access-log.sh`: um 503 do Traefik chega ao Loki com a rota, e uma resposta 200 rápida não é registrada;
 - `tests/controls/offline.sh`: sem internet, o webhook sobe, o status do prod continua mudando e o prod não admite pod novo;
 - `tests/signals/run.sh`: os seletores das regras e dos dashboards acham séries;
 - `tests/probe/run.sh`: sem o Ingress do prod, o alerta da sonda dispara e nenhum de SLO reage ([Sonda do prod](observabilidade.md#sonda-do-prod));

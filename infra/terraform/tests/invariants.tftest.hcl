@@ -222,6 +222,14 @@ run "traefik_leaves_a_dead_node_early_and_keeps_the_k3s_tolerations" {
     )
     error_message = "Without a short dial timeout, a request sent to the pod of a dead node hangs past the 5 s of the clients."
   }
+
+  assert {
+    condition = alltrue([
+      for flag in ["--accesslog=true", "--accesslog.filters.statuscodes=429,499,500-599", "--accesslog.filters.minduration=300ms"] :
+      contains(yamldecode(kubernetes_manifest.traefik_config.manifest.spec.valuesContent).additionalArguments, flag)
+    ])
+    error_message = "Traefik must log the 429, 499, 5xx and 300 ms or slower answers: they are what the SLOs count, and the metrics do not say which request it was."
+  }
 }
 
 run "argocd_chart_creates_no_cluster_roles" {

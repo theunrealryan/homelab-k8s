@@ -89,6 +89,8 @@ jobs:
         run: bash tests/evidence/summary.sh "Regras e dashboards só selecionam séries que existem" bash tests/signals/run.sh
       - name: The prod probe alerts when the Ingress is gone and no request reaches the SLO
         run: bash tests/evidence/summary.sh "Sonda avisa da queda do prod que o SLO não vê" bash tests/probe/run.sh
+      - name: Traefik logs the request that failed, and only that one, all the way to Loki
+        run: bash tests/evidence/summary.sh "Requisição que falhou no Traefik, no Loki" bash tests/ingress/access-log.sh
       - name: Rotate the API role password in dev under load
         run: bash tests/evidence/summary.sh "Troca da senha da API no dev sob carga" bash tests/rotation/run.sh
       - name: Prod goes back to the previous revision with a sync stuck on Postgres
