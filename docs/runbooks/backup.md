@@ -320,6 +320,8 @@ Erros do `pitr-restore.sh`:
 | Mensagem | Causa | O que fazer |
 | --- | --- | --- |
 | `nenhuma base verificada em /wal-archive/<ID> termina antes de <instante>`, seguida de `identificadores no arquivo` | O instante vem antes de completar 5 min da base mais antiga guardada (2 bases, uma a cada 24 h; o motivo dos 5 min está na [ADR 0020](../adr/0020-arquivamento-de-wal-e-pitr-no-dev.md#decisão)), ou o diretório do banco em uso não é o que tem os dados (volume recriado) | Escolher um identificador da lista e repetir com `SYSID=<ID>`; se nenhum serve, usar um dump de `postgres-backups` |
+| `AVISO: base <X> recusada` | Um arquivo da base mudou ou não pôde ser lido depois de ela ser aceita; a recuperação tenta a base anterior | Se terminou, o resultado vale: conferir a linha `base:` e a contagem. Olhar o disco do nó: o arquivo de WAL e o banco ficam no mesmo |
+| `nenhuma base que serve para <instante> passou no pg_verifybackup` | Todas as bases que servem estão corrompidas | Usar um dump de `postgres-backups` |
 | `recovery ended before configured recovery target was reached` | Nenhum commit arquivado depois do instante, ou um segmento anterior a ele falta no arquivo | Passo 2 e repetir. Se continuar, rodar com `latest`, que mostra o segmento que falta |
 | `lacuna no arquivo: o segmento <X> falta ou está corrompido` | Com `latest`, a recuperação parou antes do último segmento que havia no arquivo | Para ficar com o que vem antes da lacuna, repetir com `ALLOW_GAP=1 bash scripts/pitr-restore.sh <NS> latest`, que mostra um `AVISO` com o segmento que falta e o último commit recuperado. O que veio depois só volta por um dump |
 | `<ARQUIVO> já existe e pode ser de outra recuperação` | O arquivo de `DUMP=` é de uma execução anterior | Escolher outro nome |

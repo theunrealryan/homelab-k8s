@@ -448,7 +448,7 @@ case "$*" in
     ;;
   *"get deploy tasks-api"*spec.template.spec*) printf '{"containers":[]}' ;;
   *"apply "*) cat >"$STUB_OID.yaml" ;;
-  *"cat /tmp/gap"*) echo "${STUB_GAP:-}" ;;
+  *"cat /tmp/warnings"*) echo "${STUB_GAP:-}" ;;
   *statefulset*volumes*) echo wal-scripts ;;
   *statefulset*.image*) echo image ;;
   *"statefulset postgres"*) echo "postgres wal-archiver" ;;
