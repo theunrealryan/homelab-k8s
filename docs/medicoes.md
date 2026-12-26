@@ -10,6 +10,7 @@
 | Com `preStop` de 10 s e keep-alive maior no gunicorn, o rollout não teve resposta fora de 2xx; sem `preStop`, foram 989 | `GET /tasks` a 50 req/s no dev, 1 réplica, 11.252 requisições em 3 rodadas por configuração | O mesmo com escrita ou por HTTPS: as rodadas são de HTTP, antes do TLS. Também não separa o `preStop` do keep-alive, que mudaram juntos; o [controle do `e2e`](#upgrade-e-queda-do-banco-no-e2e) tirou só o `preStop` e teve 37 falhas | [Rollout sob carga](#rollout-sob-carga) |
 | A troca de imagem que aplica a migration 0002 passou sob carga sem resposta fora de 2xx | Uma rodada no `e2e` (run 50947777064): dev com 1 réplica, `maxSurge: 1`, `maxUnavailable: 0` e `preStop` | Que outra migration seja compatível com o pod antigo, que atende enquanto ela roda | [Upgrade e queda do banco](#upgrade-e-queda-do-banco-no-e2e) |
 | Apagado o `postgres-0`, o `/ready` volta a 200 de 1,4 a 3,5 s depois de ele ficar Ready, sem resposta 500 nem reinício da API | Dev no `e2e`, 5 iterações por segundo | Queda longa ou com mais carga. Os 503 subiram de 8 para 30 ou 31, porque agora falham em cerca de 1 s | [Falha rápida sem banco](#falha-rápida-sem-banco) |
+| Com um nó morto, o prod para por cerca de 6 min se o nó tinha o Traefik, falha em metade das requisições por cerca de 50 s se tinha uma das 2 réplicas da API, e só volta com o nó se tinha o Postgres | k3d no CI, um agente morto por vez com `docker kill`, 10 req/s, 3 rodadas | A queda do nó do control plane, a perda de energia e a queda de vários papéis juntos, que o ensaio separa antes de cada caso | [Perda de um nó](#perda-de-um-nó) |
 | A 300 req/s, com o HPA começando em 2 réplicas, o p99 passou de 300 ms em 3 de 5 rodadas em 14/12 e em 1 de 5 em 20/12 | Prod no k3d do notebook, k6 no mesmo host, 180 s de carga | A capacidade em outro hardware; a diferença entre os dois dias não foi isolada | [HPA sob carga](#hpa-sob-carga) |
 | Com 4 réplicas prontas desde o início, o p99 passou de 300 ms em 1 de 5 rodadas, e a mediana do p99 caiu de 351 ms para 234 ms | Comparado só com a série que começa em 2 réplicas no mesmo período, 14/12 e 15/12 | Que a diferença se repita: são cinco rodadas por série, e as faixas se sobrepõem | [4 réplicas desde o início](#cinco-rodadas-com-4-réplicas-desde-o-início) |
 | Com a liveness em `GET /metrics`, o pod saturado não reiniciou; com `GET /health`, reiniciou nas 3 rodadas | Dev, 1 réplica com limite de 1 CPU, 300 req/s por 300 s via `port-forward` | Que as falhas diminuam (com `/metrics`, de 14.430 a 39.070 entre rodadas) ou que a sonda perceba todas as threads presas | [Liveness na porta de métricas](#liveness-na-porta-de-métricas-em-2112) |
@@ -46,7 +47,7 @@ A medição por container contra requests e limites, numa janela de 72 horas, es
 
 ## Rollout sob carga
 
-`loadtest/rollout.js`: k6 rodando nativo no host (fora do Docker), 50 req/s constantes em `GET /tasks` por 75 s, com um `kubectl rollout restart` no meio de cada rodada, 1 réplica no dev.
+k6 rodando nativo no host (fora do Docker), 50 req/s constantes em `GET /tasks` por 75 s, com um `kubectl rollout restart` no meio de cada rodada, 1 réplica no dev. O script dessas rodadas saiu do repositório: hoje o `tests/resilience/rollout.sh` troca a imagem sob carga em todo e2e e falha com qualquer resposta fora de 2xx ([Upgrade e queda do banco no e2e](#upgrade-e-queda-do-banco-no-e2e)).
 
 | Configuração da API | Rodadas | Requisições | Respostas fora de 2xx |
 | --- | --- | --- | --- |
@@ -57,11 +58,11 @@ O k6 não descartou nenhuma iteração em nenhuma rodada. As rodadas foram regis
 
 O total de 11.252 é o mesmo nas duas configurações e fica 2 acima de 3 × 50 × 75 = 11.250. O executor `constant-arrival-rate` conta `taxa × duração + 1`: três rodadas de 75 s contra o dev, sem restart, deram 3.751 cada em 20/12, ou 11.253 no total, uma a mais que as 11.252 de 07/12. Sem a saída bruta de 07/12, não há como saber qual rodada teve 3.750.
 
-As rodadas desta seção e as de [HPA sob carga](#hpa-sob-carga) foram por HTTP na porta 8080, antes do TLS. Hoje os scripts vão por padrão para `https://<host>:8443`, com o host apontado para `127.0.0.1` pelo próprio k6 e sem verificar o certificado da CA local; `BASE` e `HOST` mudam o destino. Conferido com 10 s de cada um: `rollout.js` no dev, 500 de 500 respostas 2xx; `hpa.js` no prod, 3.301 requisições, nenhuma fora de 2xx.
+As rodadas desta seção e as de [HPA sob carga](#hpa-sob-carga) foram por HTTP na porta 8080, antes do TLS. Hoje o `loadtest/hpa.js` vai por padrão para `https://<host>:8443`, com o host apontado para `127.0.0.1` pelo próprio k6 e sem verificar o certificado da CA local; `BASE` e `HOST` mudam o destino. Conferido com 10 s no prod: 3.301 requisições, nenhuma fora de 2xx.
 
 ## Upgrade e queda do banco no e2e
 
-`tests/resilience/` roda no job `e2e` do CI, depois do smoke, contra o dev com 1 réplica. O k6 (`traffic.js`) faz 20 iterações por segundo de `POST`, `GET`, `PUT` e `DELETE` em `/tasks` pelo Traefik. Conta como falha qualquer resposta fora de 2xx, qualquer timeout e qualquer iteração descartada; na queda do banco, o 503 deixa de contar como falha.
+`tests/resilience/` roda no job `e2e` do CI, depois do smoke, contra o dev com 1 réplica. O k6 (`traffic.js`) faz 20 iterações por segundo de `POST`, `GET`, `PUT` e `DELETE` em `/tasks` pelo Traefik. Conta como falha qualquer resposta fora de 2xx, qualquer timeout e qualquer iteração descartada; na queda do banco, o 503 e a iteração descartada deixam de contar.
 
 Upgrade (`rollout.sh`): o dev sobe com o digest do overlay (`sha256:3a5c538d...`, o mesmo do prod), o k6 liga, e aos 10 s o script troca a imagem pela do build com `kubectl apply -k`. O rollout usa `maxSurge: 1` e `maxUnavailable: 0`, o dev não tem PDB e o pod a mais coube na quota. Em todas as rodadas com `preStop` o rollout terminou 4 a 5 s depois do `apply` e o pod antigo saiu aos 28 ou 29 s, depois do `preStop` de 10 s. Na run 50947777064 a imagem promovida (`sha-19cccf4`) tinha só a migration 0001 e o build tem a 0002, que o `initContainer` do pod novo aplica enquanto o antigo atende. Na run 50948645207 o overlay já apontava para uma imagem com a 0002 (`sha-dbd5712`) e o `initContainer` registrou `schema up to date`.
 
@@ -126,6 +127,32 @@ E2e (`postgres-outage.sh`, 5 iterações por segundo, `kubectl delete pod postgr
 A linha de antes é do script novo contra a API antiga, num PR descartado. O `loadtest/ci.js` em todas as runs de depois terminou com `http_req_failed` em 0,00%, sem nenhum 503.
 
 O `/ready` volta a 200 em 1,4 a 3,5 s depois do Ready do `postgres-0`: com o pod fora do Service, a única requisição que chega ao pool é a da readiness, de 5 em 5 s, e o tempo medido cabe nesse período. A latência máxima de até 4,1 s deixa 0,9 s de folga até o limite de 5 s. Os 503 passaram de 8 para 30 ou 31: cada um sai em cerca de 1 s em vez de esperar na fila, e a API segue no Service até a readiness falhar 3 vezes seguidas.
+
+## Perda de um nó
+
+`tests/node-loss/run.sh` roda no workflow `drills`, uma vez por mês e em PR que mexa no ensaio. Num ambiente criado pelo `bootstrap.sh`, ele mata um agente por vez com `docker kill`, com 8 `GET` e 2 `POST` por segundo no prod, por HTTPS e com uma conexão nova por requisição. O nó fica fora até os pods dele serem despejados e volta com `docker start`.
+
+O ensaio lê onde cada pod está e, antes de cada caso, move Traefik, CoreDNS e API para que o nó morto tenha só o papel daquele caso. Os casos do Traefik e da API usam o mesmo agente; o do Postgres, o agente do volume. Se o volume nasceu no nó do control plane, o Postgres é recriado num agente. O nó do control plane nunca é morto.
+
+Medido em três rodadas ([51859968433](https://github.com/theunrealryan/homelab-k8s/actions/runs/51859968433), [51864204258](https://github.com/theunrealryan/homelab-k8s/actions/runs/51864204258) e [51868013352](https://github.com/theunrealryan/homelab-k8s/actions/runs/51868013352)), nesta ordem nas colunas:
+
+| Nó morto | Fora de 2xx enquanto durou | Tráfego de volta, desde a morte do nó | O que trouxe de volta |
+| --- | --- | --- | --- |
+| Do Traefik, réplica única | mais de 99% | 362, 375 e 362 s | O despejo do pod, sem o nó |
+| De uma das 2 réplicas da API | 50% | 55, 47 e 51 s | O nó `NotReady`, que tira o pod do Service |
+| Do Postgres do prod | 100% | 11, 16 e 18 s depois de o nó voltar | Só o nó |
+
+O nó aparece `NotReady` de 45 a 53 s depois de morto. Os pods dele são apagados 300 s mais tarde, o `tolerationSeconds` padrão, e só então o Deployment cria outros.
+
+- **Traefik:** o pod novo ficou `Ready` aos 353, 364 e 349 s. Os 9 a 13 s seguintes são do load balancer do k3d: sem Traefik os três nós recusam a conexão, o nginx marca todos como fora (`no live upstreams`) e só tenta de novo depois do `fail_timeout` de 10 s.
+- **API:** o PDB e o spread não evitam a falha, porque o Traefik continua mandando metade das requisições ao pod morto. Os erros são timeouts de 5 s do cliente. A réplica nova só veio aos 350 a 357 s. Até o nó voltar, de 48 a 55 das cerca de 3.850 requisições de cada rodada passaram de 1 s, porque o load balancer seguiu tentando o nó morto (`upstream timed out`, com `proxy_connect_timeout` de 2 s).
+- **Postgres:** o `postgres-0` fica em `Terminating`, e o StatefulSet não cria outro enquanto o antigo existir. O volume `local-path` também só existe naquele nó. As réplicas da API saem do Service em 14 a 19 s, e a resposta é 503.
+
+Prometheus, Loki, Alertmanager e o Postgres do dev também são StatefulSets e ficaram presos do mesmo jeito quando estavam no nó morto. Sem o Prometheus, nenhum alerta é avaliado.
+
+As 3.643 escritas confirmadas com 201 estavam no banco no fim de cada rodada, e tudo ficou pronto de 15 a 50 s depois de o nó voltar. O `docker kill` mata os processos, mas o cache de página do host continua: isso não prova que a escrita sobrevive a uma perda de energia.
+
+O ensaio reprova se os pods do nó morto não forem despejados, se o prod não responder com o nó fora nos casos do Traefik e da API, se algo não voltar com o nó ou se uma escrita confirmada sumir. As durações são só relatadas.
 
 ## HPA sob carga
 

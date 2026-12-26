@@ -160,7 +160,7 @@ Só o `tasks-dev` arquiva WAL ([ADR 0020](../adr/0020-arquivamento-de-wal-e-pitr
    kubectl exec postgres-0 -c postgres -n tasks-dev --context k3d-homelab -- psql -U postgres -d tasks -XAtc 'select now()'
    ```
 
-   O instante precisa ter fuso (`2026-12-21 22:30:00.123456+00`) e vir antes do erro. A janela vai da base mais antiga guardada até o último segmento arquivado.
+   O instante precisa ter fuso (`2026-12-21 22:30:00.123456+00`) e vir antes do erro. A janela vai de 5 min depois da base mais antiga guardada até o último segmento arquivado.
 2. A recuperação só para num instante se o arquivo tiver um commit depois dele. Para pedir um instante recente, force o commit e a troca de segmento no banco em uso e espere o arquivamento (até 60 s sem a troca; com ela, segundos):
 
    ```bash
@@ -211,7 +211,7 @@ Erros do `pitr-restore.sh`:
 
 | Mensagem | Causa | O que fazer |
 | --- | --- | --- |
-| `nenhuma base verificada em /wal-archive/<ID> termina antes de <instante>`, seguida de `identificadores no arquivo` | O instante é anterior à base mais antiga guardada (2 bases, uma a cada 24 h), ou o diretório do banco em uso não é o que tem os dados (volume recriado) | Escolher um identificador da lista e repetir com `SYSID=<ID>`; se nenhum serve, usar um dump de `postgres-backups` |
+| `nenhuma base verificada em /wal-archive/<ID> termina antes de <instante>`, seguida de `identificadores no arquivo` | O instante vem antes de completar 5 min da base mais antiga guardada (2 bases, uma a cada 24 h; o motivo dos 5 min está na [ADR 0020](../adr/0020-arquivamento-de-wal-e-pitr-no-dev.md#decisão)), ou o diretório do banco em uso não é o que tem os dados (volume recriado) | Escolher um identificador da lista e repetir com `SYSID=<ID>`; se nenhum serve, usar um dump de `postgres-backups` |
 | `recovery ended before configured recovery target was reached` | Nenhum commit arquivado depois do instante, ou um segmento anterior a ele falta no arquivo | Passo 2 e repetir. Se continuar, rodar com `latest`, que mostra o segmento que falta |
 | `lacuna no arquivo: o segmento <X> falta ou está corrompido` | Com `latest`, a recuperação parou antes do último segmento que havia no arquivo | Para ficar com o que vem antes da lacuna, repetir com `ALLOW_GAP=1 bash scripts/pitr-restore.sh <NS> latest`, que mostra um `AVISO` com o segmento que falta e o último commit recuperado. O que veio depois só volta por um dump |
 | `<ARQUIVO> já existe e pode ser de outra recuperação` | O arquivo de `DUMP=` é de uma execução anterior | Escolher outro nome |

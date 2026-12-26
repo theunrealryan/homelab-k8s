@@ -44,7 +44,7 @@ export REAL_DATE
 cat >"$work/bin/psql" <<'EOF'
 #!/bin/sh
 case "$*" in
-  *--host*) echo 5 ;;
+  *--host*) echo "${STUB_RESTORED:-5}" ;;
   *) echo snap-1; echo 5; cat >/dev/null ;;
 esac
 EOF
@@ -74,18 +74,23 @@ old="$work/backups/tasks-20250101T000000Z.dump.partial"
 recent="$work/backups/tasks-20250102T000000Z.dump.partial"
 other="$work/backups/other.partial"
 touch -d '20 minutes ago' "$old" "$other"
-touch "$recent"
+touch "$recent" "$work/backups/tasks-20250101T000000Z.dump" "$work/backups/tasks-20250102T000000Z.dump"
 
 rc=0
-env PATH="$work/bin:$PATH" sh "$work/backup.sh" >"$work/out.txt" 2>&1 || rc=$?
+env PATH="$work/bin:$PATH" KEEP=2 sh "$work/backup.sh" >"$work/out.txt" 2>&1 || rc=$?
 verdict "execução normal termina com 0" 0 "$rc"
 verdict ".partial de 20 min atrás é apagado no começo" 0 "$(exists "$old")"
 verdict ".partial recente fica, pode ser de um job em andamento" 1 "$(exists "$recent")"
 verdict "arquivo fora do padrão tasks-*.dump.partial fica" 1 "$(exists "$other")"
-verdict "o dump final existe" 1 "$(find "$work/backups" -maxdepth 1 -name 'tasks-*.dump' | wc -l | tr -d ' ')"
+verdict "KEEP=2 com 3 dumps apaga só o mais antigo" "0 1 2" "$(exists "$work/backups/tasks-20250101T000000Z.dump") $(exists "$work/backups/tasks-20250102T000000Z.dump") $(find "$work/backups" -maxdepth 1 -name 'tasks-*.dump' | wc -l | tr -d ' ')"
 verdict "o .partial desta execução não sobra" 2 "$(find "$work/backups" -maxdepth 1 -name '*.partial' | wc -l | tr -d ' ')"
 
 rm -f "$work"/backups/*
+rc=0
+env PATH="$work/bin:$PATH" STUB_RESTORED=4 sh "$work/backup.sh" >"$work/out.txt" 2>&1 || rc=$?
+verdict "restore com contagem diferente da do snapshot falha e diz as duas" "1 1" "$rc $(grep -c 'restore com 4 tarefas, o snapshot do dump tem 5' "$work/out.txt" || true)"
+verdict "restore com contagem diferente não deixa dump" 0 "$(find "$work/backups" -maxdepth 1 -name 'tasks-*' | wc -l | tr -d ' ')"
+
 env PATH="$work/bin:$PATH" STUB_HANG="$work/pgdump.pid" sh "$work/backup.sh" >"$work/out.txt" 2>&1 &
 job=$!
 for _ in $(seq 1 50); do

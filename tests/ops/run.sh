@@ -58,12 +58,12 @@ case "$*" in
   *' up{job="monitoring/traefik"} == 1') reply up ;;
   *' tasks_api:requests:rate5m{namespace="tasks-prod"}') reply requests ;;
   *' tasks_api:requests_non_error:rate1h{namespace="tasks-prod"} * 3600 >= 50 or tasks_api:requests_non_error:rate6h{namespace="tasks-prod"} * 21600 >= 50') reply enough ;;
-  *' ALERTS{'*'severity="critical"}') reply fast ;;
-  *' ALERTS{'*'severity="warning"}') reply slow ;;
+  *' ALERTS{alertstate="firing",namespace="tasks-prod",slo=~".+",severity="critical"}') reply fast ;;
+  *' ALERTS{alertstate="firing",namespace="tasks-prod",slo=~".+",severity="warning"}') reply slow ;;
   "get clusterimagepolicy postgres-provenance "*glob*) reply globs ;;
   "get clusterimagepolicy postgres-provenance "*mode*) reply mode ;;
   "get namespace tasks-prod "*) reply label ;;
-  "get pv "*) reply volumes ;;
+  "get pv "*'.items[?(@.spec.claimRef.namespace=="tasks-prod")]'*) reply volumes ;;
   "get application tasks-prod "*)
     if countdown flaky; then echo "simulado: leitura recusada" >&2; exit 1; fi
     if [ -e "$STUB/polls" ] && ! countdown polls; then
@@ -82,12 +82,16 @@ EOF
 
 cat >"$work/bin/git" <<'EOF'
 #!/usr/bin/env bash
-cat "$STUB/manifest"
+case "$*" in
+  "-C "*" show rev:k8s/base/postgres-statefulset.yaml") cat "$STUB/manifest" ;;
+  "-C "*" show rev:k8s/base/postgres-backup.yaml") cat "$STUB/manifest-backup" ;;
+  *) echo "simulado: chamada desconhecida: git $*" >&2; exit 1 ;;
+esac
 EOF
 
 cat >"$work/bin/gh" <<'EOF'
 #!/usr/bin/env bash
-test -e "$STUB/attested"
+[ "$*" = "$(cat "$STUB/attested")" ] || { echo "simulado: atestado recusado: gh $*" >&2; exit 1; }
 EOF
 chmod +x "$work/bin/kubectl" "$work/bin/git" "$work/bin/gh"
 
@@ -318,15 +322,15 @@ digest="sha256:$(printf 'a%.0s' {1..64})"
 prod_admits() {
   rm -rf "$state"
   mkdir -p "$state"
-  echo "          image: $image:18@$digest" >"$state/manifest"
+  echo "          image: $image:18@$digest" | tee "$state/manifest" >"$state/manifest-backup"
   printf '%s' "$image@sha256:*" >"$state/globs"
   printf 'enforce' >"$state/mode"
   printf 'true' >"$state/label"
   printf '%s\n' 'pv-data Retain data-postgres-0 Bound' 'pv-backups Retain postgres-backups Bound' >"$state/volumes"
-  : >"$state/attested"
+  echo "attestation verify oci://$image@$digest --repo example/homelab --signer-workflow example/homelab/.github/workflows/ci.yml --source-ref refs/heads/main --predicate-type https://slsa.dev/provenance/v1" >"$state/attested"
 }
 
-preflight() { run bash "$repo/scripts/prod-preflight.sh" rev ctx; }
+preflight() { run bash "$repo/scripts/prod-preflight.sh" rev ctx "$@"; }
 
 prod_admits
 preflight
@@ -361,6 +365,26 @@ printf '%s\n' 'pv-data Delete data-postgres-0 Bound' 'pv-backups Retain postgres
 preflight
 verdict "preflight com um PV em Delete sai com 1" 1 "$rc"
 verdict "preflight com um PV em Delete diz qual" 1 "$(says 'reclaimPolicy Delete: pv-data')"
+
+prod_admits
+preflight postgres-backups,data-postgres-0
+verdict "preflight com os PVCs esperados sai com 0" 0 "$rc"
+
+while IFS='|' read -r file edit reason; do
+  prod_admits
+  sed -i "$edit" "$state/$file"
+  preflight postgres-backups,data-postgres-0
+  verdict "preflight com $edit em $file recusa e diz o motivo" "1 1" "$rc $(says "$reason")"
+done <<'EOF'
+manifest-backup|s/:18@/:17@/|esperava uma única referência de imagem do Postgres
+volumes|/data-postgres-0/d|PVCs com PV no tasks-prod: [postgres-backups ]
+volumes|/data-postgres-0/s/Bound/Released/|fora de Bound: pv-data
+EOF
+
+prod_admits
+sed -i 's/@.*//' "$state/manifest" "$state/manifest-backup"
+preflight
+verdict "preflight com a imagem sem digest recusa e diz o motivo" "1 1" "$rc $(says 'não está fixada por digest')"
 
 good=$(printf 'a%.0s' {1..40})
 bad=$(printf 'b%.0s' {1..40})

@@ -130,6 +130,51 @@ run "argocd_and_cert_manager_request_memory" {
   }
 }
 
+run "only_repo_server_and_policy_controller_reach_the_internet" {
+  command = plan
+
+  assert {
+    condition = {
+      for p in values(kubernetes_network_policy_v1.platform_internet_egress) :
+      p.metadata[0].namespace => p.spec[0].pod_selector[0].match_labels
+      } == {
+      argocd        = tomap({ "app.kubernetes.io/name" = "argocd-repo-server" })
+      cosign-system = tomap({ "app.kubernetes.io/name" = "policy-controller" })
+    }
+    error_message = "Only the Argo CD repo-server and the policy-controller webhook may reach the internet; an empty or wider selector opens the whole namespace."
+  }
+
+  assert {
+    condition = alltrue([
+      for p in values(kubernetes_network_policy_v1.platform_internet_egress) :
+      [for r in p.spec[0].egress : {
+        cidrs  = [for t in r.to : t.ip_block[0].cidr]
+        except = [for t in r.to : toset(t.ip_block[0].except)]
+        ports  = [for port in r.ports : "${port.protocol}/${port.port}"]
+        }] == [{
+        cidrs  = ["0.0.0.0/0"]
+        except = [toset(["10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16"])]
+        ports  = ["TCP/443"]
+      }]
+    ])
+    error_message = "Internet egress must stay on TCP 443 and exclude the private, CGNAT and link-local ranges."
+  }
+
+  assert {
+    condition     = length(regexall("(?m)^resource ", file("${path.module}/platform-internet-egress.tf"))) == 1
+    error_message = "platform-internet-egress.tf is exempt from the Trivy check for 0.0.0.0/0 egress, so it must hold a single NetworkPolicy resource, the one asserted here."
+  }
+}
+
+run "argocd_chart_creates_no_cluster_roles" {
+  command = plan
+
+  assert {
+    condition     = yamldecode(helm_release.argocd.values[0]).createClusterRoles == false
+    error_message = "createClusterRoles must be false: with true, the default of the chart, the controller gets every verb on every resource of the cluster (ADR 0008)."
+  }
+}
+
 run "argocd_roles_never_delete_pvcs_or_touch_secrets" {
   command = plan
 

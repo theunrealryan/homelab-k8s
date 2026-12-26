@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage="uso: [SYSID=<identificador>] [ALLOW_GAP=1] pitr-restore.sh <namespace> <instante com fuso, como o now() do banco | latest> [contexto]"
+usage="uso: [SYSID=<identificador>] [ALLOW_GAP=1] [CLOCK_MARGIN_S=<segundos>] pitr-restore.sh <namespace> <instante com fuso, como o now() do banco | latest> [contexto]"
 ns="${1:?$usage}"
 instant="${2:?$usage}"
 ctx="${3:-k3d-homelab}"
@@ -16,6 +16,9 @@ if [ -n "${DUMP:-}" ] && [ -e "$DUMP" ]; then
   echo "$DUMP já existe e pode ser de outra recuperação; escolha outro nome" >&2
   exit 1
 fi
+
+margin=${CLOCK_MARGIN_S:-300}
+[[ $margin =~ ^[0-9]+$ ]] || { echo "CLOCK_MARGIN_S inválido: '$margin'. Use um número de segundos" >&2; exit 2; }
 
 allow_gap=0
 [ "${ALLOW_GAP:-}" != 1 ] || allow_gap=1
@@ -97,6 +100,8 @@ spec:
           value: "$epoch"
         - name: ALLOW_GAP
           value: "$allow_gap"
+        - name: CLOCK_MARGIN_S
+          value: "$margin"
         - name: PGHOST
           value: /tmp
         - name: PGUSER

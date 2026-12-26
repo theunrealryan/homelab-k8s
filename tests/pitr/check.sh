@@ -70,8 +70,8 @@ until [ "$(archived "$seg2")" = t ]; do
   sleep 1
 done
 
-at_t1=$(bash "$root/scripts/pitr-restore.sh" "$ns" "$t1" "$ctx")
-at_t2=$(bash "$root/scripts/pitr-restore.sh" "$ns" "$t2" "$ctx")
+at_t1=$(CLOCK_MARGIN_S=2 bash "$root/scripts/pitr-restore.sh" "$ns" "$t1" "$ctx")
+at_t2=$(CLOCK_MARGIN_S=2 bash "$root/scripts/pitr-restore.sh" "$ns" "$t2" "$ctx")
 failed_after=$(q "select failed_count from pg_stat_archiver")
 echo "tarefas no instante antes do DELETE: $at_t1 (esperado $count1); depois do DELETE: $at_t2 (esperado $count2)"
 echo "falhas do archive_command: $failed_before antes, $failed_after depois"

@@ -80,7 +80,7 @@ Passam do request o Prometheus, já na mediana, e, no p95, o `alert-sink` (22 co
 | Sem request | `redis` do Argo CD, `local-path-provisioner`, `config-reloader` do Prometheus e do Alertmanager, 6 do `svclb-traefik` | 23 | 1 |
 | Com request | `config-reloader` do Alloy (50 MiB, 10m), `wal-archiver` do dev (64 MiB, 20m) | 14 | 8 |
 
-As somas também incluem, nos instantes em que existiram, os initContainers `migrate`, os Jobs de backup, o pod `postgres-pitr` e os pods `controls-probe` que `tests/controls/run.sh` cria no namespace `default`.
+As somas também incluem, nos instantes em que existiram, os initContainers `migrate`, os Jobs de backup, o pod `postgres-pitr` e os pods `controls-probe` que `tests/controls/run.sh` cria.
 
 ## Versão atual do Argo CD, do cert-manager e do Alloy
 
