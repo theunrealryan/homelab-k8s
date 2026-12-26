@@ -16,7 +16,8 @@ Um `StatefulSet` de uma réplica por ambiente, imagem do Postgres 18.7 construí
 
 ## Alternativas
 
-- Operador (CloudNativePG, por exemplo), que traz réplicas, failover e backup: não adotado porque o `StatefulSet` de uma réplica atende o homelab. O operador passa a valer a pena quando houver necessidade de réplica, failover ou backup contínuo.
+- Operador (CloudNativePG, por exemplo), que traz réplicas, failover e backup: não adotado porque o `StatefulSet` de uma réplica atende o homelab. O operador passa a valer a pena quando o prod guardar dados que não podem perder até um dia, ou quando a volta não puder esperar alguém restaurar um dump.
+- Levar ao prod o arquivamento de WAL do dev ([ADR 0020](0020-arquivamento-de-wal-e-pitr-no-dev.md)): não cobre a perda do nó, porque o arquivo fica num volume `local-path` do mesmo pod e se perde junto.
 
 ## Consequências
 
@@ -25,6 +26,8 @@ Um `StatefulSet` de uma réplica por ambiente, imagem do Postgres 18.7 construí
 - A queda foi medida no e2e com `kubectl delete pod postgres-0` sob carga. Antes dos limites, em 22/12/2026, o `/ready` voltou a 200 em 7,2 s depois de o `postgres-0` ficar Ready e a latência chegou a 11,9 s antes do 503. Depois, em cinco rodadas, o `/ready` voltou em 1,4 a 3,5 s, a latência máxima foi de no máximo 4,1 s, nenhuma resposta foi 500 e a API não reiniciou ([Medições](../medicoes.md#falha-rápida-sem-banco)).
 - O script de initdb só roda com o volume vazio. Trocar a senha depois exige `ALTER ROLE` no banco além de atualizar o Secret.
 - Na imagem oficial, a partir do 18 o `PGDATA` inclui a versão (`/var/lib/postgresql/18/docker`). Uma imagem de major diferente inicializa um banco vazio em outro diretório; atualizar de major exige `pg_dump` e restore, ou `pg_upgrade`.
+- Se o nó do Postgres morre, o prod fica fora até ele voltar. O StatefulSet não cria outro `postgres-0` enquanto o antigo existir, e o volume só existe naquele nó. No ensaio do CI, o tráfego voltou de 11 a 34 s depois de o nó voltar, sem perder escrita confirmada ([Perda de um nó](../medicoes.md#perda-de-um-nó)).
+- Se o nó não volta, a saída é [restaurar o último dump em outro nó](../runbooks/backup.md#o-nó-não-volta). No ensaio, isso levou de 134 a 139 s a partir da queda, sem contar o tempo de alguém perceber e achar o dump, e perdeu o que foi gravado depois dele. Com um dump por dia, essa perda é aceita porque o prod só recebe tráfego de teste.
 - O PV do `local-path` vive dentro do container do nó k3d. `k3d cluster delete` apaga os dados.
 - A imagem oficial `postgres:18.7` fixada tinha 12 HIGH com correção no Debian (glibc, OpenSSL, zstd) em 15/12/2026 (14 em 20/12/2026, pela [ADR 0016](0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)), e o risco foi aceito até 15/01/2027.
 - Aceitação encerrada em 20/12/2026: a imagem passou a ser construída neste repositório, sem o `gosu` nem a chave `ssl-cert-snakeoil`, e atestada pelo CI ([ADR 0016](0016-imagem-do-postgres-construida-e-atestada-no-repositorio.md)). O Trivy não acha HIGH nem CRITICAL com correção nela.
