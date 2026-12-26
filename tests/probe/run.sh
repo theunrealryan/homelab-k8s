@@ -17,7 +17,7 @@ gone=
 cleanup() {
   if [ -n "$gone" ]; then
     echo "== o ensaio parou no meio: Ingress de volta pelo prod-sync.sh"
-    bash "$repo/scripts/prod-sync.sh" "$good" "$ctx" || echo "FALHOU: o Ingress do prod não voltou" >&2
+    bash "$repo/scripts/prod-sync.sh" "$good" "$ctx" --unmerged || echo "FALHOU: o Ingress do prod não voltou" >&2
   fi
   rm -rf "$work"
 }
@@ -88,7 +88,7 @@ lacks "$slo" || fail "um alerta de SLO reagiu à queda"
 echo "ok: o contador do router do prod não subiu com as visitas ($router_before antes, $(counter "$router") depois), e nenhum alerta de SLO disparado ou pendente"
 
 echo "== Ingress de volta pelo prod-sync.sh"
-bash "$repo/scripts/prod-sync.sh" "$good" "$ctx"
+bash "$repo/scripts/prod-sync.sh" "$good" "$ctx" --unmerged
 gone=
 wait_for 60 "/ready do prod em 200" serves || fail "o prod não voltou"
 wait_for "$clear_limit" "TasksApiProbeFailing resolvido" lacks "$firing" || fail "o alerta não resolveu"
