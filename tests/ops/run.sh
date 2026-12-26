@@ -62,6 +62,7 @@ case "$*" in
   *' ALERTS{alertstate="firing",namespace="tasks-prod",slo=~".+",severity="warning"}') reply slow ;;
   "get clusterimagepolicy postgres-provenance "*glob*) reply globs ;;
   "get clusterimagepolicy postgres-provenance "*mode*) reply mode ;;
+  "get namespace tasks-prod "*"{.metadata.labels}") reply labels ;;
   "get namespace tasks-prod "*) reply label ;;
   "get pv "*'.items[?(@.spec.claimRef.namespace=="tasks-prod")]'*) reply volumes ;;
   "get application tasks-prod "*)
@@ -326,6 +327,7 @@ prod_admits() {
   printf '%s' "$image@sha256:*" >"$state/globs"
   printf 'enforce' >"$state/mode"
   printf 'true' >"$state/label"
+  printf '{"policy.sigstore.dev/include":"true"}' >"$state/labels"
   printf '%s\n' 'pv-data Retain data-postgres-0 Bound' 'pv-backups Retain postgres-backups Bound' >"$state/volumes"
   echo "attestation verify oci://$image@$digest --repo example/homelab --signer-workflow example/homelab/.github/workflows/ci.yml --source-ref refs/heads/main --predicate-type https://slsa.dev/provenance/v1" >"$state/attested"
 }
@@ -353,6 +355,11 @@ prod_admits
 preflight
 verdict "preflight com o namespace sem o label sai com 1" 1 "$rc"
 verdict "preflight com o namespace sem o label diz o motivo" 1 "$(says 'sem o label policy.sigstore.dev/include=true')"
+
+prod_admits
+printf '{"policy.sigstore.dev/include":"true","webhooks.knative.dev/exclude":""}' >"$state/labels"
+preflight
+verdict "preflight com o label que desliga o webhook recusa e diz o motivo" "1 1" "$rc $(says 'tem o label webhooks.knative.dev/exclude')"
 
 prod_admits
 rm "$state/attested"
