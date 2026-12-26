@@ -75,6 +75,8 @@ A instalação e a remoção no Chrome do Linux estão em [TLS](docs/entrega.md#
 ## Limites conhecidos
 
 - Os três nós do k3d são containers no mesmo host e no mesmo disco. Uma falha do notebook derruba tudo ([Escopo e limites](docs/arquitetura.md#escopo-e-limites)). Em 23/12/2026 ele foi desligado e o prod ficou 20 h 36 min fora: o [postmortem](docs/postmortems/2026-12-24-boot.md) conta a volta e o que ela quebrou.
+- Quando morre um nó só, o efeito depende do que ele tinha. No CI, o prod ficou de 80 a 107 s fora sem o nó do Traefik. Sem o nó do Postgres, ele só volta com o nó ou com alguém restaurando o último dump em outro ([Perda de um nó](docs/medicoes.md#perda-de-um-nó)).
+- O cluster no ar roda o K3s 1.35.5, e o repositório já fixa a 1.35.12, que corrige duas falhas do Kubernetes. A troca exige recriar o cluster ([Versão do K3s](docs/bootstrap.md#versão-do-k3s)).
 - O `local-path` não impõe o tamanho do PVC: o kubelet reporta cerca de 1 TB, então o `KubePersistentVolumeFillingUp` não dispara pelo crescimento do volume ([Escopo e limites](docs/arquitetura.md#escopo-e-limites)).
 - Os alertas caem num receiver que grava em log. Ninguém recebe mensagem ([Roteamento de alertas](docs/observabilidade.md#roteamento-de-alertas)).
 - A cópia cifrada do backup vai para uma pasta sincronizada pelo próprio notebook, e a chave do age só existe nele. Se o notebook se perder, a infraestrutura volta e as tarefas não ([Se o notebook se perder](docs/backup-dr.md#se-o-notebook-se-perder)).
