@@ -37,6 +37,8 @@ Helm instala os componentes de terceiros e os charts locais, e Kustomize cuida d
 
 O job `from-scratch` do workflow `bootstrap` sobe tudo num runner vazio quando a mudança toca o cluster, o Terraform, os manifests, os scripts ou os testes deles ([runs na `main`](https://github.com/theunrealryan/homelab-k8s/actions/workflows/bootstrap.yml?query=branch%3Amain); os de poucos segundos são de mudanças fora desses caminhos). Há também um cron semanal, ainda sem execução registrada. O `from-scratch` ainda não é check obrigatório: as regras da `main` exigem `app`, `manifests`, `terraform` e `e2e`. Detalhes em [Entrega](docs/entrega.md).
 
+Quando o PR muda o Terraform, o workflow `upgrade` ensaia a troca: sobe a plataforma da `main`, aplica a do PR por cima e mede quantos segundos o prod fica sem responder ([Atualização no lugar](docs/seguranca.md#atualização-no-lugar)).
+
 O CI também testa o contrato da API com fuzz (Schemathesis contra o `openapi.yaml`), faz o upgrade da imagem promovida e derruba o Postgres sob carga a cada PR, e confere no `from-scratch` a recuperação do banco do dev a um ponto no tempo, com WAL arquivado. Os jobs estão em [Segurança e CI](docs/seguranca.md#ci).
 
 ## O que quebrou e o que aprendi

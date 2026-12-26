@@ -197,6 +197,8 @@ jobs:
         run: bash tests/k3s-patch/run.sh
       - name: The job summary of a test keeps its exit code, shows the failing line and lists the steps that never ran
         run: bash tests/evidence/run.sh
+      - name: The platform upgrade refuses a plan that deletes or replaces a resource and prints only actions and addresses
+        run: bash tests/upgrade/plan-cases.sh
       - name: Render and validate overlays
         run: |
           set -o pipefail
