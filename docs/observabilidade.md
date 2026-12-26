@@ -100,7 +100,7 @@ Os outros alertas da API, os de plataforma, de backup e da sonda têm casos nos 
 
 #### No cluster
 
-Em 14/12/2026 a API do prod foi escalada a zero duas vezes, a 20 req/s. Na segunda, o alerta rápido chegou ao receiver em 4 min 24 s, porque a primeira queda ainda estava na janela de 6 h. Numa primeira queda com essa janela limpa vale o caso do promtool, 7 min do primeiro erro ao `firing`, mais a coleta e o `group_wait` de 30 s até o receiver. Nos dois casos, o alerta da causa (`TasksApiNoReplicasAvailable`, `for: 2m`) chega antes do de SLO. A linha do tempo e a rodada de 300 req/s do mesmo dia estão em [Alertas de SLO no cluster](medicoes.md#alertas-de-slo-no-cluster).
+Em 14/12/2026 a API do prod foi escalada a zero duas vezes, a 20 req/s. Na segunda, o alerta rápido chegou ao receiver em 4 min 24 s, porque a primeira queda ainda estava na janela de 6 h. Numa primeira queda com essa janela limpa vale o caso do promtool, 7 min do primeiro erro ao `firing`, mais a coleta e o `group_wait` de 30 s até o receiver. Nos dois casos, o alerta da causa (`TasksApiNoReplicasAvailable`, `for: 2m`) chega antes do de SLO. A linha do tempo está em [Alertas de SLO no cluster](medicoes.md#alertas-de-slo-no-cluster).
 
 ### Sonda do prod
 
@@ -133,7 +133,7 @@ As exceções ficam em `EXEMPTIONS`, em `tests/signals/check.py`, cada uma com o
 - Oito de evento, em que a série só nasce quando algo acontece: um 5xx, um Job que falhou, um container preso, uma Application fora de sync, a cópia do backup para fora do cluster, que o runner não faz. Se a série aparece durante o bootstrap, o teste só registra `com série` no log.
 - Uma estrutural, a dos painéis do HPA no `tasks-dev`: só o overlay do prod tem HPA, então os dois ficam vazios no dev. Se o seletor passa a achar série, o teste falha, para a lista não envelhecer.
 
-As execuções, inclusive uma com três quebras de propósito, estão em [Medições](medicoes.md#teste-dos-seletores).
+Com três quebras de propósito num branch descartável (um valor de `service`, um nome de label e um nome de métrica errados), o teste falhou e apontou cada uma, com arquivo e seletor ([run 50941028327](https://github.com/theunrealryan/homelab-k8s/actions/runs/50941028327), 22/12/2026).
 
 ### Logs do Alloy ao Loki
 

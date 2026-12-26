@@ -56,7 +56,7 @@ Medido em 20/12/2026 no host descrito no Contexto, na mesma hora, com o cluster 
 
 As versões são K3s v1.35.5 no k3d e kubeadm v1.35.12 nas VMs, e as colunas não têm a mesma carga: o k3d roda monitoring, Argo CD, cert-manager, policy-controller, dev e prod, e o kubeadm roda só o overlay dev com Calico, local-path e Traefik. O kubeadm paga o custo de duas VMs completas, com kernel e sistema operacional, para uma carga bem menor. A tabela não compara CPU, latência das requisições nem estabilidade ao longo do tempo.
 
-Em 5 ciclos completos com 1 vCPU, o `up.sh` levou de 466 a 551 s, com 321 a 372 s até os nós Ready. O VirtualBox sobre a WHP é lento e instável o bastante para o `up.sh` precisar de retry de boot: ele reinicia uma VM cujo serial para de crescer por 45 s, ou que falha ao iniciar, até 6 vezes.
+Em 5 ciclos completos com 1 vCPU, o `up.sh` levou de 466 a 551 s, com 321 a 372 s até os nós Ready. Um sexto, em 21/12/2026, já com o papel `tasks_app` da [ADR 0018](0018-api-com-papel-so-dml.md), levou 627 s. O VirtualBox sobre a WHP é lento e instável o bastante para o `up.sh` precisar de retry de boot: ele reinicia uma VM cujo serial para de crescer por 45 s, ou que falha ao iniciar, até 6 vezes.
 
 O smoke passou e o teste de NetworkPolicy deu o resultado esperado em todos os ciclos: um pod em `default` não alcança `postgres-0:5432`, e um pod em `tasks-dev` com o label `app.kubernetes.io/name=tasks-api` alcança.
 
@@ -76,20 +76,6 @@ Exceções ao pin por digest que sobram:
 - Os pins do `up.sh` não têm comentário `# renovate:` e o `renovate.json` não lê `cluster/kubeadm/`. São o retrato de 20/12/2026 e mudam à mão. O pin do prometheus-operator tem um segundo dono, o `ci.yml`, que o Renovate atualiza; o job `manifests` falha se o `up.sh` e o `ci.yml` divergirem, e a nota do PR do Renovate lembra de mudar o `up.sh`. O mesmo job confere que o digest do busybox do `up.sh` é o do `netpol-check.sh`.
 
 As variáveis que trocam esses valores estão em [Cluster kubeadm em VMs](../kubeadm.md).
-
-### Medição de 21/12/2026 com o papel `tasks_app`
-
-Um ciclo completo (`up.sh`, validações e `down.sh`) rodou em 21/12/2026 no mesmo host, com o `up.sh` que já criava o Secret `postgres-api` e chamava o `scripts/app-role.sh`. O `up.sh` terminou com saída 0 em 627 s, com os nós Ready em 375 s e o smoke OK em 615 s. O total ficou 76 s acima do maior dos 5 ciclos anteriores (551 s), e a etapa do overlay dev passou de 66 para 142 s. A RAM livre do host foi de 7,97 GiB antes do `up.sh` para 5,63 GiB com as duas VMs ligadas e 4,18 GiB ao fim do ciclo, com o k3d rodando. O `app-role.sh` terminou na primeira chamada.
-
-Validações no fim do `up.sh`:
-
-- Os 15 pods de todos os namespaces estavam `1/1 Running` com 0 reinícios.
-- O `smoke.sh` e o `netpol-check.sh` deram o resultado esperado.
-- O `pg_stat_activity` do banco `tasks` mostrou 2 conexões de `tasks_app` e nenhuma de `tasks`.
-- Com `SET ROLE tasks_app`, `CREATE TABLE x()` falhou com `permission denied for schema public` e `DROP TABLE tasks` com `must be owner of table tasks`. Numa transação desfeita, `INSERT`, `UPDATE` e `DELETE` em `tasks` retornaram `INSERT 0 1`, `UPDATE 1` e `DELETE 1`.
-- `has_table_privilege` para `tasks_app`: `DELETE` em `tasks` `t`, `TRUNCATE` em `tasks` `f`, `INSERT` em `schema_migrations` `f`. O papel não é superuser. O container `api` do Deployment tem `PGUSER=tasks_app`.
-
-O `down.sh` removeu as duas VMs, mas as pastas delas sobraram com um log em uso pelo VBoxSVC (`Device or resource busy`) e foram apagadas à mão.
 
 ## Gatilho de revisão
 
