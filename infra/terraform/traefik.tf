@@ -1,5 +1,5 @@
 locals {
-  traefik_routed_namespaces = ["tasks-dev", kubernetes_namespace_v1.monitoring.metadata[0].name]
+  traefik_routed_namespaces = ["tasks-dev", "tasks-prod", kubernetes_namespace_v1.monitoring.metadata[0].name]
 
   traefik_k3s_tolerations = [
     { key = "CriticalAddonsOnly", operator = "Exists" },
