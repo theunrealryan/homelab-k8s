@@ -11,6 +11,12 @@ node_of() {
   echo "$node"
 }
 
+avoids=$(kubectl get cronjob postgres-backup -n tasks-prod --context "$ctx" -o jsonpath='{.spec.jobTemplate.spec.template.spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution[*].podAffinityTerm.labelSelector.matchLabels.app\.kubernetes\.io/name}')
+if [ "$avoids" != postgres ]; then
+  echo "FALHOU: o CronJob de backup do prod não evita o nó do Postgres; volumes em nós diferentes seriam sorte" >&2
+  exit 1
+fi
+
 data=$(node_of data-postgres-0)
 dumps=$(node_of postgres-backups)
 echo "tasks-prod: banco em $data, dumps em $dumps"

@@ -44,7 +44,7 @@ jobs:
             push) files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename') || files= ;;
             *) files= ;;
           esac
-          if [ -z "$files" ] || printf '%s\n' "$files" | grep -qE '^(\.github/workflows/bootstrap\.yml|scripts/|tests/controls/|tests/evidence/|tests/signals/|tests/rotation/|tests/pitr/|tests/reboot/|tests/rollback/|cluster/k3d\.yaml|infra/terraform/|k8s/)'; then
+          if [ -z "$files" ] || printf '%s\n' "$files" | grep -qE '^(\.github/workflows/bootstrap\.yml|scripts/|tests/controls/|tests/evidence/|tests/signals/|tests/rotation/|tests/pitr/|tests/reboot/|tests/rollback/|tests/backup/placement\.sh|cluster/k3d\.yaml|infra/terraform/|k8s/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
