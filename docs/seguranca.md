@@ -189,7 +189,7 @@ Os binários baixados no CI (k3d, k6, kubeconform, age e o tester do policy-cont
 - O tester da política roda sem cluster e lê o GHCR sem credencial: com o pacote privado, o `admission-policy` falha. A imagem sem atestado é negada por não ter bundle, qualquer que seja a identidade exigida; quem testa a identidade é a troca da branch e a comparação do `issuer` e do `subject` com os deste repositório.
 - Num PR, o `from-scratch` testa o commit da branch, sem a `main` por baixo. O run do push testa o resultado do merge, que é o commit que o prod sincroniza.
 - O `manifests` reprova se o `enable-oci11` do policy-controller for ligado: com ele, a v0.15.1 aceita como atestado um arquivo sem assinatura.
-- Num PR, mudança em `infra/terraform/charts/image-policies` sem subir a `version` do `Chart.yaml` reprova, porque o provider do Helm não aplicaria.
+- Num PR, mudança num chart local (`infra/terraform/charts/`) sem subir a `version` do `Chart.yaml` dele reprova, porque o provider do Helm não aplicaria.
 - O digest do Postgres muda à mão nos três arquivos que o usam, depois de publicado e atestado; o Dependabot só atualiza a base do Dockerfile. O PR que atualiza a base Python nasce vermelho até o `infra/terraform/variables.tf` receber o mesmo digest.
 
 ### Subida do zero
