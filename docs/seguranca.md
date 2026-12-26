@@ -175,7 +175,7 @@ Cinco workflows rodam à parte:
 | --- | --- | --- |
 | `bootstrap` | O ambiente inteiro sobe do zero e os controles valem nele ([Subida do zero](#subida-do-zero)) | PR e push na `main` que mudam um caminho do filtro, sob demanda e segunda-feira às 09h17 UTC |
 | `recreate` | Um cluster com dados é apagado e recriado na versão nova do K3s, e as linhas do dev e do prod voltam iguais ([ensaio](runbooks/recriar-cluster.md#ensaio)) | PR que muda o K3s, o Postgres da base ou um script do caminho, sob demanda e no dia 1 de cada mês às 09h37 UTC |
-| `drills` | Um nó morre de cada vez sob carga, e o ensaio mede o que cai e o que volta ([medições](medicoes.md#perda-de-um-nó)) | PR que muda `tests/node-loss/`, sob demanda e no dia 1 de cada mês às 09h57 UTC |
+| `drills` | Um nó morre de cada vez sob carga, e o ensaio mede o que cai e o que volta ([medições](medicoes.md#perda-de-um-nó)) | PR que muda `tests/node-loss/` ou o próprio `drills.yml`, sob demanda e no dia 1 de cada mês às 09h57 UTC |
 | `kubeadm-drill` | O cluster kubeadm sobe em duas VMs, passa da 1.35 para a 1.36 sob sondas e volta de um snapshot depois de perder o etcd ([ensaio](runbooks/kubeadm.md#ensaio)) | PR que muda `cluster/kubeadm/` ou o próprio ensaio, e sob demanda |
 | `rescan` | Vulnerabilidades novas nas imagens do overlay do prod e na do alert sink, e patch do K3s ([Job rescan](#job-rescan)) | Segunda-feira às 10h23 UTC, sob demanda e PR que muda o próprio workflow ou o `k3s-patch.sh` |
 

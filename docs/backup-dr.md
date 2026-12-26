@@ -203,7 +203,7 @@ As senhas de `tasks` e `postgres` ficam no Secret `postgres` do namespace, por c
 
 Para trocar as senhas de um ambiente:
 
-1. Subir o número do ambiente em `postgres_password_revisions` (`infra/terraform/variables.tf`), abrir PR e, depois do merge, rodar `terraform apply`.
+1. Subir o número do ambiente em `postgres_password_revisions` (`infra/terraform/variables.tf`), abrir PR e, depois do merge, rodar `terraform apply`. Anotar a `resourceVersion` do Secret `postgres` antes do `apply` e conferir que mudou, porque um `apply` que falha no meio pode deixar a senha antiga sem avisar ([Troca de senha](runbooks/platform.md#troca-de-senha)).
 2. Aplicar as senhas novas nos papéis. O valor sai do Secret e entra no `psql` por stdin, sem aparecer na tela. O `SET log_min_error_statement` evita que um `ALTER ROLE` com erro grave a senha no log do Postgres. A API conecta como `tasks_app` e não precisa reiniciar. Só o initContainer `migrate` usa a senha de `tasks`: um pod criado entre o `terraform apply` e o `ALTER ROLE` falha no `migrate` e tenta de novo até o `ALTER ROLE` rodar.
 
 ```bash
@@ -215,6 +215,8 @@ ns=tasks-dev
 ```
 
 3. Rodar o `smoke.sh` do ambiente.
+
+A senha do papel de backup fica no Secret `postgres-backup`. Para trocá-la, o mesmo passo 1 com `postgres_backup_password_revisions`, depois `bash scripts/backup-role.sh <NS>`.
 
 O `pg_hba.conf` da imagem aceita conexões locais e por `127.0.0.1` sem senha. Para conferir a senha do Secret, conecte pelo IP do pod:
 

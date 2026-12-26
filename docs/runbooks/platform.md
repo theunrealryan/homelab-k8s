@@ -197,3 +197,39 @@ Se o `up` do `alloy` não aparece, confira o ServiceMonitor `alloy` e a NetworkP
 ```bash
 kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'sum(increase(loki_write_dropped_entries_total{job="alloy"}[1h]))'
 ```
+
+## Terraform apply que falhou no meio
+
+Sem alerta. Dois casos em que repetir o `apply` não basta.
+
+### Troca de senha
+
+Se a API do cluster cai enquanto o Terraform grava um Secret, o provider registra a revisão nova no state mesmo com o erro. O valor é *write-only*, então o Terraform não vê que o Secret ficou com a senha antiga: o `apply` seguinte diz `No changes`. Os scripts que levam a senha ao banco e as conferências também passam, porque Secret e banco têm a mesma senha antiga. Se ela vazou, continua valendo.
+
+Antes do `apply`, anote a versão do Secret que vai mudar. Depois, ela tem de ser outra:
+
+```bash
+kubectl get secret <SECRET> -n <NS> --context k3d-homelab -o jsonpath='{.metadata.resourceVersion}{"\n"}'
+```
+
+Se o `apply` deu erro ou a versão é a mesma, suba o default da revisão em `infra/terraform/variables.tf` mais uma vez (de 2 para 3), em outro PR, e aplique. Repetir com a mesma revisão não troca nada. Não use `-var`: o `apply` seguinte volta ao default e troca a senha de novo.
+
+A senha do Argo CD está em dois Secrets do namespace `argocd`: o texto em `argocd-admin` e o hash em `argocd-secret`. Confira os dois. Se só o primeiro mudou, a senha que o Terraform mostra não entra na UI, e a saída é a mesma. Depois da troca, reinicie o servidor, porque o provider regrava o `argocd-secret` inteiro, sem o certificado que o servidor guardava nele, e refaça o port-forward:
+
+```bash
+kubectl rollout restart deploy/argocd-server -n argocd --context k3d-homelab
+kubectl rollout status deploy/argocd-server -n argocd --context k3d-homelab --timeout=180s
+```
+
+Reproduzido em 26/12/2026 contra uma API simulada, com o provider kubernetes 3.6.0: erro 500 nos três Secrets do Postgres e no `argocd-secret`, e conexão derrubada no `postgres-api`. A revisão seguinte gravou a senha no `postgres-api`, o Secret em que esse passo foi testado.
+
+### Upgrade de chart
+
+Se o Terraform morre no meio de um upgrade (terminal fechado, reinício do Windows), o release fica em `pending-upgrade`, e todo `apply` falha com `another operation (install/upgrade/rollback) is in progress`. Volte para a última revisão `deployed` e aplique de novo:
+
+```bash
+helm history <RELEASE> -n <NS> --kube-context k3d-homelab
+helm rollback <RELEASE> <REVISÃO> -n <NS> --kube-context k3d-homelab
+```
+
+Reproduzido em 26/12/2026 com um chart mínimo e o provider helm 3.3.0.
