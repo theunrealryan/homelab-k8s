@@ -194,6 +194,15 @@ kube-state-metrics:
   metricLabelsAllowlist:
     - namespaces=[pod-security.kubernetes.io/enforce,policy.sigstore.dev/include]
 
+customRules:
+  NodeClockNotSynchronising:
+    for: 1h
+
+defaultRules:
+  additionalRuleAnnotations:
+    NodeClockNotSynchronising:
+      runbook_url: https://github.com/theunrealryan/homelab-k8s/blob/main/docs/runbooks/platform.md#nodeclocknotsynchronising
+
 additionalPrometheusRulesMap:
   homelab:
     groups:
