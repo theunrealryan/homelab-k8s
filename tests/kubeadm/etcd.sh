@@ -93,7 +93,8 @@ kc create configmap drill-c --from-literal=quando=restaurado
 rv_after=$(kc get configmap drill-c -o jsonpath='{.metadata.resourceVersion}')
 [ "$((rv_after - rv_before))" -gt 900000000 ] || die "o salto de revisão não foi aplicado: $rv_before para $rv_after"
 echo "ok: a revisão saltou: $rv_before antes da perda, $rv_after depois do restore"
-for pid in $web_pid; do on_w "ps -o args= -p $pid" | grep -q "$web" || die "o restore reiniciou o processo $pid, que já estava no snapshot"; done
+web_now=$(pids "$web")
+for pid in $web_pid; do grep -qx "$pid" <<<"$web_now" || die "o restore reiniciou o processo $pid, que já estava no snapshot"; done
 echo "ok: a aplicação que estava no snapshot não reiniciou, PID $(xargs <<<"$web_pid")"
 bash "$root/scripts/smoke.sh" "http://$w_ip:30080" tasks.dev.localhost
 bash "$here/netpol-check.sh" "$kubeconfig"
