@@ -46,7 +46,7 @@ variable "chart_versions" {
   })
   default = {
     # renovate: datasource=helm depName=kube-prometheus-stack registryUrl=https://prometheus-community.github.io/helm-charts
-    kube_prometheus_stack = "94.5.0"
+    kube_prometheus_stack = "96.9.5"
     # renovate: datasource=helm depName=loki registryUrl=https://grafana-community.github.io/helm-charts
     loki = "21.6.6"
     # renovate: datasource=helm depName=alloy registryUrl=https://grafana.github.io/helm-charts
