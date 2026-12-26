@@ -119,7 +119,7 @@ variable "alert_sink_image" {
 }
 
 variable "blackbox_exporter_image" {
-  description = "Image of the exporter that probes GET /ready of tasks-prod through Traefik, pinned by digest."
+  description = "Image of the exporter that probes HEAD /ready of tasks-prod through Traefik, pinned by digest."
   type        = string
   # renovate: datasource=docker depName=quay.io/prometheus/blackbox-exporter
   default = "quay.io/prometheus/blackbox-exporter:v0.30.0-distroless@sha256:8287110e9692cd6feeefe6f56b0a4bfd7f0d60177c5c799d0f4196e5dd4dc58d"

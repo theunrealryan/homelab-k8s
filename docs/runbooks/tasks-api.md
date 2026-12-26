@@ -149,7 +149,7 @@ Se os pods estão em `CreateContainerError` depois de reiniciar o host, rode `ba
 
 ## TasksApiProbeFailing
 
-Há 2 min o blackbox exporter não recebe 200 do `GET /ready` do `tasks-prod`. Ele entra pelo Service do Traefik, com o host `tasks.localhost` e a CA do projeto verificada. É `critical`: ou o prod parou de responder a qualquer cliente, ou a própria sonda parou. O alerta de SLO não substitui este, porque uma requisição que não chega ao router do prod não conta como erro ([Sonda do prod](../observabilidade.md#sonda-do-prod)).
+Pelo menos 4 das últimas 10 sondas do blackbox exporter, uma a cada 30 s, não receberam 200 do `HEAD /ready` do `tasks-prod`. Ele entra pelo Service do Traefik, com o host `tasks.localhost` e a CA do projeto verificada. É `critical`: ou o prod parou de responder, de vez ou de forma intermitente, ou a própria sonda parou. O alerta de SLO não substitui este, porque uma requisição que não chega ao router do prod não conta como erro ([Sonda do prod](../observabilidade.md#sonda-do-prod)).
 
 ```bash
 curl -sk -o /dev/null -w '%{http_code}\n' -H 'Host: tasks.localhost' https://127.0.0.1:8443/ready
@@ -158,7 +158,7 @@ kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prom
 
 | `curl` | Sonda | O que olhar |
 | --- | --- | --- |
-| 503 | `probe_http_status_code` 503 | A API ou o Postgres: [TasksApiAvailabilityBudgetBurnFast](#tasksapiavailabilitybudgetburnfast), que dispara uns 5 min depois deste |
+| 503 | `probe_http_status_code` 503 | A API ou o Postgres: veja [TasksApiAvailabilityBudgetBurnFast](#tasksapiavailabilitybudgetburnfast), que só dispara com visitas |
 | 404 | `probe_http_status_code` 0: sem o Ingress, o Traefik serve o certificado padrão dele e a verificação falha | O Ingress sumiu. `kubectl get ingress,middleware -n tasks-prod --context k3d-homelab` mostra o que falta, e `bash scripts/prod-sync.sh <SHA no ar>` devolve |
 | 404 | `probe_http_status_code` 404 | O Ingress cita um Middleware que não existe, ou a API não tem o `/ready`. Mesmo comando |
 | 000 | `probe_http_status_code` 0 | O Traefik: [TraefikMetricsDown](#traefikmetricsdown) |
@@ -172,7 +172,9 @@ kubectl port-forward deploy/blackbox-exporter -n monitoring --context k3d-homela
 curl -s 'http://127.0.0.1:9115/probe?module=prod_ready&target=https://traefik.kube-system.svc/ready&debug=true'
 ```
 
-O alerta resolve na primeira sonda com 200.
+Se o `curl` e a sonda dão 200 agora, a falha é intermitente ou acabou de passar. `probe_success{job="monitoring/prod-probe"}[10m]` na mesma consulta mostra cada sonda.
+
+O alerta resolve quando 7 das últimas 10 sondas dão 200, até uns 4 min depois da volta. Enquanto isso, o `slo-gate.sh` recusa promoção sem `SLO_GATE_REASON`.
 
 ## TasksApiTargetDown
 

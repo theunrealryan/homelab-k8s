@@ -203,7 +203,7 @@ Os dois passavam do próprio request na medição. O valor novo segue a mesma re
 | monitoring / prometheus | 512Mi | 753 | 816 | 768Mi | 1536Mi |
 | monitoring / alert-sink | 16Mi | 22 | 22 | 32Mi | 64Mi |
 
-O total declarado passa de 3.310 para 3.582 MiB. A [sonda do prod](observabilidade.md#sonda-do-prod), que veio depois desta janela, soma 32 MiB e 5m: 3.614 MiB e 1.290m. O modelo de custo abaixo não a inclui, e com ela o número de nós é o mesmo nos três cenários. O volume do Prometheus é `local-path` e prende o pod ao nó onde foi criado; esse nó tem 15.994 MiB alocáveis, e a soma dos três nós cabe em um só.
+O total declarado passa de 3.310 para 3.582 MiB. O volume do Prometheus é `local-path` e prende o pod ao nó onde foi criado; esse nó tem 15.994 MiB alocáveis, e a soma dos três nós cabe em um só.
 
 ## Modelo de custo
 

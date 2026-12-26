@@ -127,7 +127,7 @@ flowchart TB
   prom -->|"scrape :9100"| svcapi
   prom -->|"PodMonitor :metrics"| traefik
   prom -->|"PodMonitor /probe a cada 30 s"| probe
-  probe -->|"GET /ready, Host: tasks.localhost"| traefik
+  probe -->|"HEAD /ready, Host: tasks.localhost"| traefik
   prom --> prompvc
   alloy -->|"lê logs dos pods"| kapi
   alloy -->|"push"| loki --> lokipvc

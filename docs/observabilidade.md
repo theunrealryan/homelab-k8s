@@ -11,7 +11,7 @@
 | Métricas da API | `prometheus-flask-exporter` na porta 9100, agrupadas por rota (`url_rule`) para não criar uma série por id |
 | Métricas do Ingress | Traefik, por `PodMonitor` |
 | Métricas da plataforma | Loki, Alloy e policy-controller (2 pods), por `ServiceMonitor` dos charts. A queda de qualquer um deles dispara o `TargetDown` do chart, que olha cada `job` e `namespace`: mais de 10% dos targets fora por 10 min. A NetworkPolicy deixa o Prometheus entrar no Alloy (12345) e no policy-controller (9090); o Loki já aceitava |
-| Sonda do prod | blackbox exporter, `GET /ready` do `tasks-prod` pelo Traefik a cada 30 s ([Sonda do prod](#sonda-do-prod)) |
+| Sonda do prod | blackbox exporter, `HEAD /ready` do `tasks-prod` pelo Traefik a cada 30 s ([Sonda do prod](#sonda-do-prod)) |
 | Alertas | 162 regras de alerta com o chart 96.9.5: 138 padrão do kube-prometheus-stack, como `KubePodCrashLooping` e `KubePersistentVolumeFillingUp`, com `runbook_url` para os runbooks do prometheus-operator; e 24 deste projeto, em `additionalPrometheusRulesMap`: a queima do orçamento de erro dos SLOs do prod ([SLOs](#slos)), `TasksApiNoReplicasAvailable`, `TasksApiProbeFailing` ([Sonda do prod](#sonda-do-prod)), `TasksApiTargetDown`, `TraefikMetricsDown`, `PodStuckCreateContainerError`, `AlloyNotDeliveringLogs` ([Logs](#logs-do-alloy-ao-loki)), `NamespaceAdmissionLabelMissing` ([Quebra de vidro](entrega.md#quebra-de-vidro)), `CertificateExpiringSoon` e `CertManagerMetricsAbsent` ([TLS](entrega.md#tls)), os três do Argo CD ([Argo CD](entrega.md#argo-cd)), os cinco de backup ([Backup agendado](backup-dr.md#backup-agendado) e [Cópia fora do cluster](backup-dr.md#cópia-fora-do-cluster)) e três sobre o que os outros precisam para disparar ou valer: `PolicyControllerWebhookDown` ([runbook](runbooks/platform.md#policycontrollerwebhookdown)), `critical` porque sem o webhook o status do prod congela e o `TasksApiNoReplicasAvailable` fica cego; `KubeStateMetricsDown` ([runbook](runbooks/platform.md#kubestatemetricsdown)), `critical` porque sem o kube-state-metrics esses dois e os alertas de backup ficam mudos; e `PolicyControllerWebhookMissing` ([runbook](runbooks/platform.md#policycontrollerwebhookmissing)), para o webhook que saiu da API do Kubernetes: aí o prod aceita imagem sem verificar, o contrário do que acontece com o webhook fora. Todos aparecem em Alerting no Grafana e no Prometheus e passam pelo Alertmanager ([Roteamento de alertas](#roteamento-de-alertas)). Cada alerta do projeto leva a anotação `runbook_url`, que aponta para a seção dele em [`docs/runbooks`](runbooks) |
 | Logs | Alloy lê os logs de todos os pods pela API do Kubernetes e envia ao Loki com os labels `namespace`, `pod`, `container` e `app`. [Entrega ao Loki](#logs-do-alloy-ao-loki) |
 | Recursos | Grafana, os dois sidecars dele, prometheus-operator, kube-state-metrics e Alloy têm `requests` e limite de memória, sem limite de CPU ([ADR 0004](adr/0004-hpa-por-cpu-sem-limite-de-cpu.md)). [Valores](#recursos-dos-pods) |
@@ -37,7 +37,7 @@ Os dois SLOs valem para o `tasks-prod` e são medidos no Traefik, que registra c
 | Disponibilidade | Respostas fora de 5xx, 499 e 429 sobre o total (`traefik_router_requests_total`) | 99,5% | 0,5% das requisições |
 | Latência | Requisições fora de 5xx, 499 e 429 respondidas em até 300 ms (bucket `le="0.3"` de `traefik_router_request_duration_seconds`) | 99% | 1% das requisições fora de 5xx, 499 e 429 |
 
-As regras olham só o service da API (`tasks-<namespace>-tasks-api-http@kubernetes`). O router que redireciona HTTP para HTTPS tem outro label `service`, e no dev a série dele tem 302 e 307; se entrasse na conta, cada redirecionamento contaria como resposta boa. O 499 entrou como erro depois da rodada 3 de [HPA sob carga](medicoes.md#hpa-sob-carga): o k6 registrou 41 timeouts, o Traefik registrou 499 e nenhum 5xx, e a razão de erro ficou em 0. Duas coisas continuam fora da medição. Uma conexão que cai antes de chegar ao Traefik, como os 29 EOF da mesma rodada, não aparece em métrica nenhuma dele. E o Traefik tem uma réplica: se ele cai, o prod para e os SLOs ficam sem dado, então quem avisa é o `TraefikMetricsDown`, que é `critical`, e antes dele a [sonda](#sonda-do-prod). A sonda também é quase todo o tráfego do prod, e o efeito dela nas razões e nos mínimos está na [ADR 0013](adr/0013-politica-de-orcamento-de-erro.md).
+As regras olham só o service da API (`tasks-<namespace>-tasks-api-http@kubernetes`). O router que redireciona HTTP para HTTPS tem outro label `service`, e no dev a série dele tem 302 e 307; se entrasse na conta, cada redirecionamento contaria como resposta boa. O 499 entrou como erro depois da rodada 3 de [HPA sob carga](medicoes.md#hpa-sob-carga): o k6 registrou 41 timeouts, o Traefik registrou 499 e nenhum 5xx, e a razão de erro ficou em 0. Duas coisas continuam fora da medição. Uma conexão que cai antes de chegar ao Traefik, como os 29 EOF da mesma rodada, não aparece em métrica nenhuma dele. E o Traefik tem uma réplica: se ele cai, o prod para e os SLOs ficam sem dado, então quem avisa é o `TraefikMetricsDown`, que é `critical`, e antes dele a [sonda](#sonda-do-prod). A sonda usa HEAD, e as regras de SLO excluem `method="HEAD"`: ela não conta como visita ([ADR 0013](adr/0013-politica-de-orcamento-de-erro.md)).
 
 De onde vêm as metas e o que acontece quando um alerta de queima dispara está na [ADR 0013](adr/0013-politica-de-orcamento-de-erro.md).
 
@@ -79,34 +79,17 @@ Medido em 14/12/2026:
 
 ### Sonda do prod
 
-O prod quase não tem visita, e os SLOs só medem o que chega ao router dele no Traefik. Uma queda sem ninguém olhando não gera erro. O blackbox exporter (`infra/terraform/probe.tf`) faz um `GET /ready` a cada 30 s pelo caminho do cliente: Service do Traefik, host `tasks.localhost`, HTTPS com a CA do projeto verificada. O `/ready` consulta o Postgres, então um 200 passa pelo Ingress, pela API e pelo banco. Fica de fora o load balancer do k3d, entre a 8443 do host e o Traefik.
+O prod quase não tem visita, e os SLOs só medem o que chega ao router dele no Traefik. Uma queda sem ninguém olhando não gera erro. O blackbox exporter (`infra/terraform/probe.tf`) faz um `HEAD /ready` a cada 30 s pelo caminho do cliente: Service do Traefik, host `tasks.localhost`, HTTPS com a CA do projeto verificada. O `/ready` consulta o Postgres, então um 200 passa pelo Ingress, pela API e pelo banco. Fica de fora o load balancer do k3d, entre a 8443 do host e o Traefik.
 
-O `TasksApiProbeFailing` ([runbook](runbooks/tasks-api.md#tasksapiprobefailing)) é `critical` e dispara com 2 min sem nenhuma sonda em 200. A expressão é `absent(probe_success{...} == 1)`, então ele também dispara quando a série some: com o exporter parado, o silêncio não passa por prod no ar. São precisas cinco sondas seguidas sem 200. Uma queda de menos de 2 min não chega a cinco; a partir de 2 min e meio, sempre chega.
+O HEAD separa a sonda das visitas. O Traefik grava o método no label `method`, e as regras de SLO excluem `method="HEAD"`; um cliente que use HEAD também fica fora da conta. O `/ready` responde o mesmo status a GET e a HEAD, medido com 200 e 503 atrás do Traefik 3.6.13 e do 3.8.2. O painel de erros do Traefik no dashboard mostra tudo, inclusive a sonda.
+
+O `TasksApiProbeFailing` ([runbook](runbooks/tasks-api.md#tasksapiprobefailing)) é `critical` e dispara quando menos de 65% das sondas dos últimos 5 min deram 200, por 1 min: 4 falhas em 10. Numa queda total, são 2 min e meio depois da primeira sonda com erro. Uma queda de menos de 1 min e meio não alerta, nem uma falha a cada três sondas. Se a série some, porque o exporter parou, o alerta dispara 6 min depois da última amostra. Depois que o prod volta, ele leva até uns 4 min para resolver.
 
 A CA vem de um Certificate do cert-manager no próprio `monitoring`, o `blackbox-exporter-ca`. O Secret `homelab-ca`, no `cert-manager`, tem a chave que assina e não pode ser montado de outro namespace. O Secret novo traz o `ca.crt` junto com um certificado de 90 dias que ninguém usa, e o pod monta só o `ca.crt`. Uma CA diferente faz a sonda falhar com `x509: certificate signed by unknown authority`.
 
 O rate limit do Traefik é por host ([Entrada](seguranca.md#entrada)): a sonda divide a cota com os clientes e gasta 1 requisição a cada 30 s, das 12.000 que cabem nesse tempo. Se o tráfego estourar o limite, ela pode receber 429, como qualquer cliente.
 
-O `tests/probe/run.sh` apaga o Ingress do prod no `from-scratch`, depois de 1.200 requisições boas para o mínimo dos alertas de SLO estar atingido, e o devolve com o `prod-sync.sh`. Medido em 26/12/2026:
-
-| | Sem a sonda ([run 51900307813](https://github.com/theunrealryan/homelab-k8s/actions/runs/51900307813)) | Com a sonda ([run 51900310803](https://github.com/theunrealryan/homelab-k8s/actions/runs/51900310803)) |
-| --- | --- | --- |
-| Resposta ao cliente | Erro de certificado; 404 sem verificar | Igual |
-| Alerta disparado | Nenhum em 243 s. Da queda, só havia o `ArgoAppOutOfSync` pendente, um `warning` que espera 1 h | `TasksApiProbeFailing` aos 148 s |
-| Alerta de SLO, disparado ou pendente | Nenhum | Nenhum, e nenhum erro novo no router do prod |
-| Depois de o Ingress voltar | | Resolvido em 34 s |
-
-No mesmo run com a sonda, trocas normais não a dispararam, cada uma observada por 100 s:
-
-| Evento | Prod sem 200 | Sondas com erro |
-| --- | --- | --- |
-| `rollout restart` do Traefik | 0 s | 0 |
-| Pod do Traefik apagado | 10,3 s | 0 |
-| `rollout restart` da API | 0 s | 0 |
-| `postgres-0` apagado | 7,6 s | 1, com o alerta pendente e sem disparar |
-| `rollout restart` da sonda | 0 s | 0 |
-
-Com o Traefik em zero réplica, o `TasksApiProbeFailing` disparou aos 126 s e o `TraefikMetricsDown` aos 308 s. O exporter chegou a 11 MiB nos primeiros minutos, e a coleta traz 24 amostras. O request é de 32 MiB, como o do `alert-sink`, que em 3 dias teve mediana de 13 MiB e p95 de 22.
+O `tests/probe/run.sh` apaga o Ingress do prod no `from-scratch`, espera o alerta e manda 200 visitas. O Traefik responde 404 a todas, conta no entrypoint, e o contador do router do prod não sobe: por isso nenhum alerta de SLO reage a essa queda. No fim, ou se falhar no meio, o ensaio devolve o Ingress com o `prod-sync.sh`.
 
 ### Seletores contra séries reais
 
