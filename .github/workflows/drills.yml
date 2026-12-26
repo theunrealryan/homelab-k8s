@@ -1,10 +1,11 @@
 name: drills
 
 on:
+  schedule:
+    - cron: "57 9 1 * *"
   workflow_dispatch:
   pull_request:
     paths:
-      - .github/workflows/drills.yml
       - tests/node-loss/**
 
 permissions:
