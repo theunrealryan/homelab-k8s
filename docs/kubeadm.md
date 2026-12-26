@@ -21,6 +21,8 @@ O `up.sh` baixa o OVA do Ubuntu 24.04 na primeira vez, sobe as VMs, instala o cl
 
 Depois de reiniciar o host, as VMs não sobem sozinhas. `VBoxManage startvm kcp --type headless` e o mesmo para `kw1` as religam, e os nós voltam Ready sem outro passo, cerca de 45 s depois do `startvm` (medido na [ADR 0015](adr/0015-cluster-kubeadm-em-vms.md#consequências)). O `prep-node.sh` desativa o cloud-init depois do provisionamento, então o reinício não procura a seed nem muda as chaves de host SSH. Se uma VM travar no boot (acontece com o VirtualBox sobre a WHP), desligue-a com `VBoxManage controlvm <vm> poweroff` e inicie de novo. Se o cluster não voltar, rode `down.sh` e `up.sh`.
 
+Para levar um cluster que já existe para a minor seguinte, ou para trazer o etcd de volta de um snapshot, siga o [runbook](runbooks/kubeadm.md). O upgrade da 1.35.12 para a 1.36.8 foi ensaiado nas mesmas duas VMs sobre KVM.
+
 Variáveis de ambiente:
 
 | Variável | Padrão | Quando trocar |

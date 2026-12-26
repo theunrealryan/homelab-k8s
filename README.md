@@ -94,7 +94,7 @@ A instalação e a remoção no Chrome do Linux estão em [TLS](docs/entrega.md#
 | [API](docs/api.md) | Rotas, métricas e migrations |
 | [Bootstrap](docs/bootstrap.md) | Pré-requisitos com versões, o que o `bootstrap.sh` faz e o workflow `bootstrap` |
 | [Cluster kubeadm](docs/kubeadm.md) | Segundo cluster em duas VMs do VirtualBox, variáveis e manutenção |
-| [Runbooks](docs/runbooks/) | O que fazer em cada alerta: [backup](docs/runbooks/backup.md), [plataforma](docs/runbooks/platform.md) e [API de tarefas](docs/runbooks/tasks-api.md); e os passos para [recriar o cluster com os dados](docs/runbooks/recriar-cluster.md) |
+| [Runbooks](docs/runbooks/) | O que fazer em cada alerta: [backup](docs/runbooks/backup.md), [plataforma](docs/runbooks/platform.md) e [API de tarefas](docs/runbooks/tasks-api.md); e os passos para [recriar o cluster com os dados](docs/runbooks/recriar-cluster.md) e para [subir de minor e restaurar o etcd no kubeadm](docs/runbooks/kubeadm.md) |
 | [Postmortem de 24/12/2026](docs/postmortems/2026-12-24-boot.md) | O notebook desligado por uma noite: linha do tempo, cinco defeitos que a volta mostrou e a correção de cada um |
 | [ADRs](docs/adr/) | As 20 decisões de arquitetura e o motivo de cada uma |
 | [Diagramas](docs/img/src/README.md) | Como regenerar as duas imagens deste README |
