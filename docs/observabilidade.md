@@ -7,7 +7,7 @@
 | O quê | Onde |
 | --- | --- |
 | Grafana | http://grafana.localhost:8080, usuário `admin`, senha no Secret `grafana-admin` (o comando sai em `terraform -chdir=infra/terraform output -raw grafana_admin_password_command`). Para trocar a senha, suba o default de `grafana_admin_password_revision` em `infra/terraform/variables.tf` num PR, anote a `resourceVersion` do Secret, rode o apply depois do merge, confira que ela mudou ([Troca de senha](runbooks/platform.md#troca-de-senha)) e em seguida `kubectl rollout restart deploy/kube-prometheus-stack-grafana -n monitoring --context k3d-homelab`, porque o Grafana só lê a senha ao iniciar |
-| Dashboard da API | Grafana, "Tasks API": req/s por rota, % de 5xx da aplicação, latência p95 e p99, réplicas prontas e as do HPA, CPU usada sobre o request, respostas 5xx, 499 e 429 do Traefik, e logs, com seletor de ambiente |
+| Dashboard da API | Grafana, "Tasks API": os dois SLOs em 1 h e 6 h, a sonda do prod, a idade do último backup, req/s por rota, % de 5xx da aplicação, latência p95 e p99, réplicas prontas e as do HPA, CPU usada sobre o request, respostas 5xx, 499 e 429 do Traefik, e logs, com seletor de ambiente |
 | Métricas da API | `prometheus-flask-exporter` na porta 9100, agrupadas por rota (`url_rule`) para não criar uma série por id |
 | Métricas do Ingress | Traefik, por `PodMonitor` |
 | Métricas da plataforma | Loki, Alloy e policy-controller (2 pods), por `ServiceMonitor` dos charts. A queda de qualquer um dispara o `TargetDown` do chart ([Logs](#logs-do-alloy-ao-loki)) |

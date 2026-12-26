@@ -18,7 +18,7 @@ kubectl get events -n tasks-prod --context k3d-homelab --sort-by=.lastTimestamp 
 kubectl logs -n tasks-prod -l app.kubernetes.io/name=tasks-api -c api --prefix --since=15m --tail=-1 --context k3d-homelab | grep -v 'GET /ready' | tail -50
 ```
 
-No Grafana, o dashboard da API mostra a taxa de 5xx da aplicação, os 5xx, 499 e 429 do Traefik por código e a latência por rota. Se só o Traefik tem 5xx, as requisições nem chegam à API (nenhum pod pronto no Service). A taxa de erro dos últimos 5 min diz se a queda continua:
+No Grafana, o dashboard da API mostra no topo os dois SLOs em 1 h e em 6 h, com os limites do alerta rápido, e abaixo a taxa de 5xx da aplicação, os 5xx, 499 e 429 do Traefik por código e a latência por rota. Se só o Traefik tem 5xx, as requisições nem chegam à API (nenhum pod pronto no Service). A taxa de erro dos últimos 5 min diz se a queda continua:
 
 ```bash
 kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -c prometheus --context k3d-homelab -- promtool query instant http://localhost:9090 'tasks_api:slo_errors:ratio_rate5m{namespace="tasks-prod"}'
