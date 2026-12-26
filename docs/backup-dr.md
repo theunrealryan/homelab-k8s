@@ -65,7 +65,7 @@ O Terraform ocupa 347 dos 552 s. O dump do prod tinha 0 tarefas, então o restor
 
 ## Backup e restore
 
-`backup.sh` gera um `pg_dump` em formato custom dentro de `backups/`, que fica fora do Git. `restore.sh` confere o arquivo com `pg_restore --list`, escala a API do namespace a zero, guarda o estado atual com o `backup.sh`, aplica o dump com `pg_restore --clean --if-exists --single-transaction`, mostra quantas tarefas ficaram e devolve a API ao número de réplicas que tinha. Fora do `tasks-dev`, pede que o nome do namespace seja digitado antes de começar (ou `CONFIRM=<namespace>` no ambiente). Se o Deployment já está em 0 réplicas, por causa de uma execução anterior que morreu, o script aborta, e `REPLICAS=<n>` informa o valor a restaurar. Se algum pod da API continua de pé 90 s depois da escala a zero, ele para antes do `pg_restore` e devolve as réplicas.
+`backup.sh` gera um `pg_dump` em formato custom dentro de `backups/`, que fica fora do Git, e o lê de volta inteiro antes de dar o nome final: com o disco do notebook cheio, o `kubectl exec` corta o arquivo e sai com 0. `restore.sh` lê o arquivo inteiro com `pg_restore -f -` e exige a tabela `tasks` nele, escala a API do namespace a zero, guarda o estado atual com o `backup.sh`, aplica o dump com `pg_restore --clean --if-exists --single-transaction`, mostra quantas tarefas ficaram e devolve a API ao número de réplicas que tinha. Fora do `tasks-dev`, pede que o nome do namespace seja digitado antes de começar (ou `CONFIRM=<namespace>` no ambiente). Se o Deployment já está em 0 réplicas, por causa de uma execução anterior que morreu, o script aborta, e `REPLICAS=<n>` informa o valor a restaurar. Se algum pod da API continua de pé 90 s depois da escala a zero, ele para antes do `pg_restore` e devolve as réplicas.
 
 Os `DROP` e os `CREATE` vão numa transação só: se o restore falha no meio, o banco fica como estava. Num banco de teste em que o `CREATE TABLE` era rejeitado depois dos `DROP`, com `--exit-on-error` sozinho o banco ficou sem nenhuma tabela, e com `--single-transaction` as 6 tarefas continuaram lá. Uma conexão que cai depois de o dump chegar ao pod não interrompe o `pg_restore`, e por isso o script confere no banco se a transação foi desfeita ou confirmada. As mensagens e o que fazer em cada uma estão no [runbook](runbooks/backup.md#restaurar-um-dump).
 
@@ -108,8 +108,8 @@ pv=$(kubectl get pvc postgres-backups -n $ns --context k3d-homelab -o jsonpath='
 node=$(kubectl get pv $pv --context k3d-homelab -o jsonpath='{.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0]}')
 dir=$(kubectl get pv $pv --context k3d-homelab -o jsonpath='{.spec.local.path}')
 f=$(MSYS_NO_PATHCONV=1 docker exec $node sh -c "ls -1r $dir/tasks-*.dump | head -1")
-mkdir -p backups && MSYS_NO_PATHCONV=1 docker cp "$node:$f" backups/
-bash scripts/restore.sh $ns "backups/$(basename $f)"
+mkdir -p backups && MSYS_NO_PATHCONV=1 docker cp "$node:$f" "backups/$ns-$(basename $f)"
+bash scripts/restore.sh $ns "backups/$ns-$(basename $f)"
 ```
 
 No `tasks-dev`, o dump mais recente do PVC, copiado assim, voltou com as 6 tarefas, e o smoke passou em seguida.

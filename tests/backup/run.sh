@@ -18,7 +18,7 @@ echo "kubectl $*" >>"$STUB_LOG"
 if [ "${STUB_HANG:-}" = kubectl ]; then exec "$REAL_SLEEP" 600; fi
 if [ "$(grep -c '^kubectl ' "$STUB_LOG")" -le "${STUB_API_DOWN:-0}" ]; then exit 1; fi
 case "$*" in
-  *"pg_restore --list"*) cat >/dev/null ;;
+  *"pg_restore -f -"*) cat >/dev/null; echo "COPY public.tasks (id) FROM stdin;" ;;
   *"pg_restore -U postgres"*) cat >/dev/null ;;
   *"pg_dump -U postgres"*) echo dump ;;
   *psql*) echo 3 ;;
@@ -437,6 +437,13 @@ echo "kubectl $*" >>"$STUB_LOG"
 interrupt() {
   if [ "${STUB_SIGNAL_AT:-}" = "$1" ]; then kill -s "$STUB_SIGNAL" "$(cat "$STUB_OID.pid")"; fi
 }
+dump_as() {
+  case "${STUB_DUMP:-ok}" in
+    ok) echo "$1" ;;
+    cut) echo cortado ;;
+    *) echo "$1"; exit 1 ;;
+  esac
+}
 gone() { [ "${STUB_RESTORE:-}" = pod-gone ] && grep -q 'pg_restore -U postgres' "$STUB_LOG"; }
 case "$*" in
   *"scale deploy/tasks-api --replicas=0"*) echo "$PPID" >"$STUB_OID.pid" ;;
@@ -455,9 +462,13 @@ case "$*" in
   *"pod postgres-pitr -o name"*) exit 1 ;;
   *"pod postgres-pitr -o jsonpath"*) echo "Running True" ;;
   *system_identifier*) echo 111 ;;
-  *"pg_dump -Fc"*) echo novo; [ "${STUB_DUMP:-ok}" = ok ] || exit 1 ;;
-  *"pg_dump -U postgres"*) echo estado-atual; [ "${STUB_DUMP:-ok}" = ok ] || exit 1 ;;
-  *"pg_restore --list"*) cat >/dev/null ;;
+  *"pg_dump -Fc"*) dump_as novo ;;
+  *"pg_dump -U postgres"*) dump_as estado-atual ;;
+  *"pg_restore -f -"*)
+    source=$(cat)
+    [[ $source == *sem-tabela* || $* == *">/dev/null"* ]] || echo "COPY public.tasks (id) FROM stdin;"
+    [[ $source != *cortado* ]] || exit 1
+    ;;
   *"pg_restore -U postgres"*)
     cat >/dev/null
     interrupt restore
@@ -493,6 +504,7 @@ run_safe_restore() {
   rm -rf "$rs/dumps"
   mkdir -p "$rs/dumps"
   for n in $(seq 10 40); do echo "dump $n" >"$rs/dumps/tasks-dev-202601$n-210000.dump"; done
+  [ -z "${source_dump:-}" ] || echo "$source_dump" >"$rs/dumps/tasks-dev-20260110-210000.dump"
   echo "${start_oid:-100}" >"$rs/oid"
   took=$SECONDS
   env -u REPLICAS -u SKIP_SAFETY_DUMP "$@" PATH="$rs/bin:$work/bin:$PATH" STUB_OID="$rs/oid" BACKUP_DIR="$rs/dumps" \
@@ -551,6 +563,17 @@ verdict "sem dump de segurança o restore falha" 1 "$rc"
 verdict "sem dump de segurança o pg_restore --clean não roda" 0 "$(called 'pg_restore -U postgres')"
 verdict "sem dump de segurança a API volta" 1 "$(called 'scale deploy/tasks-api --replicas=2')"
 verdict "sem dump de segurança a mensagem diz como seguir" 1 "$(said 'SKIP_SAFETY_DUMP=1')"
+
+run_safe_restore STUB_DUMP=cut
+verdict "dump de segurança cortado, com o kubectl saindo com 0: o banco não é tocado e a API volta" "1 0 1" "$rc $(called 'pg_restore -U postgres') $(called 'scale deploy/tasks-api --replicas=2')"
+verdict "dump de segurança cortado não fica com nome de dump" 0 "$(dumps_with '^cortado$')"
+verdict "dump de segurança cortado: diz o motivo" 1 "$(said 'reler o dump inteiro')"
+
+for source_dump in cortado sem-tabela; do
+  run_safe_restore
+  verdict "dump $source_dump para restaurar: falha sem parar a API" "1 0 1" "$rc $(called ' scale ') $(said 'como um dump inteiro com a tabela tasks')"
+done
+source_dump=
 
 run_safe_restore STUB_DUMP=fail SKIP_SAFETY_DUMP=1
 verdict "SKIP_SAFETY_DUMP=1 restaura um banco que não aceita dump" "0 1" "$rc $(called 'pg_restore -U postgres')"
@@ -623,6 +646,9 @@ rm -f "$rs/pitr.dump"
 run_pitr DUMP="$rs/pitr.dump" STUB_DUMP=fail
 verdict "pg_dump interrompido no pitr-restore.sh falha" 1 "$rc"
 verdict "pg_dump interrompido não deixa arquivo" 0 "$(pitr_files)"
+
+run_pitr DUMP="$rs/pitr.dump" STUB_DUMP=cut
+verdict "pg_dump cortado no pitr-restore.sh falha e não deixa arquivo" "1 0" "$rc $(pitr_files)"
 
 rm -f "$rs/pitr.dump"
 run_pitr DUMP="$rs/pitr.dump"
