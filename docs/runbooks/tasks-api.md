@@ -180,7 +180,7 @@ Depois de mudar o `HelmChartConfig` em `infra/terraform/traefik.tf`, o K3s reins
 
 Procedimento planejado, sem alerta. A senha nasce no Terraform, no Secret `postgres-api` ([ADR 0007](../adr/0007-senhas-do-postgres-pelo-terraform-write-only.md), [ADR 0018](../adr/0018-api-com-papel-so-dml.md)), e o banco só a recebe quando o `app-role.sh` roda. O ensaio `tests/rotation/run.sh` exercita a ordem abaixo no `tasks-dev` do job `from-scratch` do workflow `bootstrap`, com carga: um `GET /ready` a cada 100 ms e 3 clientes de `POST /tasks` a cada 200 ms.
 
-1. Subir o número do namespace em `postgres_api_password_revisions` (`infra/terraform/variables.tf`), abrir o PR e, depois do merge, rodar `plan` e `apply` em `infra/terraform`. O plano tem de mudar só `kubernetes_secret_v1.postgres_api["<NS>"]`.
+1. Subir o número do namespace em `postgres_api_password_revisions` (`infra/terraform/variables.tf`), abrir o PR e, depois do merge, rodar `plan` e `apply` em `infra/terraform`. O plano tem de mudar só `kubernetes_secret_v1.postgres_api["<NS>"]`. Anotar a `resourceVersion` do Secret `postgres-api` antes do `apply` e conferir que mudou: se o `apply` falhar no meio, o passo 4 passa com a senha antiga ([Troca de senha](platform.md#troca-de-senha)).
 2. `bash scripts/app-role.sh <NS>`, logo depois do `apply`.
 3. `kubectl rollout restart deployment/tasks-api -n <NS> --context k3d-homelab`, logo depois do passo 2, e `kubectl rollout status deployment/tasks-api -n <NS> --context k3d-homelab --timeout=180s`.
 4. Conferir sem imprimir a senha: o valor sai do Secret e entra no `psql` por stdin, conectando pelo IP do pod para cair na regra `scram-sha-256` do `pg_hba.conf`.
