@@ -35,7 +35,7 @@ Helm instala os componentes de terceiros e os charts locais, e Kustomize cuida d
 - Para voltar, o `prod-sync.sh` roda com a revisão anterior; no ensaio, levou 88 s ([Voltar uma versão](docs/entrega.md#voltar-uma-versão)).
 - No `tasks-prod`, a verificação de proveniência é aplicada na admissão pelo policy-controller, que nega a imagem sem o atestado do `ci.yml` na `main`.
 
-O job `from-scratch` do workflow `bootstrap` sobe tudo num runner vazio quando a mudança toca o cluster, o Terraform, os manifests, os scripts ou os testes deles ([runs na `main`](https://github.com/theunrealryan/homelab-k8s/actions/workflows/bootstrap.yml?query=branch%3Amain); os de poucos segundos são de mudanças fora desses caminhos). Há também um cron semanal, ainda sem execução registrada. O `from-scratch` ainda não é check obrigatório: as regras da `main` exigem `app`, `manifests`, `terraform` e `e2e`. Detalhes em [Entrega](docs/entrega.md).
+O job `from-scratch` do workflow `bootstrap` sobe tudo num runner vazio quando a mudança toca o cluster, o Terraform, os manifests, os scripts ou os testes deles ([runs na `main`](https://github.com/theunrealryan/homelab-k8s/actions/workflows/bootstrap.yml?query=branch%3Amain); os de poucos segundos são de mudanças fora desses caminhos). Há também um cron semanal, ainda sem execução registrada. O `from-scratch` ainda não é check obrigatório. Detalhes em [Entrega](docs/entrega.md).
 
 Quando o PR muda o Terraform, o workflow `upgrade` ensaia a troca: sobe a plataforma da `main`, aplica a do PR por cima e mede quantos segundos o prod fica sem responder ([Atualização no lugar](docs/seguranca.md#atualização-no-lugar)).
 
@@ -66,13 +66,7 @@ k3d cluster delete homelab
 rm -f infra/terraform/terraform.tfstate*
 ```
 
-Se instalou a CA local no sistema (`homelab local CA`), remova-a:
-
-- Windows: `certutil -user -delstore Root "homelab local CA"`
-- Linux, Debian e Ubuntu: `sudo rm /usr/local/share/ca-certificates/homelab-ca.crt && sudo update-ca-certificates --fresh`
-- macOS: `sudo security remove-trusted-cert -d homelab-ca.crt && sudo security delete-certificate -c "homelab local CA" -t /Library/Keychains/System.keychain`
-
-A instalação e a remoção no Chrome do Linux estão em [TLS](docs/entrega.md#tls).
+Se instalou a CA local (`homelab local CA`) no sistema ou no navegador, remova-a também: os comandos por sistema estão em [TLS](docs/entrega.md#tls).
 
 ## Limites conhecidos
 
