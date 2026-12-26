@@ -8,6 +8,8 @@ Data: 2026-12-20
 
 > Atualizada depois (25/12/2026): o `up.sh` tira do overlay também o CronJob `postgres-backup` e o PVC dele. Ele aplicava os dois sem criar o Secret `postgres-backup` nem o papel `backup`, então o job das 21h não teria como rodar.
 
+> Atualizada depois (26/12/2026): o Traefik passa do 3.8.2 (chart 43.3.1) para o 3.8.3 (chart 43.4.0), que corrige três avisos de segurança: GHSA-7vpc-68c2-vjw4, GHSA-h7j7-gm2j-mq6j e GHSA-jh7r-pf92-7jp8. Os manifests dos dois charts diferem só na versão e em dois campos opcionais de CRD, e a cadeia de rate limit, buffering e retry do prod passou no `tests/ingress/retry.sh` com a 3.8.3.
+
 ## Contexto
 
 Todo o repositório roda no K3s dentro de containers do k3d ([ADR 0003](0003-dev-e-prod-no-mesmo-cluster.md)). O K3s esconde o que um cluster Kubernetes convencional exige: instalar o runtime, o kubelet e o kubeadm em cada nó, fazer o `init` do control plane, escolher o CNI, juntar o worker com `join` e instalar o ingress e a StorageClass. Este ADR registra o teste desse caminho sem migrar o prod, que continua no k3d.
