@@ -86,7 +86,6 @@ applied=$(now_ms)
 on_cp "sudo kubeadm upgrade apply v$target --yes"
 step "kubeadm upgrade apply terminou em $(since "$applied") s"
 measure api "$applied" "$(now_ms)" "durante o kubeadm upgrade apply"
-on_cp "sudo journalctl -u kubelet --no-pager --since '-4min' | grep -E 'etcd-kcp|kube-apiserver-kcp' | cut -c1-330 | head -150"
 [ "$bad" -gt 0 ] || die "a sonda não viu o apiserver reiniciar; ela não mede nada"
 upgrade_kubelet "$cp_name" "$cp_port" kubectl
 step "$cp_name atualizado"

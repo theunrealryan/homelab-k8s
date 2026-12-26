@@ -80,7 +80,7 @@ echo "== API de volta $(since "$restore_at") s depois do início do restore e $(
 expect "A volta com o mesmo UID e B não existe" "$restored" "$(markers)"
 wait_for 180 stopped "$later"
 echo "== processo do pod criado depois do snapshot parado $(since "$api_at") s depois da API"
-expect "Deployment criado depois do snapshot" "" "$(kc get deployment depois --ignore-not-found -o name)"
+expect "Deployment criado depois do snapshot" "ausente" "$(kc get deployment depois --ignore-not-found -o name | grep . || echo ausente)"
 wait_for 120 renewed "$cp_name"
 wait_for 120 renewed "$w_name"
 echo "ok: kubelet dos dois nós renova o Lease $(since "$api_at") s depois da API"
@@ -91,10 +91,10 @@ expect "réplicas prontas depois de escalar de 2 para 3" 3 "$(kc get deployment 
 echo "== Deployment escalado $(since "$api_at") s depois da API"
 kc create configmap drill-c --from-literal=quando=restaurado
 rv_after=$(kc get configmap drill-c -o jsonpath='{.metadata.resourceVersion}')
-[ "$rv_after" -gt "$rv_before" ] || die "a revisão andou para trás: $rv_before para $rv_after"
-echo "ok: resourceVersion só cresce: $rv_before antes da perda, $rv_after depois do restore"
-grep -qxF "$web_pid" <<<"$(pids "$web")" || die "o restore reiniciou o processo $web_pid, que já estava no snapshot"
-echo "ok: a aplicação que estava no snapshot não reiniciou, PID $web_pid"
+[ "$((rv_after - rv_before))" -gt 900000000 ] || die "o salto de revisão não foi aplicado: $rv_before para $rv_after"
+echo "ok: a revisão saltou: $rv_before antes da perda, $rv_after depois do restore"
+for pid in $web_pid; do on_w "ps -o args= -p $pid" | grep -q "$web" || die "o restore reiniciou o processo $pid, que já estava no snapshot"; done
+echo "ok: a aplicação que estava no snapshot não reiniciou, PID $(xargs <<<"$web_pid")"
 bash "$root/scripts/smoke.sh" "http://$w_ip:30080" tasks.dev.localhost
 bash "$here/netpol-check.sh" "$kubeconfig"
 echo "ok: NetworkPolicy bloqueia e permite depois do restore"
@@ -108,12 +108,9 @@ start_control_plane
 expect "sem restore a conferência reprova, A também sumiu" "A=ausente B=ausente" "$(markers)"
 out=$(kc get nodes 2>&1) || true
 echo "== admin.conf com etcd vazio: $(head -1 <<<"$out")"
-for _ in $(seq 1 120); do
-  if stopped "$web"; then break; fi
-  sleep 1
-done
-if stopped "$web"; then
-  echo "== com etcd vazio o kubelet do $w_name parou a aplicação $(since "$api_at") s depois da API"
-else
-  echo "== com etcd vazio a aplicação seguia rodando no $w_name $(since "$api_at") s depois da API"
-fi
+wait_for 120 stopped "$web"
+echo "== com etcd vazio o kubelet do $w_name parou a aplicação $(since "$api_at") s depois da API"
+sleep 5
+measure web "$api_at" "$(now_ms)" "com etcd vazio"
+[ "$bad" -gt 0 ] || die "a sonda da aplicação não viu a queda; o zero de falhas dela não prova nada"
+echo "ok: controle: a sonda da aplicação registra a queda"
