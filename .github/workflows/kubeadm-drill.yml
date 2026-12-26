@@ -23,6 +23,10 @@ jobs:
   drill:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        attempt: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,6 +57,14 @@ jobs:
       - name: List in the job summary the steps that never ran
         if: always()
         run: bash tests/evidence/summary.sh --pending .github/workflows/kubeadm-drill.yml
+      - name: Sonda e kube-proxy
+        if: always()
+        run: |
+          cd cluster/kubeadm/.work
+          awk '$2 != 200 {print strftime("%T", $1 / 1000), $2}' probe-web.log | head -60
+          kubectl --kubeconfig kubeconfig -n kube-system logs -l k8s-app=kube-proxy --prefix --timestamps --tail=-1 | cut -c1-260 | head -80 || true
+          kubectl --kubeconfig kubeconfig -n kube-system get pods -o wide || true
+          kubectl --kubeconfig kubeconfig get events -A --sort-by=.lastTimestamp -o custom-columns=T:.lastTimestamp,F:.firstTimestamp,O:.involvedObject.name,R:.reason,M:.message | grep -E 'web|kube-proxy|calico' | cut -c1-220 | tail -80 || true
       - name: Cluster state on failure
         if: failure()
         run: |

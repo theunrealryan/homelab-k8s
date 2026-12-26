@@ -64,13 +64,15 @@ probe_all() {
   sleep 3
 }
 measure() {
-  read -r total bad gap down < <(awk -v from="$2" -v to="$3" '
+  local at
+  read -r total bad gap down at < <(awk -v from="$2" -v to="$3" '
+    function ok(t) {if (t - last > gap) {gap = t - last; at = last}; last = t}
     BEGIN {last = from}
     $1 < from || $1 > to {next}
     {n++}
-    $2 == 200 {if ($1 - last > gap) gap = $1 - last; if (since) sum += $1 - since; since = 0; last = $1; next}
+    $2 == 200 {ok($1); if (since) sum += $1 - since; since = 0; next}
     {bad++; if (!since) since = $1}
-    END {if (to - last > gap) gap = to - last; if (since) sum += to - since; printf "%d %d %.1f %.1f\n", n, bad, gap / 1000, sum / 1000}
+    END {ok(to); if (since) sum += to - since; printf "%d %d %.1f %.1f %d\n", n, bad, gap / 1000, sum / 1000, at / 1000}
   ' "$work/probe-$1.log")
-  echo "== $1, $4: $total requisições, $bad falhas, maior buraco $gap s, soma sem resposta $down s"
+  echo "== $1, $4: $total requisições, $bad falhas, maior buraco $gap s a partir de $(date -d "@$at" +%T), soma sem resposta $down s"
 }
