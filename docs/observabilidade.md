@@ -91,6 +91,8 @@ O rate limit do Traefik é por host ([Entrada](seguranca.md#entrada)): a sonda d
 
 O `tests/probe/run.sh` apaga o Ingress do prod no `from-scratch`, espera o alerta e manda 200 visitas. O Traefik responde 404 a todas, conta no entrypoint, e o contador do router do prod não sobe: por isso nenhum alerta de SLO reage a essa queda. No fim, ou se falhar no meio, o ensaio devolve o Ingress com o `prod-sync.sh`.
 
+Medido em 26/12/2026: sem a sonda, nenhum alerta em 243 s ([run 51900307813](https://github.com/theunrealryan/homelab-k8s/actions/runs/51900307813)). Com ela, o `TasksApiProbeFailing` disparou 153 s depois da queda e resolveu 197 s depois da volta, sem alerta de SLO disparado ou pendente ([run 51908305492](https://github.com/theunrealryan/homelab-k8s/actions/runs/51908305492), job `after`). O exporter chegou a 11 MiB nos primeiros minutos, e o request é de 32 MiB, como o do `alert-sink`.
+
 ### Seletores contra séries reais
 
 O `promtool test rules` usa séries sintéticas, então uma regra ou um painel que consulta uma métrica ou um label que não existe passa no CI. Foi o que aconteceu com a primeira versão dos SLOs ([SLOs](#slos)). O passo `tests/signals/run.sh` do job `from-scratch` do workflow `bootstrap` cobre essa lacuna. Roda depois do smoke, com o cluster pronto. Começa com um `GET /tasks` no prod e outro no dev, porque um processo da API que reiniciou só expõe os contadores de requisição depois de atender uma, e então faz três coisas:
