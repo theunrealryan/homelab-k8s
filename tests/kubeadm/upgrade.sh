@@ -89,11 +89,14 @@ on_cp "sudo kubeadm upgrade apply v$target --yes"
 step "kubeadm upgrade apply terminou em $(since "$applied") s"
 measure api "$applied" "$(now_ms)" "durante o kubeadm upgrade apply"
 [ "$bad" -gt 0 ] || die "a sonda não viu o apiserver reiniciar; ela não mede nada"
+kc -n kube-system rollout status daemonset/kube-proxy --timeout=180s
 upgrade_kubelet "$cp_name" "$cp_port" kubectl
 step "$cp_name atualizado"
 
 install "$w_port" kubeadm kubectl
 on_w "sudo kubeadm upgrade node"
+kc -n kube-system rollout restart daemonset/kube-proxy
+kc -n kube-system rollout status daemonset/kube-proxy --timeout=180s
 upgrade_kubelet "$w_name" "$w_port"
 step "$w_name atualizado"
 kc -n tasks-dev rollout status statefulset/postgres --timeout=300s
