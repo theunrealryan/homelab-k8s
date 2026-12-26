@@ -195,7 +195,7 @@ kubectl get pv --context k3d-homelab -o custom-columns='NÓ:.spec.nodeAffinity.r
    bash scripts/backup-role.sh tasks-prod
    ```
 
-4. **Só se o `postgres-backups` do prod estava no nó morto**, apague-o. Em outro nó ele continua bom, com o histórico de dumps:
+4. **Só se o `postgres-backups` do prod estava no nó morto**, apague-o. Em outro nó ele continua bom, com o histórico de dumps, e o `delete` ficaria preso em `Terminating` enquanto existir o pod concluído do último backup:
 
    ```bash
    kubectl delete pvc postgres-backups -n tasks-prod --context k3d-homelab
