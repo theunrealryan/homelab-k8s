@@ -21,6 +21,10 @@ while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
   shift
 done
 shift
+if [ -n "${STUB_CUT:-}" ] && [ "$1" = pg_dump ]; then
+  docker exec "$PG_CONTAINER" "$@" | head -c "$STUB_CUT"
+  exit 0
+fi
 exec docker exec "${flags[@]}" "$PG_CONTAINER" "$@"
 EOS
 cat >"$work/bin/age" <<'EOS'
@@ -105,6 +109,19 @@ for rows in 0 3; do
   refuses "$rows tarefas, pasta sem cópia" AGE_IDENTITY_FILE="$work/key"
   refuses "$rows tarefas, pasta de cópias inexistente" AGE_IDENTITY_FILE="$work/key" OFFSITE_DIR="$work/nada"
 done
+
+backup() {
+  rc=0
+  env PATH="$work/bin:$PATH" BACKUP_DIR="$work/dumps" "$@" bash "$repo/scripts/backup.sh" tasks-prod ctx >"$work/out.txt" 2>&1 || rc=$?
+}
+dumps() { find "$work/dumps" -type f | wc -l | tr -d ' '; }
+size=$(docker exec "$PG_CONTAINER" pg_dump -U postgres -d tasks -Fc | wc -c)
+for cut in 0 1500 $((size / 2)) $((size - 1)); do
+  backup STUB_CUT="$cut"
+  verdict "backup.sh recusa e não guarda um dump cortado em $cut de $size bytes" "1 0" "$rc $(dumps)"
+done
+backup
+verdict "backup.sh guarda o dump inteiro" "0 1" "$rc $(dumps)"
 
 save_copy
 echo "update tasks set done = true where id = 2" | sql

@@ -221,7 +221,7 @@ Tempos no [run 51696772263](https://github.com/theunrealryan/homelab-k8s/actions
 
 Depois do restore, a primeira tarefa criada pela API recebeu o id seguinte ao da sequência antiga, a API estava conectada só como `tasks_app`, o CronJob disparou pelo agendador nos dois namespaces, a cópia externa gravou a métrica de novo, e o `prod-preflight.sh` e o `post-reboot.sh` saíram com 0.
 
-O `tests/backup/verify.sh` roda em todo PR, no job `postgres-check`, e cobre o `verify-backup.sh` contra um Postgres de verdade com 0 e com 3 tarefas: chave errada, cópia ausente, corrompida ou cortada, API fora e banco mudado depois da cópia têm de ser recusados.
+O `tests/backup/verify.sh` roda em todo PR, no job `postgres-check`, e cobre o `verify-backup.sh` e o `backup.sh` contra um Postgres de verdade com 0 e com 3 tarefas: chave errada, cópia ausente, corrompida ou cortada, API fora e banco mudado depois da cópia têm de ser recusados.
 
 Sem o restore e com os dumps trocados, o ensaio reprova na comparação ([run 51662661427](https://github.com/theunrealryan/homelab-k8s/actions/runs/51662661427)). O `workflow_dispatch` repete os dois casos com `fault` em `skip-restore` ou `swapped-dumps`.
 
