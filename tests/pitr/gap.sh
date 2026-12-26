@@ -19,7 +19,7 @@ in_archive() { docker exec "$name" sh -c "set -eu; cd /wal-archive/$sysid/wal; $
 docker volume create "$name" >/dev/null
 docker run --rm -u 0 --entrypoint chown -v "$name:/wal-archive" "$image" 999:999 /wal-archive
 docker run -d --name "$name" -e POSTGRES_HOST_AUTH_METHOD=trust -v "$name:/wal-archive" -v "$comp:/wal-scripts:ro" "$image" \
-  postgres -c archive_mode=on -c 'archive_command=sh /wal-scripts/archive.sh %p %f' >/dev/null
+  postgres -c autovacuum=off -c archive_mode=on -c 'archive_command=sh /wal-scripts/archive.sh %p %f' >/dev/null
 timeout 60 bash -c "until docker exec $name pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done"
 
 sysid=$(q "select system_identifier from pg_control_system()")
