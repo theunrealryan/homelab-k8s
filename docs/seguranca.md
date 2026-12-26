@@ -134,7 +134,15 @@ O que ele não cobre:
 - O container criado pelo `kubectl debug`, o acesso ao kubelet por `nodes/proxy` e o `crictl` dentro do nó não geram linha.
 - O comando passado no `exec` entra no log, dentro do `requestURI`. Uma senha escrita na linha de comando ficaria gravada; os scripts deste repositório passam as senhas pela entrada padrão.
 
-Sem o arquivo da política o kube-apiserver não sobe. Se ele faltar no repositório, o `k3d cluster create` recusa antes de criar qualquer container. Se sumir de dentro do nó, a API fica fora até ele voltar para `/etc/rancher/k3s/audit-policy.yaml` e o container do server ser reiniciado.
+Sem uma política válida o kube-apiserver não sobe. Se o arquivo faltar no repositório, o `k3d cluster create` recusa antes de criar qualquer container. Se sumir de dentro do nó, a API fica fora até ele voltar para `/etc/rancher/k3s/audit-policy.yaml` e o container do server ser reiniciado.
+
+Com um erro dentro do arquivo, o k3d espera até o `timeout` de 5 min do `cluster/k3d.yaml`, apaga o que criou e sai com erro, e o `bootstrap.sh` para ali. No CI a criação inteira leva de 16 a 29 s. A mensagem do k3d não cita a política, e o container é apagado junto com o log, então o motivo tem que ser lido durante a espera:
+
+```bash
+docker logs k3d-homelab-server-0 2>&1 | grep 'loading audit policy file'
+```
+
+A linha diz a regra e o campo errados. Corrija o arquivo e rode o `bootstrap.sh` de novo; não sobra cluster para apagar.
 
 O `tests/audit/run.sh` confere o log a cada `from-scratch`, com um Secret descartável: a criação, a leitura e um `exec` aparecem com usuário e nome, o valor do Secret não aparece e a leitura de um ConfigMap não gera linha. Ele confere também os argumentos do kube-apiserver e as permissões.
 

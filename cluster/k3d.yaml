@@ -27,6 +27,7 @@ files:
 options:
   k3d:
     wait: true
+    timeout: 5m
     loadbalancer:
       configOverrides:
         - settings.workerConnections=8192
