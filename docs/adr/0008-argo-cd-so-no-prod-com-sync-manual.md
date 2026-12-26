@@ -6,7 +6,7 @@ Data: 2026-12-13
 
 > Atualizada depois (21/12/2026): o Secret `postgres-api`, com a senha do papel `tasks_app` da API, também é do Terraform e fica fora do Application, como o `postgres` ([ADR 0018](0018-api-com-papel-so-dml.md)).
 
-> Atualizada depois: cada sync manual passou a levar `prune: true`, depois de um dry-run que lista o que sai. O Application continua sem `automated` e sem prune na política. O PVC dos backups também leva `Prune=false,Delete=false`. Sem prune, os ConfigMaps gerados pelo kustomize com hash antigo ficavam no cluster e deixavam o Application `OutOfSync`. Mais tarde, nenhuma das duas Roles ficou com `delete` em PVC (`argocd_undeletable_resources` no `argocd.tf`): o `delete` do server, na lista abaixo, vale para todos os tipos menos PVC. O que isso segura e o que não segura está em [Entrega, seção Argo CD](../entrega.md#argo-cd).
+> Atualizada depois: o dry-run de cada sync manual lista o que o prune tiraria. Se a lista não está vazia, o `prod-sync.sh` para, e o sync só leva `prune: true` com o `--prune`. O Application continua sem `automated` e sem prune na política. O PVC dos backups também leva `Prune=false,Delete=false`. Sem prune, os ConfigMaps gerados pelo kustomize com hash antigo ficavam no cluster e deixavam o Application `OutOfSync`. Mais tarde, nenhuma das duas Roles ficou com `delete` em PVC (`argocd_undeletable_resources` no `argocd.tf`): o `delete` do server, na lista abaixo, vale para todos os tipos menos PVC. O que isso segura e o que não segura está em [Entrega, seção Argo CD](../entrega.md#argo-cd).
 
 ## Contexto
 
@@ -53,7 +53,7 @@ Argo CD instalado pelo Terraform (chart `argo-cd` 10.20.13, Argo CD v3.6.7, e `a
 - Ainda em 14/12/2026, os filhos que o controller só observa (pods, ReplicaSets, ControllerRevisions, Endpoints, EndpointSlices, Jobs e CertificateRequests) saíram da regra de escrita e ficaram com `get`, `list` e `watch` (`argocd_observed_resources`). Por `kubectl auth can-i`: `delete pods`, `patch replicasets` e `create jobs` dão `no`; `watch pods`, `patch deployments` e `create certificates` dão `yes`. O hard refresh e o sync do prod para a `c735691` terminaram sem `forbidden` no log do controller, com o sync em `Succeeded`.
 - Ninguém reconcilia os labels do Namespace `tasks-prod` (Pod Security `restricted`). Uma mudança feita à mão não aparece no Argo.
 - O Secret `postgres` do prod fica fora do Application. O Argo não o rastreia, então não o mostra como parte do app nem o remove.
-- Um recurso removido do Git sai no sync manual seguinte, que leva prune depois do dry-run; até lá, aparece fora de sincronia. O StatefulSet e o PVC dos backups ficam, por causa do `Prune=false`.
+- Um recurso removido do Git sai no sync manual seguinte, quando quem promove confere a lista do dry-run e usa o `--prune`; até lá, aparece fora de sincronia. O StatefulSet e o PVC dos backups ficam, por causa do `Prune=false`.
 - Quem tem acesso ao cluster ainda pode aplicar outra coisa com `kubectl` ou pedir um sync de outra revisão. O controller não desfaz isso sozinho, porque não há *self-heal*.
 
 Reversão: destruir o Argo CD no Terraform e voltar a aplicar o prod com `kubectl apply -k k8s/overlays/prod`; os recursos já criados continuam no cluster, porque o Application não tem finalizer de cascata.

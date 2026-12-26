@@ -14,7 +14,7 @@ O devops-api-flask foi o sandbox que montei num estágio de DevOps (jun a nov/20
 | --- | --- | --- |
 | K3s em k3d | Cluster com 1 server e 2 agents, em containers Docker, criado pelo `scripts/bootstrap.sh` | `cluster/k3d.yaml` |
 | API e Postgres | API Flask e Postgres 18 em StatefulSet, em `tasks-dev` e `tasks-prod`; a API conecta com um papel só com DML | `app/`, `k8s/base/`, `k8s/overlays/` |
-| Traefik e cert-manager | Ingress `*.localhost` com TLS de uma CA local | `k8s/components/tls/`, `infra/terraform/tls.tf` |
+| Traefik e cert-manager | Ingress `*.localhost`: a API com TLS de uma CA local, o Grafana em HTTP | `k8s/components/tls/`, `infra/terraform/tls.tf` |
 | Terraform | Atua só dentro do cluster: add-ons por Helm, Secrets write-only e Argo CD. Sem `local-exec` nem provisioner, e o state é local | `infra/terraform/` |
 | Argo CD | Entrega o prod com sync manual da `main` | `infra/terraform/argocd.tf` |
 | GitHub Actions e GHCR | Testa, publica a imagem, gera SBOM e atestado SLSA | `.github/workflows/ci.yml`, `images/postgres/` |

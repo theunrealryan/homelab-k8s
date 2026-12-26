@@ -160,7 +160,7 @@ kubectl get application tasks-prod -n argocd --context k3d-homelab \
   -o jsonpath='{range .status.conditions[*]}{.type}: {.message}{"\n"}{end}'
 ```
 
-Em `OutOfSync`, se a lista traz um recurso que não existe mais no Git (um ConfigMap gerado com hash antigo, por exemplo), ele sobrou de um sync feito sem prune. O sync documentado em [Entrega](../entrega.md#promover-de-dev-para-prod) leva prune: rode `bash scripts/prod-sync.sh <SHA> --dry-run` e confira que só esse recurso aparece em `o prune remove` antes do sync real, com `--prune` no lugar de `--dry-run`. Se a lista traz recursos do Git, faça o sync pela seção [Promover de dev para prod](../entrega.md#promover-de-dev-para-prod) de Entrega.
+Em `OutOfSync`, se a lista traz um recurso que não existe mais no Git (um ConfigMap gerado com hash antigo, por exemplo), ele sobrou de um sync feito sem prune. Rode `bash scripts/prod-sync.sh <SHA> --dry-run` e confira que só esse recurso aparece em `o prune remove` antes do sync real, com `--prune` no lugar de `--dry-run`. Se a lista traz recursos do Git, faça o sync pela seção [Promover de dev para prod](../entrega.md#promover-de-dev-para-prod) de Entrega.
 
 ## ArgoAppUnhealthy
 
