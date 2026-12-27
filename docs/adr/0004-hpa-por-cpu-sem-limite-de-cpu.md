@@ -6,7 +6,7 @@ Data: 2026-12-07
 
 ## Contexto
 
-O prod tem HPA de 2 a 4 réplicas com alvo de 70% de CPU sobre um request de 100m. A API não tem limite de CPU, só de memória. Limite de CPU causa throttling por cota do CFS mesmo com CPU sobrando no nó.
+O prod tem HPA de 2 a 4 réplicas com alvo de 70% de CPU sobre um request de 100m. No prod, a API não tem limite de CPU, só de memória; no dev, o `LimitRange` aplica 1 CPU ([ADR 0003](0003-dev-e-prod-no-mesmo-cluster.md)). Limite de CPU causa throttling por cota do CFS mesmo com CPU sobrando no nó.
 
 ## Decisão
 
@@ -31,4 +31,4 @@ O `GET /health` da liveness divide as 4 threads do gunicorn com o tráfego, e um
 
 Reversão da atualização: voltar `httpGet` para `/health` na porta `http` em `k8s/base/api-deployment.yaml`.
 
-Reversão: trocar a métrica do HPA em `k8s/overlays/prod/hpa.yaml` ou acrescentar `limits.cpu` ao Deployment em `k8s/base/api-deployment.yaml`.
+Reversão: trocar a métrica do HPA em `k8s/overlays/prod/hpa.yaml` ou acrescentar `limits.cpu` ao patch de `resources` em `k8s/overlays/prod/kustomization.yaml`, que substitui o bloco inteiro da base.

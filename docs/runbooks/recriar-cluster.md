@@ -42,7 +42,7 @@ Não comece se alguma falhar.
 | --- | --- |
 | Clone na `main`, sem mudança local | `git fetch origin && git status -sb` mostra só `## main...origin/main` |
 | O prod roda a `main`. O `bootstrap.sh` sincroniza o prod em `origin/main`; se ela estiver à frente, recriar também promove | `kubectl get application tasks-prod -n argocd --context k3d-homelab -o jsonpath='{.status.sync.status}'` responde `Synced` |
-| Nenhuma mudança à mão nos add-ons | `terraform -chdir=infra/terraform plan` responde `No changes` |
+| Nenhuma mudança à mão nos add-ons | `terraform -chdir=infra/terraform plan` responde `No changes`, e a comparação dos charts, abaixo, só lista as três diferenças esperadas |
 | Nenhum namespace fora do repositório | `kubectl get ns --context k3d-homelab` lista só os do Kubernetes, `tasks-dev`, `tasks-prod`, `monitoring`, `node-exporter`, `argocd`, `cert-manager` e `cosign-system` |
 | Backup do dia nos dois namespaces | `kubectl get cronjob -A --context k3d-homelab -o custom-columns=NS:.metadata.namespace,SUCESSO:.status.lastSuccessfulTime` |
 | Cópia externa do dia | `cat "$OFFSITE_DIR/last-success"`, e o cliente da nuvem sem envio pendente |
@@ -52,6 +52,19 @@ Não comece se alguma falhar.
 | `kubectl` a no máximo uma minor do K3s novo ([regra do Kubernetes](https://kubernetes.io/releases/version-skew-policy/#kubectl)) | `kubectl version --client` comparado com a imagem do `cluster/k3d.yaml` |
 | Cota de download do Docker Hub com folga | O comando abaixo mostra 50 ou mais em `ratelimit-remaining` |
 | Notebook na tomada, sem suspensão automática, longe das 21h e das 21h30 | O CronJob e a tarefa agendada rodam nesses horários |
+
+O `plan` compara versão e values dos charts e não vê um objeto deles alterado no cluster. Esta comparação vê, e só lê:
+
+```bash
+helm list -A --kube-context k3d-homelab -o json |
+  jq -r '.[] | select(.name | startswith("traefik") | not) | "\(.name) \(.namespace)"' | tr -d '\r' |
+  while read -r release ns; do
+    helm get manifest "$release" -n "$ns" --kube-context k3d-homelab |
+      KUBECTL_EXTERNAL_DIFF='diff -q' kubectl diff --context k3d-homelab -f - 2>&1 | grep -oE '(LIVE|error)[^ ]*'
+  done
+```
+
+Três linhas são esperadas, todas do policy-controller: os dois webhooks `policy.sigstore.dev`, em que o próprio controlador grava a CA, e o `PodDisruptionBudget`, que o chart escreve sem namespace. Os releases `traefik` e `traefik-crd` são do K3s.
 
 O cluster novo nasce sem nenhuma imagem e baixa todas de novo, sem login. O Docker Hub limita os downloads anônimos por endereço de internet, e com a cota esgotada o passo 6 falha com o cluster antigo já apagado. A consulta abaixo, da [documentação do Docker](https://docs.docker.com/docker-hub/usage/pulls/), usa `HEAD` e não gasta cota; `w=3600` é a janela em segundos:
 
