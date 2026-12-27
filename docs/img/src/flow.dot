@@ -16,7 +16,7 @@ digraph G {
   n9  [label=<<B>9. PR de promoção</B><BR/>manual: tag@digest nos<BR/>overlays dev e prod>, fillcolor="#fff1dc", color="#e0a05a"];
   n10 [label=<<B>10. Teste no dev</B><BR/>overlay da branch + smoke<BR/>depois, merge da promoção>, fillcolor="#fff1dc", color="#e0a05a"];
   n11 [label=<<B>11. slo-gate + preflight</B><BR/>sem alerta de queima rápida<BR/>política enforce admite o Postgres<BR/>atestado do digest verificado<BR/>label do namespace; sem PV com Delete>, fillcolor="#fff1dc", color="#e0a05a"];
-  n12 [label=<<B>12. Sync manual no Argo CD</B><BR/>dry-run, depois sync com prune<BR/>no SHA do merge>, fillcolor="#fff1dc", color="#e0a05a"];
+  n12 [label=<<B>12. Sync manual no Argo CD</B><BR/>dry-run, depois sync no SHA<BR/>do merge; remove só com --prune>, fillcolor="#fff1dc", color="#e0a05a"];
 
   n13 [label=<<B>13. Admissão no tasks-prod</B><BR/>API e Postgres: atestado do<BR/>ci.yml na main<BR/>outra imagem: negada>, fillcolor="#fdeaea", color="#c0392b"];
   n14 [label=<<B>14. tasks-prod</B><BR/>rollout, HPA 2 a 4<BR/>smoke em HTTPS>, fillcolor="#e6f6ea", color="#4aa564"];

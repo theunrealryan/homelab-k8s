@@ -1,3 +1,5 @@
+from io import BytesIO
+
 import psycopg
 import pytest
 from psycopg_pool import PoolClosed, PoolTimeout
@@ -58,6 +60,12 @@ def test_create_rejects_invalid_title(client, body):
     response = client.post("/tasks", json=body)
     assert response.status_code == 400
     assert "error" in response.get_json()
+
+
+def test_title_limit_ignores_surrounding_spaces(client):
+    response = client.post("/tasks", json={"title": "  " + "x" * 200 + "  "})
+    assert response.status_code == 201
+    assert response.get_json()["title"] == "x" * 200
 
 
 def test_create_rejects_non_json(client):
@@ -121,9 +129,11 @@ def test_metrics_group_by_route_and_skip_probes(store):
     client.post("/tasks", json={"title": "a"})
     client.put("/tasks/1", json={"done": True})
     client.get("/health")
+    client.get("/ready")
     body = generate_latest(registry).decode()
     assert 'url_rule="/tasks/<int:task_id>"' in body
     assert 'url_rule="/health"' not in body
+    assert 'url_rule="/ready"' not in body
 
 
 def test_metrics_labels_stay_bounded_for_unknown_methods_and_paths(store):
@@ -155,10 +165,32 @@ def test_metrics_are_not_served_on_the_public_port(client):
     assert client.get("/metrics").status_code == 404
 
 
-def test_oversized_body_is_rejected(client):
-    response = client.post("/tasks", data="x" * (17 * 1024), content_type="application/json")
+def chunked_body(size):
+    return {
+        "input_stream": BytesIO(b'{"title": "a"}'.ljust(size)),
+        "environ_overrides": {"wsgi.input_terminated": True, "CONTENT_LENGTH": ""},
+        "content_type": "application/json",
+    }
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"data": "x" * (17 * 1024), "content_type": "application/json"},
+        {"data": "x" * (17 * 1024), "content_type": "text/plain"},
+        chunked_body(16 * 1024 + 1),
+        chunked_body(64 * 1024),
+    ],
+    ids=["json", "other-type", "chunked-one-over", "chunked-far-over"],
+)
+def test_oversized_body_is_rejected(client, body):
+    response = client.post("/tasks", **body)
     assert response.status_code == 413
     assert response.get_json() == {"error": "Corpo da requisição grande demais"}
+
+
+def test_chunked_body_at_the_limit_is_accepted(client):
+    assert client.post("/tasks", **chunked_body(16 * 1024)).status_code == 201
 
 
 def test_list_paginates_with_link_header(client):
@@ -229,7 +261,7 @@ def test_list_rejects_invalid_pagination(client, query):
         psycopg.errors.QueryCanceled("canceling statement due to statement timeout"),
     ],
 )
-def test_unreachable_database_returns_503(client, store, exc):
+def test_unreachable_database_returns_503_and_logs_the_cause(client, store, exc, caplog):
     def broken(**_):
         raise exc
 
@@ -237,6 +269,7 @@ def test_unreachable_database_returns_503(client, store, exc):
     response = client.get("/tasks")
     assert response.status_code == 503
     assert response.get_json() == {"error": "Banco de dados indisponível"}
+    assert str(exc) in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -316,3 +349,12 @@ def test_method_not_allowed_lists_allowed_methods(client, method, path, allow):
     assert response.status_code == 405
     assert response.get_json() == {"error": "Método não permitido"}
     assert {m.strip() for m in response.headers["Allow"].split(",")} == allow
+
+
+@pytest.mark.parametrize("method", ["get", "put", "delete"])
+def test_task_id_accepts_only_ascii_digits(client, method):
+    client.post("/tasks", json={"title": "a"})
+    response = getattr(client, method)("/tasks/%D9%A1", json={"done": True})
+    assert response.status_code == 404
+    assert response.get_json() == {"error": "Rota não encontrada"}
+    assert client.get("/tasks").get_json() == [{"id": 1, "title": "a", "done": False}]

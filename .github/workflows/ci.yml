@@ -27,8 +27,8 @@ env:
   K8S_SCHEMAS_REF: e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1
   CRDS_CATALOG_REF: b47880ea17febcd167ee477066b2dee882a5c37a
   # renovate: datasource=github-releases depName=prometheus-operator/prometheus-operator
-  PROMETHEUS_OPERATOR_VERSION: v0.95.2
-  SERVICEMONITOR_CRD_SHA256: 373fabaf6f5b68c5a155fa94486d4e8a2863c4aa6478b066a62d0767cd86ab1f
+  PROMETHEUS_OPERATOR_VERSION: v0.96.0
+  SERVICEMONITOR_CRD_SHA256: df0799848d7fcb2beb7c58fbb9443f532a472f55ea12935344c5af8737a3ca75
   # renovate: datasource=github-releases depName=hashicorp/terraform
   TERRAFORM_VERSION: 1.17.3
   # renovate: datasource=docker depName=moby/buildkit
@@ -118,25 +118,26 @@ jobs:
             echo "enable-oci11 must stay \"false\": with it on, policy-controller v0.15.1 accepts an unsigned in-toto referrer as an attestation" >&2
             exit 1
           fi
-      - name: Changing the image-policies chart bumps its version
+      - name: Changing a local chart bumps its version
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          chart=infra/terraform/charts/image-policies
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          changed=$(git diff --name-only "$BASE_SHA" HEAD -- "$chart")
-          echo "$changed"
-          if printf '%s\n' "$changed" | grep -vx '' | grep -qvx "$chart/Chart.yaml"; then
-            old=$(git show "$BASE_SHA:$chart/Chart.yaml" | sed -n 's/^version: *//p')
-            new=$(sed -n 's/^version: *//p' "$chart/Chart.yaml")
-            echo "chart version: $old -> $new"
-            test -n "$new"
-            if [ "$old" = "$new" ]; then
-              echo "The Helm provider only applies a local chart change when Chart.yaml version goes up" >&2
-              exit 1
+          for chart in infra/terraform/charts/*; do
+            changed=$(git diff --name-only "$BASE_SHA" HEAD -- "$chart")
+            echo "$changed"
+            if printf '%s\n' "$changed" | grep -vx '' | grep -qvx "$chart/Chart.yaml"; then
+              old=$(git show "$BASE_SHA:$chart/Chart.yaml" | sed -n 's/^version: *//p')
+              new=$(sed -n 's/^version: *//p' "$chart/Chart.yaml")
+              echo "$chart version: $old -> $new"
+              test -n "$new"
+              if [ "$old" = "$new" ]; then
+                echo "The Helm provider only applies a local chart change when Chart.yaml version goes up" >&2
+                exit 1
+              fi
             fi
-          fi
+          done
       - name: kubeadm scripts pin the same ServiceMonitor CRD as the e2e job and one busybox digest
         run: |
           set -o pipefail
@@ -177,7 +178,7 @@ jobs:
           diff "$RUNNER_TEMP/dev-images.json" "$RUNNER_TEMP/prod-images.json"
           yq -e '.images[0].digest | test("^sha256:[0-9a-f]{64}$")' k8s/overlays/dev/kustomization.yaml
       - name: Prod namespace opts into image verification
-        run: yq -e '.metadata.labels."policy.sigstore.dev/include" == "true"' k8s/overlays/prod/namespace.yaml
+        run: yq -e '.metadata.labels."policy.sigstore.dev/include" == "true" and (.metadata.labels | has("webhooks.knative.dev/exclude") | not)' k8s/overlays/prod/namespace.yaml
       - name: Post-reboot check, SLO gate and prod preflight refuse stale, missing or untrusted data
         run: bash tests/ops/run.sh
       - name: Backup job removes stale partial dumps and cleans up on SIGTERM
@@ -190,10 +191,14 @@ jobs:
         run: bash tests/backup/run.sh
       - name: The WAL archiver keeps other clusters' archives, counts only its own against the budget and never drops a base before the new one is verified
         run: bash tests/pitr/walctl.sh
+      - name: Traefik retries only what never reached the API, so no POST is sent twice
+        run: bash tests/ingress/retry.sh
       - name: The weekly K3s check warns on a newer patch or a minor at the end of its support and fails when it cannot read the release channel
         run: bash tests/k3s-patch/run.sh
       - name: The job summary of a test keeps its exit code, shows the failing line and lists the steps that never ran
         run: bash tests/evidence/run.sh
+      - name: The platform upgrade refuses a plan that deletes or replaces a resource and prints only actions and addresses
+        run: bash tests/upgrade/plan-cases.sh
       - name: Render and validate overlays
         run: |
           set -o pipefail
@@ -219,6 +224,8 @@ jobs:
               -schema-location "$RUNNER_TEMP/k8s-schemas/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json" \
               -schema-location "$RUNNER_TEMP/crds-catalog/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
           done
+      - name: Prod keeps its disruption budget and autoscaler, every image by digest and no ServiceAccount token
+        run: kubectl kustomize k8s/overlays/prod | yq ea -o json '[.]' | jq -e -f tests/manifests/prod.jq
       - name: Trivy finds no HIGH or CRITICAL misconfiguration in the overlays, the Terraform or the Dockerfile
         run: |
           mkdir -p "$RUNNER_TEMP/rendered"
@@ -402,6 +409,7 @@ jobs:
       - name: Create cluster
         run: k3d cluster create --config cluster/k3d.yaml
       - name: Build and import image
+        timeout-minutes: 5
         run: |
           docker build -t tasks-api:dev app
           k3d image import tasks-api:dev -c homelab

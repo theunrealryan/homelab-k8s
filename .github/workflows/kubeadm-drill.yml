@@ -1,0 +1,65 @@
+name: kubeadm-drill
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/kubeadm-drill.yml
+      - tests/kubeadm/**
+      - cluster/kubeadm/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kubeadm-drill-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  K8S_TARGET: 1.36.8
+  KUBECTL_SHA256: ce77dd448bc306a1dee7b5913fa805b2dd1d6039340b8032b17be1b1c0c79f4d
+
+jobs:
+  drill:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install QEMU and open /dev/kvm to the runner user
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils ipxe-qemu >/dev/null
+          qemu-system-x86_64 --version | head -1
+          ls -l /dev/kvm
+          nproc
+          free -m
+          df -h .
+      - name: Install a kubectl within one minor of both versions
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/kubectl" "https://dl.k8s.io/release/v${K8S_TARGET}/bin/linux/amd64/kubectl"
+          echo "${KUBECTL_SHA256}  $RUNNER_TEMP/kubectl" | sha256sum -c -
+          sudo install -m 0755 "$RUNNER_TEMP/kubectl" /usr/local/bin/kubectl
+      - name: Two VMs come up with the cloud-init and the steps of up.sh
+        run: bash tests/evidence/summary.sh "Cluster kubeadm em duas VMs KVM" bash tests/kubeadm/cluster.sh
+      - name: Upgrade the control plane and the worker under probes
+        run: bash tests/evidence/summary.sh "Upgrade do kubeadm com sondas" bash tests/kubeadm/upgrade.sh
+      - name: Lose etcd, restore the snapshot and check what came back
+        run: bash tests/evidence/summary.sh "Perda do etcd e restore do snapshot" bash tests/kubeadm/etcd.sh
+      - name: List in the job summary the steps that never ran
+        if: always()
+        run: bash tests/evidence/summary.sh --pending .github/workflows/kubeadm-drill.yml
+      - name: Cluster state on failure
+        if: failure()
+        run: |
+          cd cluster/kubeadm/.work
+          tail -n 40 serial-*.log || true
+          kubectl --kubeconfig kubeconfig get nodes,pods -A -o wide || true
+          for port in 2222 2223; do
+            ssh -i id_ed25519 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -p "$port" ubuntu@127.0.0.1 \
+              'sudo ctr -n k8s.io tasks ls; sudo journalctl -u kubelet --no-pager -n 40' || true
+          done

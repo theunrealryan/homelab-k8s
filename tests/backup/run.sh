@@ -18,7 +18,7 @@ echo "kubectl $*" >>"$STUB_LOG"
 if [ "${STUB_HANG:-}" = kubectl ]; then exec "$REAL_SLEEP" 600; fi
 if [ "$(grep -c '^kubectl ' "$STUB_LOG")" -le "${STUB_API_DOWN:-0}" ]; then exit 1; fi
 case "$*" in
-  *"pg_restore --list"*) cat >/dev/null ;;
+  *"pg_restore -f -"*) cat >/dev/null; echo "COPY public.tasks (id) FROM stdin;" ;;
   *"pg_restore -U postgres"*) cat >/dev/null ;;
   *"pg_dump -U postgres"*) echo dump ;;
   *psql*) echo 3 ;;
@@ -128,7 +128,7 @@ run_restore 0 0
 verdict "REPLICAS=0 aborta" 1 "$rc"
 
 cluster_keep=$(grep -A1 'name: KEEP$' "$repo/k8s/base/postgres-backup.yaml" | sed -n 's/.*value: "\([0-9]*\)"$/\1/p')
-offsite_keep=$(sed -n 's/^keep="${KEEP:-\([0-9]*\)}"$/\1/p' "$repo/scripts/offsite-backup.sh")
+offsite_keep=$(sed -n 's/^keep="${OFFSITE_KEEP:-\([0-9]*\)}"$/\1/p' "$repo/scripts/offsite-backup.sh")
 verdict "a cópia externa guarda pelo menos os dumps do cluster (${cluster_keep:-?} e ${offsite_keep:-?})" 1 "$([ "${offsite_keep:-0}" -ge "${cluster_keep:-9999}" ] && echo 1 || echo 0)"
 
 state="$work/infra/terraform/terraform.tfstate"
@@ -240,7 +240,7 @@ for tool in kubectl docker docker-cp; do
   verdict "$tool travado não prende o script" 1 "$([ $((SECONDS - start)) -lt 60 ] && echo 1 || echo 0)"
 done
 
-run_offsite TF_STATE= KEEP=1 STUB_RECENT="$recent" STUB_RM_FAILS=20260101T000000Z.dump.age
+run_offsite TF_STATE= OFFSITE_KEEP=1 STUB_RECENT="$recent" STUB_RM_FAILS=20260101T000000Z.dump.age
 verdict "falha ao apagar cópia antiga falha a rodada" 1 "$rc"
 verdict "falha ao apagar cópia antiga não atualiza a métrica" 0 "$(metric_writes)"
 
@@ -319,6 +319,13 @@ run_again
 verdict "chave pública repetida no arquivo não conta como troca" 0 "$(encryptions)"
 
 seed
+before=$(copies)
+run_again KEEP=1
+verdict "KEEP=1, que o pitr-restore.sh usa para manter o pod, não apaga nenhuma cópia externa" "0 $before" "$rc $(copies)"
+run_again OFFSITE_KEEP=1
+verdict "OFFSITE_KEEP=1 deixa só a cópia mais nova" "./tasks-dev/$recent.age ./terraform/$state_name" "$(copies | xargs)"
+
+seed
 run_again
 : >"$dest/tasks-dev/$first.age"
 : >"$dest/terraform/$state_name"
@@ -372,7 +379,7 @@ verdict "troca da chave avisa quantas cópias ficaram com a antiga" 1 "$(logged 
 verdict "troca da chave não avisa do state, que não tem cópia antiga" 0 "$(logged 'terraform: .* fora da origem')"
 run_again
 verdict "rodada depois da troca não cifra nada" 0 "$(encryptions)"
-run_again KEEP=1
+run_again OFFSITE_KEEP=1
 verdict "a retenção não apaga as cópias guardadas" "age1velha age1velha" "$(key_of "tasks-dev/$first.age.$old") $(key_of "tasks-dev/$recent.age.$old")"
 seed
 run_again
@@ -430,25 +437,38 @@ echo "kubectl $*" >>"$STUB_LOG"
 interrupt() {
   if [ "${STUB_SIGNAL_AT:-}" = "$1" ]; then kill -s "$STUB_SIGNAL" "$(cat "$STUB_OID.pid")"; fi
 }
+dump_as() {
+  case "${STUB_DUMP:-ok}" in
+    ok) echo "$1" ;;
+    cut) echo cortado ;;
+    *) echo "$1"; exit 1 ;;
+  esac
+}
 gone() { [ "${STUB_RESTORE:-}" = pod-gone ] && grep -q 'pg_restore -U postgres' "$STUB_LOG"; }
 case "$*" in
   *"scale deploy/tasks-api --replicas=0"*) echo "$PPID" >"$STUB_OID.pid" ;;
+  *"wait --for=delete"*) [ -z "${STUB_LEFT:-}" ] || exit 1 ;;
+  *"get pod -l app.kubernetes.io/name=tasks-api"*) echo "${STUB_LEFT:-}" ;;
   *"create --dry-run=server"*)
     cat >"$STUB_OID.pod"
     if [ -n "${STUB_ADMISSION:-}" ]; then echo "$STUB_ADMISSION" >&2; exit 1; fi
     ;;
   *"get deploy tasks-api"*spec.template.spec*) printf '{"containers":[]}' ;;
   *"apply "*) cat >"$STUB_OID.yaml" ;;
-  *"cat /tmp/gap"*) echo "${STUB_GAP:-}" ;;
+  *"cat /tmp/warnings"*) echo "${STUB_GAP:-}" ;;
   *statefulset*volumes*) echo wal-scripts ;;
   *statefulset*.image*) echo image ;;
   *"statefulset postgres"*) echo "postgres wal-archiver" ;;
   *"pod postgres-pitr -o name"*) exit 1 ;;
   *"pod postgres-pitr -o jsonpath"*) echo "Running True" ;;
   *system_identifier*) echo 111 ;;
-  *"pg_dump -Fc"*) echo novo; [ "${STUB_DUMP:-ok}" = ok ] || exit 1 ;;
-  *"pg_dump -U postgres"*) echo estado-atual; [ "${STUB_DUMP:-ok}" = ok ] || exit 1 ;;
-  *"pg_restore --list"*) cat >/dev/null ;;
+  *"pg_dump -Fc"*) dump_as novo ;;
+  *"pg_dump -U postgres"*) dump_as estado-atual ;;
+  *"pg_restore -f -"*)
+    source=$(cat)
+    [[ $source == *sem-tabela* || $* == *">/dev/null"* ]] || echo "COPY public.tasks (id) FROM stdin;"
+    [[ $source != *cortado* ]] || exit 1
+    ;;
   *"pg_restore -U postgres"*)
     cat >/dev/null
     interrupt restore
@@ -484,10 +504,11 @@ run_safe_restore() {
   rm -rf "$rs/dumps"
   mkdir -p "$rs/dumps"
   for n in $(seq 10 40); do echo "dump $n" >"$rs/dumps/tasks-dev-202601$n-210000.dump"; done
+  [ -z "${source_dump:-}" ] || echo "$source_dump" >"$rs/dumps/tasks-dev-20260110-210000.dump"
   echo "${start_oid:-100}" >"$rs/oid"
   took=$SECONDS
   env -u REPLICAS -u SKIP_SAFETY_DUMP "$@" PATH="$rs/bin:$work/bin:$PATH" STUB_OID="$rs/oid" BACKUP_DIR="$rs/dumps" \
-    bash "$rs/scripts/restore.sh" tasks-dev "$rs/dumps/tasks-dev-20260110-210000.dump" ctx >"$rs/out.txt" 2>&1 || rc=$?
+    ${limit:+timeout "$limit"} bash "$rs/scripts/restore.sh" "${ns:-tasks-dev}" "$rs/dumps/tasks-dev-20260110-210000.dump" ctx >"$rs/out.txt" 2>&1 || rc=$?
   took=$((SECONDS - took))
 }
 said() { grep -cE "$1" "$rs/out.txt" || true; }
@@ -505,12 +526,24 @@ dumps_with() { { grep -l "$1" "$rs/dumps/"*.dump || true; } | wc -l | tr -d ' ';
 
 run_safe_restore
 verdict "restore com dump de segurança termina com 0" 0 "$rc"
-verdict "o dump de segurança sai com a API parada e antes do --clean" 1 "$(in_order 'scale .*--replicas=0' 'wait --for=delete' 'pg_dump -U postgres' 'pg_restore -U postgres .*--clean')"
+verdict "o dump de segurança sai com a API parada e antes do --clean" 1 "$(in_order 'scale .*--replicas=0' 'wait --for=delete' 'pg_dump -U postgres' 'pg_restore -U postgres .*--clean .*--single-transaction')"
 verdict "o estado anterior fica guardado" 1 "$(dumps_with '^estado-atual$')"
 verdict "o dump de segurança não apaga nenhum dos 31 dumps que já existiam" 31 "$(dumps_with '^dump ')"
 verdict "o dump restaurado continua igual" "dump 10" "$(cat "$rs/dumps/tasks-dev-20260110-210000.dump")"
 
 verdict "o pod de teste leva o spec do Deployment e sai antes de parar a API" "1 1" "$(grep -c '"spec":{"containers":\[\]}}' "$rs/oid.pod" || true) $(in_order 'create --dry-run=server' 'scale .*--replicas=0')"
+
+ns=tasks-prod limit=5
+run_safe_restore CONFIRM=
+verdict "restore do prod sem CONFIRM para antes de falar com o cluster" "1 0" "$([ "$rc" -ne 0 ] && echo 1 || echo 0) $(called '^kubectl')"
+ns=tasks-prod limit=
+run_safe_restore CONFIRM=tasks-prod
+verdict "restore do prod com CONFIRM=tasks-prod restaura" "0 1" "$rc $(called 'tasks-prod exec .* pg_restore -U postgres')"
+ns=
+
+run_safe_restore STUB_LEFT=pod/tasks-api-1
+verdict "pod da API que não sai: falha sem o pg_restore --clean e a API volta" "1 0 1" "$rc $(called 'pg_restore -U postgres') $(called 'scale deploy/tasks-api --replicas=2')"
+verdict "pod da API que não sai: diz o motivo" 1 "$(said 'ainda tem pods')"
 
 run_safe_restore STUB_ADMISSION='admission webhook "policy.sigstore.dev" denied the request'
 verdict "pod recusado pelo cluster: falha sem parar a API" "1 0" "$rc $(called ' scale ')"
@@ -530,6 +563,17 @@ verdict "sem dump de segurança o restore falha" 1 "$rc"
 verdict "sem dump de segurança o pg_restore --clean não roda" 0 "$(called 'pg_restore -U postgres')"
 verdict "sem dump de segurança a API volta" 1 "$(called 'scale deploy/tasks-api --replicas=2')"
 verdict "sem dump de segurança a mensagem diz como seguir" 1 "$(said 'SKIP_SAFETY_DUMP=1')"
+
+run_safe_restore STUB_DUMP=cut
+verdict "dump de segurança cortado, com o kubectl saindo com 0: o banco não é tocado e a API volta" "1 0 1" "$rc $(called 'pg_restore -U postgres') $(called 'scale deploy/tasks-api --replicas=2')"
+verdict "dump de segurança cortado não fica com nome de dump" 0 "$(dumps_with '^cortado$')"
+verdict "dump de segurança cortado: diz o motivo" 1 "$(said 'reler o dump inteiro')"
+
+for source_dump in cortado sem-tabela; do
+  run_safe_restore
+  verdict "dump $source_dump para restaurar: falha sem parar a API" "1 0 1" "$rc $(called ' scale ') $(said 'como um dump inteiro com a tabela tasks')"
+done
+source_dump=
 
 run_safe_restore STUB_DUMP=fail SKIP_SAFETY_DUMP=1
 verdict "SKIP_SAFETY_DUMP=1 restaura um banco que não aceita dump" "0 1" "$rc $(called 'pg_restore -U postgres')"
@@ -602,6 +646,9 @@ rm -f "$rs/pitr.dump"
 run_pitr DUMP="$rs/pitr.dump" STUB_DUMP=fail
 verdict "pg_dump interrompido no pitr-restore.sh falha" 1 "$rc"
 verdict "pg_dump interrompido não deixa arquivo" 0 "$(pitr_files)"
+
+run_pitr DUMP="$rs/pitr.dump" STUB_DUMP=cut
+verdict "pg_dump cortado no pitr-restore.sh falha e não deixa arquivo" "1 0" "$rc $(pitr_files)"
 
 rm -f "$rs/pitr.dump"
 run_pitr DUMP="$rs/pitr.dump"

@@ -60,7 +60,7 @@ Reversão, nesta ordem. O passo "One Postgres image…" do job `manifests` repro
 
 1. Manter a `postgres-provenance` e acrescentar em `policies.yaml` uma política estática para o digest oficial.
 2. Subir o `version` do `infra/terraform/charts/image-policies/Chart.yaml`.
-3. Ajustar o passo "One Postgres image…" do job `manifests` e o `scripts/prod-preflight.sh`, que também recusa uma referência fora do GHCR.
+3. Ajustar o passo "One Postgres image…" do job `manifests`, o job `admission-policy`, que conta as políticas e testa a imagem do GHCR, e o `scripts/prod-preflight.sh`, que também recusa uma referência fora do GHCR.
 4. No mesmo PR, apontar o StatefulSet, o CronJob e o serviço do CI para o digest oficial.
 5. Depois do merge, rodar o `terraform apply`.
 6. Só então fazer o sync do prod no Argo CD.

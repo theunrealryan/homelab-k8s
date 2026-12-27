@@ -2,4 +2,4 @@ apiVersion: v2
 name: homelab-ca
 description: Local root CA and ClusterIssuers for the homelab ingress certificates.
 type: application
-version: 0.1.0
+version: 0.2.0

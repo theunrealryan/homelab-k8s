@@ -4,7 +4,7 @@ set -euo pipefail
 dest="${OFFSITE_DIR:?defina OFFSITE_DIR com a pasta de destino}"
 recipients="${AGE_RECIPIENTS_FILE:-$HOME/.config/homelab-k8s/age-recipient.txt}"
 age_bin="${AGE:-age}"
-keep="${KEEP:-90}"
+keep="${OFFSITE_KEEP:-90}"
 wait_minutes="${WAIT_MINUTES:-60}"
 cmd_timeout="${CMD_TIMEOUT:-30}"
 copy_timeout="${COPY_TIMEOUT:-600}"
@@ -16,7 +16,7 @@ dump_re='^tasks-[0-9]{8}T[0-9]{6}Z\.dump'
 if [ "$#" -eq 0 ]; then set -- tasks-dev tasks-prod; fi
 
 [ -d "$dest" ] || { echo "OFFSITE_DIR não existe: $dest (crie a pasta dentro da área sincronizada)" >&2; exit 1; }
-[[ $keep =~ ^[1-9][0-9]*$ ]] || { echo "KEEP deve ser um inteiro maior que zero: $keep" >&2; exit 1; }
+[[ $keep =~ ^[1-9][0-9]*$ ]] || { echo "OFFSITE_KEEP deve ser um inteiro maior que zero: $keep" >&2; exit 1; }
 [[ $wait_minutes =~ ^(0|[1-9][0-9]{0,3})$ ]] || { echo "WAIT_MINUTES deve ser um inteiro de 0 a 9999: $wait_minutes" >&2; exit 1; }
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*" | tee -a "$dest/offsite-backup.log"; }
 trap 'log "erro na linha $LINENO"' ERR
