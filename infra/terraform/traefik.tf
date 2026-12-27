@@ -71,6 +71,10 @@ resource "kubernetes_manifest" "traefik_config" {
         additionalArguments = [
           "--providers.kubernetesingress.disableClusterScopeResources=false",
           "--serversTransport.forwardingTimeouts.dialTimeout=1s",
+          "--accesslog=true",
+          "--accesslog.format=json",
+          "--accesslog.filters.statuscodes=429,499,500-599",
+          "--accesslog.filters.minduration=300ms",
         ]
         tolerations = concat(local.traefik_k3s_tolerations, local.traefik_dead_node_tolerations)
         metrics = {
