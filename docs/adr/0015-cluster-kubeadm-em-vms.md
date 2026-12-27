@@ -73,7 +73,7 @@ Exceções ao pin por digest que sobram:
 - O chart do Traefik é fixado por versão, não por digest.
 - O OVA vem de uma pasta datada com SHA-256 fixado. O Ubuntu mantém poucas (havia 6 em 20/12), então a fixada some mais cedo ou mais tarde.
 - A chave de `pkgs.k8s.io` é conferida pelo fingerprint `DE15 B144 86CD 377B 9E87 6E1A 2346 54DA 9A29 6436`, que está no [issue kubernetes/release#4552](https://github.com/kubernetes/release/issues/4552). Antes de importar qualquer VM, o `up.sh` confere o fingerprint e a validade, e aborta se um dos dois falhar.
-- Os pins do `up.sh` não têm comentário `# renovate:` e o `renovate.json` não lê `cluster/kubeadm/`. São o retrato de 20/12/2026 e mudam à mão. O pin do prometheus-operator tem um segundo dono, o `ci.yml`, que o Renovate atualiza; o job `manifests` falha se o `up.sh` e o `ci.yml` divergirem, e a nota do PR do Renovate lembra de mudar o `up.sh`. O mesmo job confere que o digest do busybox do `up.sh` é o do `netpol-check.sh`.
+- Os pins do `up.sh` não têm comentário `# renovate:` e o `renovate.json` não lê `cluster/kubeadm/`. São o retrato de 20/12/2026 e mudam à mão. O pin do prometheus-operator também está no `ci.yml`, e o job `manifests` falha se os dois divergirem. O `renovate.json` cobre o do `ci.yml`, com uma nota para mudar o `up.sh`, mas o app do Renovate ainda não está instalado: hoje os dois mudam à mão. O mesmo job confere que o digest do busybox do `up.sh` é o do `netpol-check.sh`.
 
 As variáveis que trocam esses valores estão em [Cluster kubeadm em VMs](../kubeadm.md).
 

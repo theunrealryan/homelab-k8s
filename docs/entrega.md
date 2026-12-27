@@ -164,7 +164,7 @@ No Linux, se o banco NSS não existir, `certutil -d sql:$HOME/.pki/nssdb -N --em
 
 Os comandos do Linux foram rodados num container Ubuntu 24.04 descartável, com uma CA de teste de mesmo nome e com name constraints: o `openssl verify` de um certificado dela só passou entre a instalação e a remoção, e o `curl` conectou depois da primeira e deixou de conectar depois da segunda. No banco NSS, a conferência foi pela lista do `certutil -L`.
 
-O Firefox usa o próprio repositório de certificados e não lê o do Windows. O curl do Git Bash usa Schannel, que exige checagem de revogação e recusa uma CA sem CRL com `CERT_TRUST_REVOCATION_STATUS_UNKNOWN`. Por isso o `smoke.sh` passa `--ssl-revoke-best-effort`, que não tem efeito nos outros backends.
+O Firefox tem o próprio repositório de certificados e, desde a versão 120, também aceita por padrão as CAs instaladas no Windows e no macOS. O curl do Git Bash usa Schannel, que exige checagem de revogação e recusa uma CA sem CRL com `CERT_TRUST_REVOCATION_STATUS_UNKNOWN`. Por isso o `smoke.sh` passa `--ssl-revoke-best-effort`, que não tem efeito nos outros backends.
 
 No dev, sem a CA o curl recusa a conexão. O alerta `CertificateExpiringSoon` (menos de 20 dias de validade) entrou em `pending` com um certificado de teste de 24 h. A renovação forçada, o certificado fora da constraint e as 15 de 169 requisições sem resposta ao abrir a porta 8443 estão nas [consequências da ADR 0009](adr/0009-tls-com-ca-local-na-porta-8443.md#consequências).
 
