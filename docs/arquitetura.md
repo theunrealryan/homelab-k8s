@@ -190,6 +190,7 @@ Mais da metade dos `.sh` fica em `tests/`, onde está o maior, o `tests/backup/r
 .
 ├─ app/                     # API Flask, contrato OpenAPI, testes e Dockerfile
 ├─ cluster/k3d.yaml         # Definição do cluster local
+├─ cluster/audit-policy.yaml # O que o audit log da API do Kubernetes registra
 ├─ cluster/kubeadm/         # Cluster kubeadm em duas VMs do VirtualBox
 ├─ docs/                    # Documentação por assunto
 ├─ docs/img/                # Diagramas em PNG e as fontes para regenerar (src/)

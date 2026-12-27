@@ -6,7 +6,7 @@ servers: 1
 agents: 2
 subnet: "172.20.0.0/16"
 # renovate: datasource=docker depName=rancher/k3s versioning=regex:^v(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)-k3s(?<build>\d+)$
-image: rancher/k3s:v1.35.12-k3s1@sha256:e3b28e9af06f7e25ca4a056d340ef52ca43d47f85b68455b723d72ef4e96a49a
+image: rancher/k3s:v1.37.4-k3s1@sha256:df13d70f3ae9f8b4fc60516ef6c78d6f7da7367e41016611ed9a7f2e9b804f9a
 kubeAPI:
   host: 127.0.0.1
   hostIP: 127.0.0.1
@@ -18,15 +18,37 @@ ports:
   - port: 127.0.0.1:8443:443
     nodeFilters:
       - loadbalancer
+files:
+  - description: Kubernetes API audit policy
+    source: audit-policy.yaml
+    destination: /etc/rancher/k3s/audit-policy.yaml
+    nodeFilters:
+      - server:*
 options:
   k3d:
     wait: true
+    timeout: 5m
     loadbalancer:
       configOverrides:
         - settings.workerConnections=8192
   k3s:
     extraArgs:
       - arg: --secrets-encryption
+        nodeFilters:
+          - server:*
+      - arg: --kube-apiserver-arg=audit-policy-file=/etc/rancher/k3s/audit-policy.yaml
+        nodeFilters:
+          - server:*
+      - arg: --kube-apiserver-arg=audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log
+        nodeFilters:
+          - server:*
+      - arg: --kube-apiserver-arg=audit-log-maxage=30
+        nodeFilters:
+          - server:*
+      - arg: --kube-apiserver-arg=audit-log-maxbackup=10
+        nodeFilters:
+          - server:*
+      - arg: --kube-apiserver-arg=audit-log-maxsize=100
         nodeFilters:
           - server:*
   kubeconfig:
