@@ -59,7 +59,7 @@ Medições feitas num notebook com Intel i5-11320H e 32 GB de RAM; o Docker Desk
 
 ## Como subir
 
-Pré-requisitos: Docker, k3d, kubectl, Terraform, curl, jq e o GitHub CLI autenticado. As portas 8080, 8443 e 6550 do `127.0.0.1` e cerca de 5 GiB de memória precisam estar livres. No Windows, rode no Git Bash. As versões usadas estão em [Pré-requisitos](docs/bootstrap.md#pré-requisitos).
+Pré-requisitos: Docker, k3d, kubectl, Terraform, curl, jq e o GitHub CLI autenticado. As portas 8080, 8443 e 6550 do `127.0.0.1`, a rede `172.20.0.0/16` do Docker e cerca de 5 GiB de memória precisam estar livres. No Windows, rode no Git Bash. As versões usadas estão em [Pré-requisitos](docs/bootstrap.md#pré-requisitos).
 
 ```bash
 bash scripts/bootstrap.sh
