@@ -56,7 +56,7 @@ variable "chart_versions" {
     # renovate: datasource=helm depName=argocd-apps registryUrl=https://argoproj.github.io/argo-helm
     argocd_apps = "2.0.10"
     # renovate: datasource=helm depName=cert-manager registryUrl=https://charts.jetstack.io
-    cert_manager = "v1.21.4"
+    cert_manager = "v1.22.0"
     # renovate: datasource=helm depName=policy-controller registryUrl=https://sigstore.github.io/helm-charts
     policy_controller = "0.10.8"
   }
