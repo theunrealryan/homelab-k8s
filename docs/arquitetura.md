@@ -165,7 +165,7 @@ flowchart TB
 | Cluster | K3s via [k3d](https://k3d.io) (K3s em containers Docker), criado por `scripts/bootstrap.sh` com `cluster/k3d.yaml` | Sobe em cerca de um minuto e roda igual no CI. Já traz Traefik, metrics-server, local-path e controlador de NetworkPolicy |
 | Ingress | Traefik embutido no K3s | Mesmo proxy da fase Swarm; as *labels* viraram objetos `Ingress` |
 | Manifests | Kustomize com `base`, `overlays/dev`, `overlays/prod` e *components* de monitoramento, TLS e arquivamento de WAL | Overlays de dev e prod sem template; o `kubectl` já aplica com `-k` ([ADR 0001](adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)) |
-| Deploy do prod | Argo CD lendo `k8s/overlays/prod` da `main`, sync manual | O `prod-sync.sh` recusa SHA fora da `main`, que só recebe PR com `app`, `manifests`, `terraform` e `e2e` verdes; o dev segue com `kubectl apply` antes do PR ([ADR 0008](adr/0008-argo-cd-so-no-prod-com-sync-manual.md)) |
+| Deploy do prod | Argo CD lendo `k8s/overlays/prod` da `main`, sync manual | O `prod-sync.sh` recusa SHA fora da `main`, a menos que receba `--unmerged`; a `main` só recebe PR com `app`, `manifests`, `terraform` e `e2e` verdes; o dev segue com `kubectl apply` antes do PR ([ADR 0008](adr/0008-argo-cd-so-no-prod-com-sync-manual.md)) |
 | Add-ons | Terraform com os providers `helm` e `kubernetes`, dentro do cluster que o k3d já criou | Versões de chart fixadas e `plan` antes de mudar ([ADR 0001](adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)) |
 | Métricas | kube-prometheus-stack | Prometheus Operator descobre a API por `ServiceMonitor` |
 | Logs | Loki monolítico + Grafana Alloy | O Promtail chegou ao fim de vida em mar/2026; o Alloy lê os logs pela API do Kubernetes |

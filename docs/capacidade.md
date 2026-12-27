@@ -210,7 +210,7 @@ nós = teto(máx(request de memória ÷ memória que sobra num nó, request de C
 
 O request é o dos pods que não são de DaemonSet, e o que sobra num nó é o alocável que o Kubernetes anuncia menos o que os DaemonSets pedem. Aqui os DaemonSets não têm request e o k3d não reserva nada, então sobra o nó inteiro. Num nó real o alocável é menor que o tamanho da máquina, e é ele que entra na conta. O resultado é o mínimo de nós, porque a fórmula não considera o encaixe dos pods em cada um.
 
-As entradas deste cluster:
+As entradas deste cluster em 25/12/2026. A sonda do prod, criada no dia seguinte, soma 32 MiB e 5m: o total declarado passou a 3.614 MiB e 1.290m, e o número de nós dos cenários continua o mesmo.
 
 | Entrada | Valor | Origem |
 | --- | --- | --- |

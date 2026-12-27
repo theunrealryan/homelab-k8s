@@ -30,7 +30,7 @@ Um método fora de `GET`, `HEAD`, `POST`, `PUT`, `DELETE`, `OPTIONS` e `PATCH` e
 
 ### Alertas do projeto
 
-Os 24 ficam em `additionalPrometheusRulesMap`, e cada um leva a anotação `runbook_url` para a seção dele: 8 no [runbook da API](runbooks/tasks-api.md), 11 no [da plataforma](runbooks/platform.md) e 5 no [de backup](runbooks/backup.md). Três existem porque os outros dependem deles para disparar ou valer:
+Os 24 ficam em `additionalPrometheusRulesMap`, e cada um leva a anotação `runbook_url` para a seção dele: 8 no [runbook da API](runbooks/tasks-api.md), 11 no [da plataforma](runbooks/platform.md) e 5 no [de backup](runbooks/backup.md). Sete existem porque outros dependem deles para disparar ou valer. `TraefikMetricsDown`, `CertManagerMetricsAbsent`, `ArgoMetricsAbsent` e `OffsiteBackupMetricAbsent` avisam que falta a métrica de outro alerta. Os outros três:
 
 - `PolicyControllerWebhookDown`, `critical`: sem o webhook, o status do prod congela e o `TasksApiNoReplicasAvailable` fica cego.
 - `KubeStateMetricsDown`, `critical`: sem o kube-state-metrics, o `PolicyControllerWebhookDown`, o `TasksApiNoReplicasAvailable` e os alertas de backup no cluster ficam mudos.
@@ -131,7 +131,7 @@ Só o seletor é avaliado, não a expressão inteira: `up{job="tasks-api"} == 0`
 As exceções ficam em `EXEMPTIONS`, em `tests/signals/check.py`, cada uma com o motivo. Uma exceção com `label` ainda exige que a métrica exista com qualquer valor desse label, e uma que não corresponde mais a nenhum seletor do repositório falha o teste. São nove, de dois tipos:
 
 - Oito de evento, em que a série só nasce quando algo acontece: um 5xx, um Job que falhou, um container preso, uma Application fora de sync, a cópia do backup para fora do cluster, que o runner não faz. Se a série aparece durante o bootstrap, o teste só registra `com série` no log.
-- Uma estrutural, a dos painéis do HPA no `tasks-dev`: só o overlay do prod tem HPA, então os dois ficam vazios no dev. Se o seletor passa a achar série, o teste falha, para a lista não envelhecer.
+- Uma estrutural, a das duas consultas do HPA no painel Réplicas da API: só o overlay do prod tem HPA, então no dev o painel mostra só as réplicas prontas. Se o seletor passa a achar série, o teste falha, para a lista não envelhecer.
 
 Com três quebras de propósito num branch descartável (um valor de `service`, um nome de label e um nome de métrica errados), o teste falhou e apontou cada uma, com arquivo e seletor ([run 50941028327](https://github.com/theunrealryan/homelab-k8s/actions/runs/50941028327), 22/12/2026).
 
