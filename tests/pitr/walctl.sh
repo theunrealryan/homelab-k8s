@@ -74,6 +74,29 @@ check() {
   fi
 }
 
+cat >"$work/bin/pg_controldata" <<'EOS'
+#!/bin/sh
+echo "Database system identifier:           111"
+EOS
+cat >"$work/bin/sync" <<'EOS'
+#!/bin/sh
+echo "$@" >>"$SYNC_CALLS"
+[ -z "${STUB_SYNC_FAIL:-}" ] || exit 1
+[ -z "${STUB_SYNC_KILL:-}" ] || [ ! -d "$1" ] || kill -9 "$PPID"
+EOS
+chmod +x "$work/bin/"*
+sed "s|/wal-archive/|$work/archive/|" "$comp/archive.sh" >"$work/archive.sh"
+head -c 100000 /dev/urandom >"$work/segment"
+archive() { env PATH="$work/bin:$PATH" SYNC_CALLS="$work/calls-sync" "$@" sh "$work/archive.sh" "$work/segment" 000000010000000000000001; }
+archive STUB_SYNC_KILL=1 2>/dev/null || true
+: >"$work/calls-sync"
+check "segmento já arquivado, com o script morto antes do sync do diretório, é aceito na repetição" '[ -f "$work/archive/111/wal/000000010000000000000001.gz" ] && archive'
+check "a repetição persiste o segmento e o diretório antes de confirmar" 'grep -q "000000010000000000000001.gz $work/archive/111/wal$" "$work/calls-sync"'
+check "a repetição não confirma quando o sync falha" '! archive STUB_SYNC_FAIL=1'
+head -c 100000 /dev/urandom >"$work/segment"
+check "segmento já arquivado com outro conteúdo é recusado" '! archive'
+rm "$work/bin/sync"
+
 new_root foreign
 mk_base "$root/111/base" "$(stamp '2 hours')" 1024
 mk_base "$root/111/base" "$(stamp '1 hour')" 1024
@@ -88,26 +111,30 @@ check "o arquivo de outro identificador não conta no orçamento do atual: as 2 
 new_root verify-fails
 mk_base "$root/111/base" "$(stamp '3 days')" 1024
 mk_base "$root/111/base" "$(stamp '2 days')" 1024
+before=$(ls "$root/111/base")
 out=$(run_tick ARCHIVE_CAPACITY_MB=100 STUB_VERIFY=fail)
 echo "$out"
-check "base nova recusada pelo pg_verifybackup não custa nenhuma base antiga quando cabe no PVC" '[ "$(ls "$root/111/base" | wc -l)" -eq 2 ]'
+check "base nova recusada pelo pg_verifybackup não entra nem custa nenhuma base antiga quando cabe no PVC" '[ "$(ls "$root/111/base")" = "'"$before"'" ]'
 check "a base recusada não sobra no arquivo" '[ -z "$(ls -A "$root/111/base" | grep "^\.partial")" ]'
 
 new_root no-room
 mk_base "$root/111/base" "$(stamp '3 days')" 1024
-mk_base "$root/111/base" "$(stamp '2 days')" 1024
+kept=$(stamp '2 days')
+mk_base "$root/111/base" "$kept" 1024
 out=$(run_tick ARCHIVE_CAPACITY_MB=2 STUB_VERIFY=fail)
 echo "$out"
-check "sem espaço para duas bases, descarta a mais antiga" '[ "$(ls "$root/111/base" | wc -l)" -eq 1 ]'
-check "a base nova que falha com uma só restando registra ERRO" 'grep -q "ERRO.*só resta uma base" <<<"$out"'
+check "sem espaço para duas bases, descarta a mais antiga" '[ "$(ls "$root/111/base")" = "$kept" ]'
+check "a base nova que falha com uma só restando registra ERRO" 'grep -q "ERRO base nova falhou" <<<"$out"'
 
 new_root happy
 oldest=$(stamp '3 days')
 mk_base "$root/111/base" "$oldest" 1024
 mk_base "$root/111/base" "$(stamp '2 days')" 1024
+touch "$root/111/wal/000000010000000000000002.gz"
 out=$(run_tick ARCHIVE_CAPACITY_MB=200 RM_CALLS="$work/calls-rm")
 echo "$out"
 check "base verificada entra e a mais antiga sai" '[ "$(ls "$root/111/base" | wc -l)" -eq 2 ] && [ ! -d "$root/111/base/$oldest" ]'
+check "do WAL sai só o segmento anterior ao início da base mais antiga que fica" '[ "$(ls "$root/111/wal" | tr "\n" " ")" = "000000010000000000000003.gz 000000010000000000000004.gz " ]'
 check "a base mais antiga perde o nome final antes de ser apagada" 'grep -q "^\.partial-.*$oldest" "$work/calls-rm" && ! grep -qx "$oldest" "$work/calls-rm"'
 
 new_root idle
@@ -118,6 +145,15 @@ out=$(run_tick ARCHIVE_CAPACITY_MB=100 WALCTL_ROUND=1 CALLS="$work/calls-idle")
 check "rodada sem base devida nem manutenção não executa nenhum cliente do Postgres" '[ ! -s "$work/calls-idle" ]'
 out=$(run_tick ARCHIVE_CAPACITY_MB=100 WALCTL_ROUND=10 CALLS="$work/calls-full")
 check "a cada 10 rodadas consulta o banco de novo" 'grep -q psql "$work/calls-full"'
+
+new_root future
+mk_base "$root/111/base" "$(stamp '-10 days')" 1024
+out=$(run_tick ARCHIVE_CAPACITY_MB=100)
+check "base com carimbo no futuro registra ERRO" 'grep -q "ERRO base .* está no futuro" <<<"$out"'
+new_root near-future
+mk_base "$root/111/base" "$(stamp '-200 seconds')" 1024
+out=$(run_tick ARCHIVE_CAPACITY_MB=100)
+check "um salto dentro da margem de 300 s não registra ERRO" '! grep -q ERRO <<<"$out"'
 
 new_root renewed
 mk_base "$root/111/base" "$(stamp '1 hour')" 1024

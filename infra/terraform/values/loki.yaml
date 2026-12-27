@@ -1,5 +1,8 @@
 deploymentMode: Monolithic
 
+defaults:
+  automountServiceAccountToken: false
+
 loki:
   auth_enabled: false
   analytics:

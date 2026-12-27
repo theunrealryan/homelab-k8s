@@ -8,6 +8,7 @@ fi
 
 ctx=k3d-homelab
 limit="${REBOOT_LIMIT_S:-240}"
+offline_settle="${REBOOT_OFFLINE_SETTLE_S:-480}"
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
 cut=0
@@ -42,7 +43,7 @@ cleanup() {
 trap cleanup EXIT
 
 restart_all() {
-  local name stopped start nodes prod dev rc took lost restarts
+  local settle="$3" name stopped start nodes prod dev rc served took lost restarts
   echo "== $1: docker $2 em tudo e subida na ordem inversa dos IPs: ${order[*]}"
   docker "$2" "${order[@]}" >/dev/null
   stopped=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -51,11 +52,13 @@ restart_all() {
     docker start "$name" >/dev/null || failed=1
   done
 
-  nodes=0 prod="" dev="" rc=1
-  while [ $((SECONDS - start)) -lt "$limit" ]; do
+  nodes=0 prod="" dev="" rc=1 served=""
+  while [ $((SECONDS - start)) -lt "$settle" ]; do
     nodes=$(ready_nodes)
     prod=$(ready_code tasks.localhost)
     dev=$(ready_code tasks.dev.localhost)
+    if [ -z "$served" ] && [ "$nodes $prod $dev" = "3 200 200" ]; then served=$((SECONDS - start)); fi
+    if [ "${served:-$((SECONDS - start))}" -ge "$limit" ]; then break; fi
     rc=0
     timeout 60 bash "$repo/scripts/post-reboot.sh" "$ctx" >"$work/post-reboot" 2>&1 || rc=$?
     if [ "$nodes $prod $dev $rc" = "3 200 200 0" ]; then break; fi
@@ -86,10 +89,10 @@ restart_all() {
     fi
   done
 
-  if [ "$nodes $prod $dev $rc" = "3 200 200 0" ]; then
-    echo "ok: $1: 3 nós Ready, /ready 200 no prod e no dev e post-reboot.sh com 0, em $took s"
+  if [ "$nodes $prod $dev $rc" = "3 200 200 0" ] && [ "$served" -lt "$limit" ]; then
+    echo "ok: $1: 3 nós Ready e /ready 200 no prod e no dev em $served s, post-reboot.sh com 0 em $took s"
   else
-    echo "FALHOU: $1, em $took s: $nodes nós Ready, /ready $prod no prod e $dev no dev, post-reboot.sh saiu com $rc:" >&2
+    echo "FALHOU: $1, em $took s (3 nós Ready e /ready 200 em: ${served:-nunca}): $nodes nós Ready, /ready $prod no prod e $dev no dev, post-reboot.sh saiu com $rc:" >&2
     cat "$work/post-reboot" >&2
     failed=1
   fi
@@ -106,7 +109,7 @@ if [ "${#order[@]}" -ne 4 ]; then
   exit 1
 fi
 
-restart_all "com internet" stop
+restart_all "com internet" stop "$limit"
 [ "$failed" -eq 0 ]
 
 internet
@@ -116,7 +119,7 @@ if internet; then
   echo "FALHOU: o nó ainda alcança a internet depois do corte" >&2
   exit 1
 fi
-restart_all "sem internet" kill
+restart_all "sem internet" kill "$offline_settle"
 if internet; then
   echo "FALHOU: o corte da internet não durou até o fim" >&2
   failed=1

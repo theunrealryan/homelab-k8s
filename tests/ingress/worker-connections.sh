@@ -38,9 +38,9 @@ echo "worker_connections em uso: $current; padrão de referência do k3d: $defau
 echo "workers: $workers; conexões de cliente por worker no padrão: $per_worker; conexões a abrir: $n"
 
 nofile=$(lbx sh -c 'for p in $(ps -o pid,args | awk "/^ *[0-9]+ +nginx: worker/ {print \$1}"); do awk "/Max open files/ {print \$4}" /proc/$p/limits; done' | sort -n | head -n1)
-echo "nofile do menor worker: $nofile (cada conexão proxied usa 2 descritores; precisa de $((current * 2)))"
-if [ "$nofile" -lt $((current * 2)) ]; then
-  bad "nofile $nofile menor que 2 x worker_connections ($((current * 2)))"
+echo "nofile do menor worker: $nofile (cada vaga de worker_connections usa 1 descritor; precisa de mais de $current)"
+if [ "$nofile" -le "$current" ]; then
+  bad "nofile $nofile não passa de worker_connections ($current)"
 fi
 
 ulimit -n "$(ulimit -Hn)" 2>/dev/null || true

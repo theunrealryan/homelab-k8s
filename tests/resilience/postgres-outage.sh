@@ -163,7 +163,7 @@ else
   cat "$tmp/summary.json"
   echo
   if ! jq -e '.failed | length == 0' "$tmp/summary.json" >/dev/null; then
-    bad "houve resposta fora de 2xx e 503, iteração descartada ou latência máxima acima de ${max_latency} ms"
+    bad "houve resposta fora de 2xx e 503 ou latência máxima acima de ${max_latency} ms"
   fi
 fi
 

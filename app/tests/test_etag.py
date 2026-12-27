@@ -135,6 +135,14 @@ def test_parse_star_and_weak_rules():
     assert parse('"3" "4"', allow_weak=True) == frozenset()
 
 
-@pytest.mark.parametrize("header", ['"3",', ',"3"', '"3" ,, "4"', "W/3", '"3"x'])
+@pytest.mark.parametrize(
+    ("header", "versions"),
+    [('"3",', {3}), (',"3"', {3}), ('"3" ,, "4"', {3, 4}), (' , "3" , ,', {3})],
+)
+def test_parse_ignores_empty_list_elements(header, versions):
+    assert parse(header, allow_weak=True) == versions
+
+
+@pytest.mark.parametrize("header", ["W/3", '"3"x', '"3" "4"', '"1", x', "", ","])
 def test_parse_rejects_malformed_lists(header):
     assert parse(header, allow_weak=True) == frozenset()

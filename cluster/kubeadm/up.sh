@@ -41,11 +41,11 @@ local_path_version=v0.0.39
 local_path_sha256=6e588dc255fea9799e13e5d34336fbd84fe1d9a9700acf61c6dd6138cc754103
 local_path_image=docker.io/rancher/local-path-provisioner:v0.0.39@sha256:1032cd465cdc5be1a30ac0516d19faa853effcb8affba6b5a3d9c71779dc54a7
 local_path_helper_image=docker.io/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
-traefik_chart_version=43.3.1
-traefik_version=v3.8.2
-traefik_digest=sha256:941d9c397e4e3a22376d0c7d188c441375f42ff6314330a67ab9ea5a21c32968
-prometheus_operator_version=v0.95.2
-servicemonitor_crd_sha256=373fabaf6f5b68c5a155fa94486d4e8a2863c4aa6478b066a62d0767cd86ab1f
+traefik_chart_version=43.4.0
+traefik_version=v3.8.3
+traefik_digest=sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
+prometheus_operator_version=v0.96.0
+servicemonitor_crd_sha256=df0799848d7fcb2beb7c58fbb9443f532a472f55ea12935344c5af8737a3ca75
 
 vm_cpus="${VM_CPUS:-1}"
 [[ "$vm_cpus" =~ ^[1-9][0-9]*$ ]] || { echo "VM_CPUS inválido: $vm_cpus" >&2; exit 1; }
@@ -406,6 +406,8 @@ trap 'stop_seed; rm -rf "$tmp"' EXIT
 cp -R "$root/k8s" "$tmp/k8s"
 sed -i '/^  - tls$/d' "$tmp/k8s/overlays/dev/kustomization.yaml"
 ! grep -qE '^[[:space:]]*- \.?/?tls$' "$tmp/k8s/overlays/dev/kustomization.yaml" || die "component tls não foi removido"
+sed -i '/^  - postgres-backup\.yaml$/d' "$tmp/k8s/base/kustomization.yaml"
+! grep -q 'postgres-backup\.yaml' "$tmp/k8s/base/kustomization.yaml" || die "o CronJob de backup não foi removido"
 crd="$work/servicemonitors.yaml"
 curl -fsSL --retry 3 -o "$(wp "$crd")" "https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/$prometheus_operator_version/example/prometheus-operator-crd/monitoring.coreos.com_servicemonitors.yaml"
 echo "$servicemonitor_crd_sha256  $crd" | sha256sum -c -
