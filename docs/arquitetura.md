@@ -6,16 +6,17 @@
 
 O projeto mostra cada capacidade uma vez, na forma que ela teria num ambiente de produção, num único notebook. Isso define alguns limites:
 
-- Os três nós do k3d são containers no mesmo host e no mesmo disco. Topology spread, PDB e réplicas mostram a configuração; uma falha do notebook derruba tudo.
+- Os três nós do k3d são containers no mesmo host e no mesmo disco. Uma falha do notebook derruba tudo. Com um só nó morto, o efeito depende do que estava nele ([Perda de um nó](medicoes.md#perda-de-um-nó)):
+  - Traefik: o prod para por cerca de 1 min e meio.
+  - Uma das 2 réplicas da API: de 6% a 8% das requisições falham por cerca de 50 s.
+  - Postgres: o prod para até o nó voltar ou até alguém [restaurar o dump em outro nó](runbooks/backup.md#o-nó-não-volta), perdendo o que veio depois dele.
 - Postgres, Alertmanager, Prometheus e o Traefik (o padrão do K3s) têm uma réplica cada. O Prometheus guarda 3 dias.
 - O `local-path` do K3s não impõe o tamanho do PVC: o kubelet reporta a capacidade do disco virtual do Docker (cerca de 1 TB em `kubelet_volume_stats_capacity_bytes`, nos PVCs do Postgres, do Loki e do Prometheus). Os 1, 2 e 5 GiB do diagrama são só declarativos, e o `KubePersistentVolumeFillingUp` não dispara pelo crescimento do volume. O disco virtual é maior que o do notebook, então os alertas de disco do node-exporter também não veem o disco real enchendo.
-- Os alertas vão para um receiver que grava em log dentro do cluster. Ninguém recebe mensagem.
+- Ninguém recebe mensagem de alerta: o receiver só grava em log ([Roteamento de alertas](observabilidade.md#roteamento-de-alertas)).
 - Os Secrets do K3s são cifrados no datastore com uma chave que fica no mesmo nó. Isso protege uma cópia vazada do arquivo do datastore, não o nó.
 - O repositório tem um mantenedor. Os PRs passam pelos checks obrigatórios e por commits assinados, e quem aprova o merge é o mesmo autor.
 
 ## Arquitetura
-
-As duas imagens do [README](../README.md) mostram a arquitetura e o fluxo de entrega. Os diagramas abaixo têm mais detalhe: o primeiro segue uma requisição e a imagem até o cluster, o segundo mostra onde cada peça roda.
 
 ### Fluxo de uma requisição
 
@@ -57,7 +58,7 @@ flowchart LR
 
 ### Onde cada peça roda
 
-O diagrama abaixo mostra onde cada peça roda: os containers do k3d, os namespaces, os objetos de cada um, os volumes e quem cria cada parte (Terraform ou Kustomize). `tasks-dev` e `tasks-prod` saem da mesma `base`; as diferenças estão marcadas no próprio bloco.
+`tasks-dev` e `tasks-prod` saem da mesma `base`; as diferenças estão marcadas no próprio bloco.
 
 ```mermaid
 flowchart TB
@@ -105,6 +106,7 @@ flowchart TB
         loki["Loki monolítico<br/>filesystem · retenção 72 h"]
         lokipvc[("PVC 5 Gi")]
         alloy["Grafana Alloy<br/>Deployment, 1 réplica"]
+        probe["blackbox exporter<br/>sonda do prod"]
       end
     end
   end
@@ -125,6 +127,8 @@ flowchart TB
   sm -.->|"descoberta"| prom
   prom -->|"scrape :9100"| svcapi
   prom -->|"PodMonitor :metrics"| traefik
+  prom -->|"PodMonitor /probe a cada 30 s"| probe
+  probe -->|"HEAD /ready, Host: tasks.localhost"| traefik
   prom --> prompvc
   alloy -->|"lê logs dos pods"| kapi
   alloy -->|"push"| loki --> lokipvc
@@ -148,7 +152,8 @@ flowchart TB
 | `argocd` | Argo CD (controller, server, repo-server, redis), AppProjects e o Application `tasks-prod`; Roles do Argo no `tasks-prod` | Terraform (`argocd.tf`) |
 | Secret `postgres` | Senhas dos papéis `tasks` e `postgres`, em campo *write-only* | Terraform (`app-secrets.tf`) |
 | Secret `postgres-api` | Senha do papel `tasks_app`, só com DML, que a API usa; o papel vem do `scripts/app-role.sh` | Terraform (`app-secrets.tf`) |
-| `monitoring` | Prometheus, Grafana, Loki, Alloy, alertas, NetworkPolicies e o dashboard | Terraform (`main.tf`) |
+| Secret `postgres-backup` | Senha do papel `backup`, só de leitura, que o CronJob de backup usa; o papel vem do `scripts/backup-role.sh` | Terraform (`app-secrets.tf`) |
+| `monitoring` | Prometheus, Grafana, Loki, Alloy, alertas, a sonda do prod, NetworkPolicies e o dashboard | Terraform (`main.tf`, `alerting.tf` e `probe.tf`) |
 | `cert-manager` | cert-manager, a CA local e os ClusterIssuers | Terraform (`tls.tf`) |
 | `cosign-system` | policy-controller do Sigstore e as ClusterImagePolicies | Terraform (`policy.tf`) |
 | Fora do cluster | CI no GitHub Actions e a imagem no GHCR | `.github/workflows/ci.yml` |
@@ -160,7 +165,7 @@ flowchart TB
 | Cluster | K3s via [k3d](https://k3d.io) (K3s em containers Docker), criado por `scripts/bootstrap.sh` com `cluster/k3d.yaml` | Sobe em cerca de um minuto e roda igual no CI. Já traz Traefik, metrics-server, local-path e controlador de NetworkPolicy |
 | Ingress | Traefik embutido no K3s | Mesmo proxy da fase Swarm; as *labels* viraram objetos `Ingress` |
 | Manifests | Kustomize com `base`, `overlays/dev`, `overlays/prod` e *components* de monitoramento, TLS e arquivamento de WAL | Overlays de dev e prod sem template; o `kubectl` já aplica com `-k` ([ADR 0001](adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)) |
-| Deploy do prod | Argo CD lendo `k8s/overlays/prod` da `main`, sync manual | O sync parte da `main`, que só recebe PR com CI verde; o dev segue com `kubectl apply` antes do PR ([ADR 0008](adr/0008-argo-cd-so-no-prod-com-sync-manual.md)) |
+| Deploy do prod | Argo CD lendo `k8s/overlays/prod` da `main`, sync manual | O `prod-sync.sh` recusa SHA fora da `main`, que só recebe PR com `app`, `manifests`, `terraform` e `e2e` verdes; o dev segue com `kubectl apply` antes do PR ([ADR 0008](adr/0008-argo-cd-so-no-prod-com-sync-manual.md)) |
 | Add-ons | Terraform com os providers `helm` e `kubernetes`, dentro do cluster que o k3d já criou | Versões de chart fixadas e `plan` antes de mudar ([ADR 0001](adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)) |
 | Métricas | kube-prometheus-stack | Prometheus Operator descobre a API por `ServiceMonitor` |
 | Logs | Loki monolítico + Grafana Alloy | O Promtail chegou ao fim de vida em mar/2026; o Alloy lê os logs pela API do Kubernetes |
@@ -168,34 +173,35 @@ flowchart TB
 | Imagem | GHCR, tag pelo SHA do commit, com SBOM e proveniência assinada pelo CI | Rollback aponta para uma versão exata e verificável |
 | Segredos | Senhas do Postgres e do Grafana geradas pelo Terraform como valor efêmero e gravadas em Secrets por campo *write-only*; Secrets cifrados no datastore do K3s | Nenhuma senha no Git nem no state do Terraform ([ADR 0007](adr/0007-senhas-do-postgres-pelo-terraform-write-only.md)) |
 
-O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubernetes` e o `helm` apontados para o contexto `k3d-homelab`. Cuida dos add-ons por Helm, dos Secrets em campo *write-only*, do Argo CD, das NetworkPolicies da plataforma, das políticas de imagem e de poucos objetos soltos, como o `alert-sink` e a `HelmChartConfig` do Traefik. Nenhum `.tf` usa `local-exec` nem provisioner, e não há bloco `backend`: o state é local e fica fora do Git. Helm instala os componentes de terceiros e os charts locais (`homelab-ca` e `image-policies`), e Kustomize cuida da aplicação, porque os overlays de dev e prod dispensam template ([ADR 0001](adr/0001-terraform-para-add-ons-kustomize-para-a-app.md)).
+O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubernetes` e o `helm` apontados para o contexto `k3d-homelab`. Além dos add-ons, dos Secrets, do Argo CD e das políticas, ele cuida de poucos objetos soltos, como o `alert-sink`, a sonda do prod e a `HelmChartConfig` do Traefik. Nenhum `.tf` usa `local-exec` nem provisioner, e não há bloco `backend`: o state é local e fica fora do Git.
 
 ## Por que scripts em bash
 
-`git ls-files '*.sh'` lista os scripts do repositório. A maioria fica em `scripts/`, e o maior é o `cluster/kubeadm/up.sh`.
+Mais da metade dos `.sh` fica em `tests/`, onde está o maior, o `tests/backup/run.sh`. Fora dos testes, o maior é o `cluster/kubeadm/up.sh`.
 
-- O bash cuida da orquestração linear de um host com k3d: criar o cluster, esperar os rollouts, rodar backup e restore, disparar o sync do Argo CD (`prod-sync.sh`). Cuida também das verificações: `prod-preflight.sh`, `smoke.sh` e `slo-gate.sh`.
-- O que é estado declarativo já está em Terraform (add-ons, Secrets, Argo CD) e em Kustomize (aplicação). O bash liga as duas pontas e faz o que não tem forma declarativa aqui, como o `kubectl patch` dos PVs do prod para `Retain`.
-- O `shellcheck` roda no job `manifests` do CI, com `--severity=warning`, sobre todos os `.sh` versionados. O `bootstrap.sh` roda do zero, num runner vazio, no job `from-scratch` do workflow `bootstrap`.
-- O `up.sh` é o ponto em que o bash pesa: ele orquestra o VirtualBox e o `cloud-init` só prepara os nós. O Ansible entra só no playbook do host, na fase do Ubuntu, como dizem os [próximos passos](#próximos-passos).
+- O bash cuida da orquestração linear de um host com k3d (criar o cluster, esperar os rollouts, rodar backup e restore, disparar o sync do Argo CD) e das verificações. O que é estado declarativo está em Terraform e em Kustomize.
+- Ele também faz o que não tem forma declarativa aqui, como o `kubectl patch` dos PVs do prod para `Retain`.
+- O `shellcheck` roda no CI com `--severity=warning`, sobre todos os `.sh` versionados, e o `bootstrap.sh` roda num runner vazio no job `from-scratch`.
+- O `up.sh` é o ponto em que o bash pesa: ele orquestra o VirtualBox, e o `cloud-init` só prepara os nós.
 
 ## Estrutura do repositório
 
 ```
 .
-├─ app/                     # API Flask, contrato OpenAPI, testes (pytest, fuzz do contrato e queda do banco) e Dockerfile multi-stage, usuário não root
+├─ app/                     # API Flask, contrato OpenAPI, testes e Dockerfile
 ├─ cluster/k3d.yaml         # Definição do cluster local
 ├─ cluster/audit-policy.yaml # O que o audit log da API do Kubernetes registra
-├─ cluster/kubeadm/         # Cluster kubeadm em duas VMs do VirtualBox: up.sh, down.sh, cloud-init e teste de NetworkPolicy
-├─ docs/                    # Arquitetura, entrega, backup e DR, observabilidade, segurança e CI, medições, API, bootstrap, kubeadm
+├─ cluster/kubeadm/         # Cluster kubeadm em duas VMs do VirtualBox
+├─ docs/                    # Documentação por assunto
 ├─ docs/img/                # Diagramas em PNG e as fontes para regenerar (src/)
 ├─ docs/adr/                # Decisões de arquitetura
-├─ docs/runbooks/           # O que fazer quando cada alerta chega e como recriar o cluster com os dados
+├─ docs/runbooks/           # O que fazer em cada alerta e nas operações planejadas
+├─ docs/postmortems/        # Incidentes medidos: linha do tempo, causa e o que mudou
 ├─ images/postgres/         # Dockerfile da imagem do Postgres (a oficial sem o gosu nem a chave snakeoil)
-├─ infra/terraform/         # kube-prometheus-stack, Loki, Alloy, Argo CD, cert-manager, policy-controller, alertas, Secrets, NetworkPolicies da plataforma e dashboard
+├─ infra/terraform/         # Add-ons, alertas, Secrets, NetworkPolicies da plataforma e dashboard
 │  ├─ charts/               # Charts locais: CA do cert-manager (homelab-ca) e políticas de imagem (image-policies)
 │  ├─ values/               # Values dos charts
-│  ├─ tests/                # terraform test: validações de variáveis e invariantes de segurança, com providers simulados
+│  ├─ tests/                # terraform test, com providers simulados
 │  └─ dashboards/           # Dashboard do Grafana (JSON)
 ├─ k8s/
 │  ├─ base/                 # Deployment, Service, Ingress, StatefulSet, initdb do Postgres, CronJob de backup, NetworkPolicies
@@ -204,17 +210,18 @@ O Terraform não cria o cluster: ele só age dentro dele, com o provider `kubern
 │  ├─ components/tls        # Certificate, Ingress no websecure e redirect de HTTP (precisa do cert-manager)
 │  └─ overlays/{dev,prod}   # Namespace, imagem, HPA e PDB (prod), WAL e quota (dev)
 ├─ loadtest/                # Scripts do k6
-├─ scripts/                 # bootstrap.sh (sobe tudo do zero), smoke.sh (CRUD pelo Traefik, usado localmente e no CI), backup.sh, restore.sh, pitr-restore.sh, app-role.sh, backup-role.sh, offsite-backup.sh, verify-backup.sh, post-reboot.sh, slo-gate.sh, prod-preflight.sh e k3s-patch.sh
-├─ tests/                   # argocd-health, audit, backup, controls, ingress, k3s-patch, ops, pitr, postgres, prometheus, reboot, recreate, resilience, rotation e signals: health check em Lua do Argo CD, audit log da API, scripts de backup e restore, bloqueios de rede e de imagem, conexões do load balancer, aviso de patch do K3s, scripts de pós-boot e promoção, recuperação a um instante, privilégios padrão, regras do Prometheus, reinício dos nós em outra ordem, recriação do cluster com os dados, upgrade e queda do banco sob carga, rotação de senha e seletores de regras e dashboards
+├─ scripts/                 # Bootstrap, smoke, backup, restore, papéis do banco, conferências e sync do prod
+├─ tests/                   # Um diretório por assunto, com os testes que o CI roda
 └─ .github/                 # CI e Dependabot (Renovate em renovate.json)
 ```
 
+O que cada job e cada ensaio do CI garante está em [Segurança e CI](seguranca.md#ci).
+
 ## Próximos passos
 
-- Mandar os alertas para o celular por um receiver do Telegram no Alertmanager. Hoje todos caem num receiver de log, e o Alertmanager está sem saída para a internet desde o PR #71.
+- Mandar os alertas para o celular por um receiver do Telegram no Alertmanager. Hoje o Alertmanager não tem saída para a internet.
 - Levar a cópia do backup e a chave do age para fora do notebook. Hoje a cópia cifrada vai para uma pasta sincronizada pelo próprio notebook, e a chave privada só existe nele ([ADR 0012](adr/0012-copia-do-backup-fora-do-cluster-com-age.md)).
 - Aplicar os add-ons do Terraform e o overlay prod num cluster kubeadm no host Ubuntu, que a [ADR 0015](adr/0015-cluster-kubeadm-em-vms.md) deixou de fora. Nas VMs do VirtualBox eles não entram por três motivos: o Traefik é configurado por `HelmChartConfig`, uma CRD do K3s (`infra/terraform/traefik.tf`); o `node_cidr` é a rede do k3d (`infra/terraform/variables.tf`); e cada VM tem 2,5 GiB e 1 vCPU.
-- Migrar o host para Linux nativo, com Ubuntu em dual boot.
-- Na fase do Ubuntu, usar Ansible só no playbook do host.
+- Migrar o host para Linux nativo, com Ubuntu em dual boot, e usar Ansible só no playbook do host.
 - Criar uma StorageClass com `reclaimPolicy: Retain` para o prod ao recriar o cluster no Ubuntu, no lugar do `kubectl patch` dos PVs em `scripts/bootstrap.sh`. A recriação é necessária porque o `storageClassName` do PVC e os `volumeClaimTemplates` do StatefulSet são imutáveis.
 - Expor o cluster por Tailscale, numa fase própria. O Cloudflare Tunnel só entra se houver uma demo pública e um domínio.

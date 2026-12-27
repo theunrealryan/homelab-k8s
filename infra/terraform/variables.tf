@@ -46,7 +46,7 @@ variable "chart_versions" {
   })
   default = {
     # renovate: datasource=helm depName=kube-prometheus-stack registryUrl=https://prometheus-community.github.io/helm-charts
-    kube_prometheus_stack = "94.5.0"
+    kube_prometheus_stack = "96.9.5"
     # renovate: datasource=helm depName=loki registryUrl=https://grafana-community.github.io/helm-charts
     loki = "21.6.6"
     # renovate: datasource=helm depName=alloy registryUrl=https://grafana.github.io/helm-charts
@@ -116,6 +116,13 @@ variable "alert_sink_image" {
   description = "Image of the webhook receiver that logs Alertmanager notifications. Same Python base as the API, pinned by digest."
   type        = string
   default     = "python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534"
+}
+
+variable "blackbox_exporter_image" {
+  description = "Image of the exporter that probes HEAD /ready of tasks-prod through Traefik, pinned by digest."
+  type        = string
+  # renovate: datasource=docker depName=quay.io/prometheus/blackbox-exporter
+  default = "quay.io/prometheus/blackbox-exporter:v0.30.0-distroless@sha256:8287110e9692cd6feeefe6f56b0a4bfd7f0d60177c5c799d0f4196e5dd4dc58d"
 }
 
 variable "node_cidr" {

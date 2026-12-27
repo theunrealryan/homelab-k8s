@@ -6,6 +6,8 @@ from flask import Flask, jsonify, request
 from prometheus_client import CollectorRegistry
 from prometheus_flask_exporter import PrometheusMetrics
 from psycopg_pool import PoolTimeout
+from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.routing import IntegerConverter
 
 from .errors import PreconditionFailed
 from .etag import ANY, format_etag, parse
@@ -20,11 +22,17 @@ METRIC_METHODS = {"GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"}
 log = logging.getLogger(__name__)
 
 
+class AsciiIntegerConverter(IntegerConverter):
+    regex = "[0-9]+"
+
+
 def error(message, status):
     return jsonify({"error": message}), status
 
 
 def read_json():
+    if len(request.get_data()) > MAX_BODY_BYTES:
+        raise RequestEntityTooLarge
     try:
         return request.get_json(silent=True)
     except RecursionError:
@@ -78,7 +86,8 @@ def parse_int(value, default, minimum, maximum):
 
 def create_app(store=None, registry=None):
     app = Flask(__name__)
-    app.config["MAX_CONTENT_LENGTH"] = MAX_BODY_BYTES
+    app.config["MAX_CONTENT_LENGTH"] = MAX_BODY_BYTES + 1
+    app.url_map.converters["int"] = AsciiIntegerConverter
     if store is None:
         from .store import PostgresStore
 

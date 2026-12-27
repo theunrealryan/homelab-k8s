@@ -46,6 +46,7 @@ missing+=$(awk '
   { want = $1 == "DaemonSet" ? $7 : $4; have = $1 == "DaemonSet" ? $8 : $5 }
   have + 0 < want + 0 { printf "%s %s/%s: %d de %d pods criados\n", $1, $2, $3, have, want }
   $1 == "Deployment" && $9 + 0 < want + 0 { printf "%s %s/%s: %d de %d pods na versão atual\n", $1, $2, $3, $9, want }
+  $1 == "Deployment" && $3 == "tasks-api" && want + 0 == 0 { printf "%s %s/%s: 0 réplicas pedidas, e esperar não resolve; veja \"Deployment a zero\" em docs/runbooks/tasks-api.md\n", $1, $2, $3 }
   $11 + 0 < $10 + 0 { printf "%s %s/%s: última mudança ainda não processada\n", $1, $2, $3 }
   $2 "/" $3 == "cosign-system/policy-controller-webhook" && $6 + 0 == 0 {
     print "tasks-prod: o status pode estar velho, porque a API recusa atualizá-lo sem réplica disponível do policy-controller-webhook"

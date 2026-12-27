@@ -12,8 +12,8 @@ components:
 images:
   - name: tasks-api
     newName: ghcr.io/theunrealryan/homelab-k8s/tasks-api
-    newTag: sha-73d4af6
-    digest: sha256:3ac92fc50109e92dd0fbf57e06373673877402765611ceb4fd8d1c0fdaea6b2e
+    newTag: sha-55a07a9
+    digest: sha256:c97bb79af2c0182708fad9dc9cb12f273c27ae205b31d4f24ac1f7370399bc3f
 patches:
   - target:
       kind: Ingress
@@ -28,4 +28,4 @@ patches:
       metadata:
         name: tasks-api
         annotations:
-          traefik.ingress.kubernetes.io/router.middlewares: tasks-dev-tasks-api-ratelimit@kubernetescrd,tasks-dev-tasks-api-buffering@kubernetescrd
+          traefik.ingress.kubernetes.io/router.middlewares: tasks-dev-tasks-api-ratelimit@kubernetescrd,tasks-dev-tasks-api-buffering@kubernetescrd,tasks-dev-tasks-api-retry@kubernetescrd

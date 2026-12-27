@@ -29,7 +29,7 @@ A API respondia só em HTTP, em `127.0.0.1:8080`. Os hosts são `*.localhost`, e
 - O `k3d node edit` deixou o prod sem resposta por cerca de 7 s (15 de 169 requisições).
 - O curl com Schannel, no Git Bash do Windows, recusa a CA local por falta de CRL, e o `smoke.sh` passa `--ssl-revoke-best-effort`.
 - O ServiceMonitor padrão do chart troca o label `namespace` da métrica de expiração pelo do cert-manager. Com `honorLabels: true`, o alerta mostra o namespace do certificado.
-- Quem usa o navegador precisa instalar a CA no repositório do sistema ou do usuário (no Windows, `certutil -user`; os outros sistemas estão em [TLS](../entrega.md#tls)). O Firefox tem repositório próprio.
+- Quem usa o navegador precisa instalar a CA no repositório do sistema ou do usuário (no Windows, `certutil -user`; os outros sistemas estão em [TLS](../entrega.md#tls)). O Firefox tem repositório próprio e, desde a versão 120, também aceita por padrão as CAs instaladas no Windows e no macOS.
 - O Grafana continua em HTTP.
 - O chart do cert-manager roda o Job `startupapicheck` como hook `post-install`, e o Helm só conclui o release depois que ele passa. O release da CA depende desse, então não cria Issuer antes de o webhook responder.
 - No prod, o Certificate está na sync wave -1 e o Ingress na 0, para o Argo esperar o certificado ficar pronto antes de trocar o Ingress para HTTPS.
@@ -37,4 +37,4 @@ A API respondia só em HTTP, em `127.0.0.1:8080`. Os hosts são `*.localhost`, e
 - No prod, o primeiro sync com TLS falhou com `unable to resolve parseableType for GroupVersionKind: cert-manager.io/v1, Kind=Certificate`. O server-side diff do Argo usa os schemas que o controller carregou ao subir, e as CRDs do cert-manager vieram depois. Bastou reiniciar o `argocd-application-controller` e sincronizar de novo. O Certificate da wave -1 tinha sido criado na primeira tentativa, e o prod continuou em HTTP sem queda.
 - No segundo sync, uma sonda que segue o redirect com a CA fez 144 requisições, e 5 voltaram 404 por cerca de 2 s. O Ingress saiu do entrypoint `web` antes de o `IngressRoute` de redirect existir, porque os dois estavam na mesma wave. Depois disso, smoke em HTTPS ok, HTTP com 302, e `kubectl diff` vazio no prod.
 
-Reversão: remover a linha do component `tls` do overlay, como o e2e já faz no dev, e destruir os releases do cert-manager e da CA no Terraform.
+Reversão: mudar a sonda do prod (`infra/terraform/probe.tf` e `files/blackbox.yml`) para HTTP, porque ela valida o certificado com essa CA; remover a linha do component `tls` do overlay, como o e2e já faz no dev, e destruir os releases do cert-manager e da CA no Terraform.

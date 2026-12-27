@@ -4,6 +4,12 @@ set -euo pipefail
 ns="${1:?uso: backup-role.sh <namespace> [contexto]}"
 ctx="${2:-k3d-homelab}"
 
+size=$(kubectl get secret postgres-backup -n "$ns" --context "$ctx" -o go-template='{{len (index .data "password")}}')
+if [ "$size" -eq 0 ]; then
+  echo "a chave password do Secret postgres-backup em $ns está vazia" >&2
+  exit 1
+fi
+
 {
   echo 'SET log_min_error_statement = panic;'
   kubectl get secret postgres-backup -n "$ns" --context "$ctx" -o go-template='\set pw {{index .data "password" | base64decode}}{{"\n"}}'

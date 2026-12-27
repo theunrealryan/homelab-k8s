@@ -52,7 +52,13 @@ if [ "$include" != "true" ]; then
   echo "o namespace tasks-prod está sem o label policy.sigstore.dev/include=true; o policy-controller não valida as imagens dele" >&2
   exit 1
 fi
-echo "namespace tasks-prod com policy.sigstore.dev/include=true"
+labels=$(kubectl get namespace tasks-prod --context "$ctx" -o jsonpath='{.metadata.labels}') ||
+  { echo "não consegui ler os labels do namespace tasks-prod no contexto $ctx" >&2; exit 1; }
+if grep -qF '"webhooks.knative.dev/exclude"' <<<"$labels"; then
+  echo "o namespace tasks-prod tem o label webhooks.knative.dev/exclude, e com ele o policy-controller não valida as imagens, mesmo com o include" >&2
+  exit 1
+fi
+echo "namespace tasks-prod com policy.sigstore.dev/include=true e sem webhooks.knative.dev/exclude"
 
 if [[ ! "$repo" =~ ^ghcr\.io/([^/]+/[^/]+)/postgres$ ]]; then
   echo "a imagem $repo não é do GHCR deste repositório, então não tem atestado do CI para conferir" >&2
@@ -76,6 +82,16 @@ if [ -n "$deleting" ]; then
   exit 1
 fi
 echo "nenhum PV do tasks-prod com reclaimPolicy Delete ($(grep -c . <<<"$volumes" || true) PVs)"
+
+claims=$(kubectl get pvc -n tasks-prod --context "$ctx" -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.deletionTimestamp}{"\n"}{end}') ||
+  { echo "não consegui listar os PVCs do tasks-prod no contexto $ctx" >&2; exit 1; }
+leaving=$(awk '$2 != "" {print $1 " (desde " $2 ")"}' <<<"$claims")
+if [ -n "$leaving" ]; then
+  echo "PVCs do tasks-prod marcados para remoção: $(tr '\n' ' ' <<<"$leaving")" >&2
+  echo "cada um some quando o pod que o usa sair, e um sync que troque o pod subiria com o volume vazio; veja \"PVC do prod apagado\" em docs/runbooks/backup.md" >&2
+  exit 1
+fi
+echo "nenhum PVC do tasks-prod marcado para remoção"
 
 if [ -n "$expected_claims" ]; then
   expected=$(tr ',' '\n' <<<"$expected_claims" | sort)

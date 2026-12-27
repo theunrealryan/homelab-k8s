@@ -11,8 +11,8 @@ def format_etag(version):
     return f'"{version}"'
 
 
-def skip_blank(text, pos):
-    while pos < len(text) and text[pos] in BLANK:
+def skip(text, pos, chars):
+    while pos < len(text) and text[pos] in chars:
         pos += 1
     return pos
 
@@ -21,16 +21,16 @@ def entries(header):
     found = []
     pos = 0
     while True:
-        match = ENTRY.match(header, skip_blank(header, pos))
+        pos = skip(header, pos, BLANK + ",")
+        if pos == len(header):
+            return found
+        match = ENTRY.match(header, pos)
         if match is None:
             return None
         found.append(match.groups())
-        pos = skip_blank(header, match.end())
-        if pos == len(header):
-            return found
-        if header[pos] != ",":
+        pos = skip(header, match.end(), BLANK)
+        if pos < len(header) and header[pos] != ",":
             return None
-        pos += 1
 
 
 def parse(header, allow_weak):

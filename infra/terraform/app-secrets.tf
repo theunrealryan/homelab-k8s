@@ -41,6 +41,10 @@ resource "kubernetes_secret_v1" "postgres_backup" {
     password = ephemeral.random_password.postgres_backup[each.key].result
   }
   data_wo_revision = each.value
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "kubernetes_secret_v1" "postgres_api" {
@@ -58,6 +62,10 @@ resource "kubernetes_secret_v1" "postgres_api" {
     password = ephemeral.random_password.postgres_api[each.key].result
   }
   data_wo_revision = each.value
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "kubernetes_secret_v1" "postgres" {

@@ -183,6 +183,7 @@ rotate_once() {
   lost=$(comm -23 "$work/acked" "$work/persisted" | wc -l)
   kept=$(psql_admin "select count(*) from tasks where title not like 'rotate-%'")
   echo "gravações confirmadas com 201: $(wc -l <"$work/acked"); ausentes no banco: $lost; tarefas anteriores: $before_count antes, $kept depois"
+  [ -s "$work/acked" ] || fail "nenhuma gravação foi aceita durante a rotação"
   [ "$lost" = 0 ] || fail "tarefas confirmadas pela API sumiram"
   [ "$kept" = "$before_count" ] || fail "tarefas anteriores à rotação mudaram de $before_count para $kept"
 
@@ -194,8 +195,10 @@ rotate_once() {
   echo "POST /tasks, $writers clientes com pausa de ${pause}s: $(wc -l <"$work/merged.log") pedidos, $wn falhas, maior janela contínua de falha $wg ms"
   if [ "$drop" = 1 ]; then
     [ "$rg" -le "$max_gap_ms" ] || fail "a API ficou $rg ms sem responder em /ready, limite $max_gap_ms ms"
+    [ "$wg" -le "$max_gap_ms" ] || fail "a API ficou $wg ms sem aceitar gravação, limite $max_gap_ms ms"
   else
     [ "$rn" = 0 ] || fail "rotação sem reconexão forçada teve $rn falhas em /ready"
+    [ "$wn" = 0 ] || fail "rotação sem reconexão forçada teve $wn falhas em POST /tasks"
   fi
 }
 

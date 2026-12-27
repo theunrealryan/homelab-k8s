@@ -78,7 +78,7 @@ echo "ok: $ignored_for s depois do patch, a operação em curso ainda é a que q
 
 echo "== prod-sync.sh sem --terminate"
 rc=0
-bash "$repo/scripts/prod-sync.sh" "$good" "$ctx" >"$work/refused" 2>&1 || rc=$?
+bash "$repo/scripts/prod-sync.sh" "$good" "$ctx" --unmerged >"$work/refused" 2>&1 || rc=$?
 cat "$work/refused"
 terminate=$(grep -o -- '--terminate=.*' "$work/refused" || true)
 if [ "$rc" -ne 1 ] || [ "$terminate" != "--terminate=$held" ] || ! grep -q 'StatefulSet/postgres' "$work/refused"; then
@@ -87,7 +87,7 @@ fi
 
 echo "== prod-sync.sh $terminate"
 back=$SECONDS
-bash "$repo/scripts/prod-sync.sh" "$good" "$ctx" "$terminate" >"$work/sync" 2>&1 &
+bash "$repo/scripts/prod-sync.sh" "$good" "$ctx" --unmerged "$terminate" >"$work/sync" 2>&1 &
 sync=$!
 if ! wait_for 120 "pedido para apagar o postgres-0" grep -q 'kubectl delete pod postgres-0' "$work/sync"; then
   cat "$work/sync"

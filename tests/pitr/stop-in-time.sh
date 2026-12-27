@@ -25,7 +25,7 @@ wait_for() {
   exit 1
 }
 pg_ready() { docker exec "$name-pg" pg_isready -q -h 127.0.0.1 -U postgres; }
-base_running() { grep -q pg_basebackup <<<"$(docker top "$name-wal" 2>/dev/null)"; }
+base_running() { grep -q 'pg_basebackup --max-rate=256k -D' <<<"$(docker top "$name-wal" 2>/dev/null)"; }
 
 docker volume create "$name-run" >/dev/null
 docker volume create "$name-archive" >/dev/null
@@ -38,7 +38,8 @@ wait_for "o Postgres pronto" pg_ready
 docker run -d --name "$name-wal" --cpus 0.25 --memory 128m --network "container:$name-pg" \
   -e PGHOST=/var/run/postgresql -e PGUSER=postgres -e PGDATABASE=postgres \
   -v "$name-run:/var/run/postgresql" -v "$name-archive:/wal-archive" -v "$scripts:/wal-scripts:ro" \
-  --entrypoint sh "$image" /wal-scripts/walctl.sh >/dev/null
+  --entrypoint sh "$image" -c 'mkdir /tmp/slow && printf "#!/bin/sh\nexec %s --max-rate=256k \"\$@\"\n" "$(command -v pg_basebackup)" >/tmp/slow/pg_basebackup &&
+    chmod +x /tmp/slow/pg_basebackup && PATH=/tmp/slow:$PATH exec sh /wal-scripts/walctl.sh' >/dev/null
 wait_for "o primeiro base backup" base_running
 
 start=$(date +%s%N)
@@ -50,11 +51,12 @@ exec 3< <(stop_one pg) 4< <(stop_one wal)
 read -r pg_ms pg_code <&3
 read -r wal_ms wal_code <&4
 
-if grep -q '^20.* base .* verificada' <<<"$(docker logs "$name-wal" 2>&1)"; then
-  echo "aviso: o base backup terminou antes de o contêiner parar"
-fi
 echo "parada durante o primeiro base backup: postgres em $pg_ms ms (saída $pg_code), wal-archiver em $wal_ms ms (saída $wal_code), limite $limit s"
 failed=0
+if grep -q ' base .* verificada, [0-9]* KiB' <<<"$(docker logs "$name-wal" 2>&1)"; then
+  echo "o base backup terminou antes de o contêiner parar; a parada no meio dele não foi testada" >&2
+  failed=1
+fi
 for result in "postgres $pg_ms $pg_code" "wal-archiver $wal_ms $wal_code"; do
   read -r who ms code <<<"$result"
   if [ "$code" -eq 137 ] || [ "$ms" -gt $((limit * 1000)) ]; then

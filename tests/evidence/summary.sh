@@ -50,7 +50,7 @@ proof=(
   -e '^atestado de proveniência verificado '
   -e '^PVs do tasks-prod: '
   -e '^Succeeded '
-  -e '^bloqueios de rede e de imagem '
+  -e '^controles de rede, '
   -e '^volume do audit log: '
   -e '^audit log conferido '
   -e '^cluster sem internet conferido '
@@ -63,6 +63,8 @@ proof=(
   -e '^GET /ready '
   -e '^POST /tasks, '
   -e '^ensaio de rotação: '
+  -e '^resposta ao cliente: '
+  -e '^alerta da sonda ensaiado '
   -e '^volta com um sync preso ensaiada '
 )
 
