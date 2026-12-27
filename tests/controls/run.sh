@@ -228,6 +228,26 @@ for workload in statefulset/argocd-application-controller deployment/argocd-serv
   expect_secret_access no argocd "$workload" tasks-prod cert-manager monitoring || failed=1
 done
 
+echo "== UID do node-exporter: ele vê o /proc do host, e outro pod com o mesmo UID entregaria o token a ele"
+shared_uid=$(kubectl get pods -A -o json --context "$ctx" | jq -r '
+  def uids: .spec.securityContext.runAsUser as $pod
+    | [(.spec.initContainers // [])[], .spec.containers[] | .securityContext.runAsUser // $pod];
+  .items as $pods
+  | [$pods[] | select(.metadata.namespace == "node-exporter") | uids[]] | unique as $exporter
+  | if ($exporter | length) != 1 or ($exporter[0] // 0) == 0 then
+      "o node-exporter não tem um UID único, declarado e diferente de 0: \($exporter)"
+    else
+      $pods[] | select(.metadata.namespace != "node-exporter") | select(uids | index($exporter[0]))
+      | "\(.metadata.namespace)/\(.metadata.name) usa o UID \($exporter[0])"
+    end
+')
+if [ -z "$shared_uid" ]; then
+  echo "ok: nenhum outro pod usa o UID do node-exporter"
+else
+  echo "FALHOU: $shared_uid" >&2
+  failed=1
+fi
+
 server=$(kubectl get nodes -l node-role.kubernetes.io/control-plane --context "$ctx" -o jsonpath='{.items[0].metadata.name}')
 encryption=$(docker exec "$server" k3s secrets-encrypt status 2>/dev/null | grep '^Encryption Status:' || true)
 if [ "$encryption" = "Encryption Status: Enabled" ]; then
@@ -238,4 +258,4 @@ else
 fi
 
 [ "$failed" -eq 0 ]
-echo "controles de rede, de admissão, do banco e de leitura de Secrets conferidos em $SECONDS s"
+echo "controles de rede, de admissão, do banco, de leitura de Secrets e do UID do node-exporter conferidos em $SECONDS s"

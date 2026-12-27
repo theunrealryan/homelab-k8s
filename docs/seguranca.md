@@ -36,7 +36,7 @@ Limites conhecidos: a API não tem autenticação, e o Grafana continua em HTTP.
 
 O Alloy roda sem root e sem capabilities, e lê os logs pela API do Kubernetes, sem diretório do host. A raiz do sistema de arquivos dele é só leitura; as posições de leitura dos logs ficam num `emptyDir` em `/tmp/alloy` e sobrevivem a um restart do container, não à troca do pod.
 
-O node-exporter usa a rede do nó, onde NetworkPolicy não se aplica; a porta 9100 dele fica aberta na rede do nó.
+O node-exporter usa a rede do nó, onde NetworkPolicy não se aplica; a porta 9100 dele fica aberta na rede do nó. Ele também vê o `/proc` do host, e por ele um processo lê os arquivos de outro que tenha os mesmos UID e GID, inclusive o token da ServiceAccount. O padrão do chart, 65534 nos dois, é também o do prometheus-operator, que escreve Secrets no cluster todo. Por isso o node-exporter roda com UID e GID 65531, só dele, e o `tests/controls/run.sh` reprova outro pod que declare esse UID.
 
 Conferido com dry-run no servidor dos templates dos charts, hooks incluídos, e com o restart de um Deployment de cada namespace.
 
@@ -114,7 +114,7 @@ Os charts do Alloy, do Grafana, do Loki e do kube-state-metrics davam às suas S
 
 Conferido com `kubectl auth can-i get secrets` e `list secrets` nos namespaces `tasks-prod`, `cert-manager`, `argocd` e `monitoring`: `no` para os quatro; para o Alloy, `no` também em `nodes`, `nodes/metrics`, `nodes/proxy` e `/metrics`. O `tests/controls/run.sh` consulta `get`, `list` e `watch` de Secrets a cada `from-scratch`: `no` nesses namespaces para os quatro, o Prometheus e o Alertmanager, e `yes` para o cert-manager, o controle positivo. Também confere que o K3s responde `Encryption Status: Enabled`.
 
-O controller e o server do Argo CD leem os Secrets do `argocd` e não os do `tasks-prod`, do `cert-manager` e do `monitoring`, na mesma consulta. O controller ainda chega ao Secret do Postgres por um caminho indireto: quem o comprometer pode criar no `tasks-prod` um Deployment com a imagem atestada e montar o Secret nele.
+O controller e o server do Argo CD leem os Secrets do `argocd` e não os do `tasks-prod`, do `cert-manager` e do `monitoring`, na mesma consulta. Os dois ainda chegam ao Secret do Postgres por um caminho indireto: quem comprometer o controller pode criar no `tasks-prod` um Deployment com a imagem atestada e montar o Secret nele; quem comprometer o server pode alterar o Deployment que já existe e ler o valor pelo log.
 
 O Traefik lê Secrets só em `tasks-dev`, `tasks-prod`, `monitoring` e `kube-system`, por Roles do chart (`rbac.namespaced`, em `infra/terraform/traefik.tf`); a mesma consulta dá `no` para ele em `argocd` e `cert-manager`. No `tasks-prod` ele precisa do certificado TLS, e a Role vale para o namespace todo: o Traefik ainda lê os Secrets do Postgres e, no `monitoring`, a senha do Grafana. Um Ingress ou IngressRoute em outro namespace só é servido depois de o namespace entrar em `traefik_routed_namespaces`.
 
@@ -126,7 +126,7 @@ O modo por namespace do chart tem dois efeitos que o Terraform desfaz, porque os
 Continuam lendo Secrets em todo o cluster os componentes que dependem deles:
 
 - cert-manager (certificados TLS);
-- prometheus-operator (configuração do Prometheus e do Alertmanager);
+- prometheus-operator (configuração do Prometheus e do Alertmanager), que também cria, altera e apaga Secrets, ConfigMaps e StatefulSets em todos os namespaces, pela ClusterRole do chart;
 - policy-controller (só `get`);
 - os controladores do próprio Kubernetes;
 - as ServiceAccounts do helm-controller do K3s que instalam o Traefik, com `cluster-admin`.
@@ -200,7 +200,7 @@ Os binários baixados no CI (k3d, k6, kubeconform, age e o tester do policy-cont
 O job `from-scratch` roda o `bootstrap.sh` num runner vazio, com backup, restore, recuperação a um instante no dev e sync do prod ([Subir do zero](bootstrap.md#subir-do-zero)). No cluster de pé, roda:
 
 - `tests/backup/placement.sh`: os dumps do prod ficam em outro nó que não o do banco;
-- `tests/controls/run.sh`: bloqueios de rede, de imagem, de Pod Security, do papel da API no banco e de leitura de Secrets, cada grupo com um controle positivo;
+- `tests/controls/run.sh`: bloqueios de rede, de imagem, de Pod Security, do papel da API no banco e de leitura de Secrets, cada grupo com um controle positivo, e o UID só do node-exporter;
 - `tests/ingress/routes.sh`: os três Ingress e os dois IngressRoute respondem, e cada Ingress tem no status o endereço do Traefik;
 - `tests/controls/offline.sh`: sem internet, o webhook sobe, o status do prod continua mudando e o prod não admite pod novo;
 - `tests/signals/run.sh`: os seletores das regras e dos dashboards acham séries;
