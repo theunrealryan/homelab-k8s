@@ -82,10 +82,17 @@ kubectl describe deploy policy-controller-webhook -n cosign-system --context k3d
 kubectl logs deploy/policy-controller-webhook -n cosign-system --context k3d-homelab --tail=50
 ```
 
-Se o prod está fora e o webhook não volta, a quebra de vidro tira o `tasks-prod` do webhook: pods novos sobem e o status volta a ser atualizado, sem a verificação de imagem. Devolva o label depois:
+Se o prod está fora e o webhook não volta, a quebra de vidro tira o `tasks-prod` do webhook: pods novos sobem e o status volta a ser atualizado, sem a verificação de imagem:
 
 ```bash
 kubectl label namespace tasks-prod policy.sigstore.dev/include- --context k3d-homelab
+kubectl get pods -n tasks-prod --context k3d-homelab --watch
+```
+
+Espere o `postgres-0` e os pods da API ficarem prontos. Devolva o label só com o webhook de pé, senão o prod volta a recusar pod novo:
+
+```bash
+kubectl get deploy policy-controller-webhook -n cosign-system --context k3d-homelab
 kubectl apply -f k8s/overlays/prod/namespace.yaml --context k3d-homelab
 ```
 
@@ -112,7 +119,7 @@ Depois, confira a proveniência das imagens que entraram na janela sem verifica�
 
 ```bash
 kubectl get pods -n tasks-prod --context k3d-homelab \
-  -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[*].imageID}{"\n"}{end}'
+  -o jsonpath='{range .items[*]}{.metadata.name}{range .status.initContainerStatuses[*]} {.imageID}{end}{range .status.containerStatuses[*]} {.imageID}{end}{"\n"}{end}'
 gh attestation verify "oci://<imageID>" --repo theunrealryan/homelab-k8s \
   --signer-workflow theunrealryan/homelab-k8s/.github/workflows/ci.yml --source-ref refs/heads/main
 ```
@@ -164,12 +171,13 @@ Em `OutOfSync`, se a lista traz um recurso que não existe mais no Git (um Confi
 
 ## ArgoAppUnhealthy
 
-O `tasks-prod` está com saúde diferente de `Healthy` e `Progressing` há 10 min. A saúde agrega a dos recursos: siga o runbook da API (`tasks-api.md`) se for o Deployment, ou `kubectl describe` no recurso apontado em `.status.resources`:
+O `tasks-prod` está com saúde diferente de `Healthy` e `Progressing` há 10 min. A saúde agrega a dos recursos, mas o Argo CD não grava a de cada um no Application. Procure o doente direto no namespace:
 
 ```bash
-kubectl get application tasks-prod -n argocd --context k3d-homelab \
-  -o jsonpath='{.status.health.status}{"\n"}{range .status.resources[?(@.health.status!="Healthy")]}{.kind}/{.name} {.health.status}{"\n"}{end}'
+kubectl get deploy,statefulset,hpa,pvc,certificate,ingress,cronjob -n tasks-prod --context k3d-homelab
 ```
+
+Se for o Deployment, siga o runbook da API (`tasks-api.md`). Nos outros, o motivo está no `kubectl describe`.
 
 ## ArgoMetricsAbsent
 
