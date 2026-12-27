@@ -6,7 +6,7 @@ Um segundo cluster, com o mesmo overlay dev (K3s no k3d, kubeadm 1.35.12 aqui), 
 
 Pré-requisitos:
 
-- Windows 11 com Git Bash e VirtualBox 7.1.x. Os scripts recusam rodar fora do Git Bash.
+- Windows 11 com Git Bash e VirtualBox 7.1.x. O `up.sh` recusa rodar fora do Git Bash.
 - No `PATH`: `ssh`, `ssh-keygen`, `curl`, `openssl`, `gpg`, `sha256sum`, `kubectl`, `helm`, `python`, `awk`, `sed` e `cygpath` (o Git Bash traz a maioria). O `VBoxManage` é achado em `C:\Program Files\Oracle\VirtualBox` ou pela variável `VBOXMANAGE`.
 - O adaptador host-only `VirtualBox Host-Only Ethernet Adapter` com o IP 192.168.56.1.
 - Cerca de 6 GiB de RAM livre (abaixo disso o worker usa 2048 MiB em vez de 2560) e cerca de 11 GB de disco, mais 578 MB do OVA em cache.

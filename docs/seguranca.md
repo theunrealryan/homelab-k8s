@@ -150,7 +150,7 @@ O Trivy escaneia o digest depois do push; com vulnerabilidade HIGH ou CRITICAL q
 - Actions fixadas por SHA.
 - `GITHUB_TOKEN` só leitura, menos no `image` (`packages: write`) e no `attest` (`packages: write`, `id-token: write`, `attestations: write`), e nos equivalentes `postgres-image` e `postgres-attest`.
 - Dependabot para pip, o Dockerfile da API e o do Postgres, Actions e providers, com 3 dias de espera (`cooldown`) antes de propor uma versão nova. Ele também lê os manifestos em `k8s/base`, mas hoje não atualiza nenhuma imagem de lá: a da API está sem tag e a do Postgres está em `ignore`.
-- `renovate.json` para o que ele não vê (versões no `env` dos workflows, charts do Terraform, a imagem do K3s e as dos `tests/*/run.sh`), cada uma marcada com um comentário `# renovate:`, só com o gerenciador regex para não duplicar PRs, e com a mesma espera de 3 dias (`minimumReleaseAge`). Versões sem data de publicação, como as do quay.io, passam sem esperar (`timestamp-optional`); com o padrão, o Renovate nunca as proporia. Os dois regex foram conferidos em Python contra os arquivos (uma versão por comentário) e a config contra o schema do Renovate; o app do Renovate ainda não está instalado no repositório, e até lá essas versões sobem à mão. As duas imagens do Traefik em `tests/ingress/retry.sh` ficam fora do padrão e não teriam PR.
+- `renovate.json` para o que ele não vê (versões no `env` dos workflows, charts do Terraform, a imagem do K3s e as dos `tests/*/run.sh`), cada uma marcada com um comentário `# renovate:`, só com o gerenciador regex para não duplicar PRs, e com a mesma espera de 3 dias (`minimumReleaseAge`). Versões sem data de publicação, como as do quay.io, passam sem esperar (`timestamp-optional`); com o padrão, o Renovate nunca as proporia. Os dois regex foram conferidos em Python contra os arquivos (uma versão por comentário) e a config contra o schema do Renovate; o app do Renovate ainda não está instalado no repositório, e até lá essas versões sobem à mão. As duas imagens do Traefik em `tests/ingress/retry.sh` e o `K8S_TARGET` do `kubeadm-drill.yml` ficam fora do padrão e não teriam PR.
 - CodeQL pelo *default setup* do GitHub, sem workflow no repositório.
 - Secret scanning com push protection e `main` protegida.
 
@@ -201,6 +201,7 @@ O job `from-scratch` roda o `bootstrap.sh` num runner vazio, com backup, restore
 
 - `tests/backup/placement.sh`: os dumps do prod ficam em outro nó que não o do banco;
 - `tests/controls/run.sh`: bloqueios de rede, de imagem, de Pod Security, do papel da API no banco e de leitura de Secrets, cada grupo com um controle positivo, e o UID só do node-exporter;
+- `tests/signals/delivery.sh`: um alerta aceito pelo Alertmanager chega ao log do `alert-sink`;
 - `tests/ingress/routes.sh`: os três Ingress e os dois IngressRoute respondem, e cada Ingress tem no status o endereço do Traefik;
 - `tests/ingress/access-log.sh`: um 503 do Traefik chega ao Loki com a rota, e uma resposta 200 rápida não é registrada;
 - `tests/controls/offline.sh`: sem internet, o webhook sobe, o status do prod continua mudando e o prod não admite pod novo;
