@@ -201,6 +201,19 @@ kubectl logs deploy/alloy -n monitoring -c alloy --context k3d-homelab | grep 'f
 
 Um valor que apareceu na troca do pod do Alloy não indica perda por si só. As posições de leitura ficam num `emptyDir`: o pod novo relê os logs desde o começo, e o Loki recusa com 400 as linhas antigas demais, que o pod anterior já tinha entregado. Em 25/12/2026, 00:48 UTC, foram 25.428 entradas, e a comparação com o que o Loki guarda não achou perda. O `increase()` não mostra esse salto, porque a série já nasce com ele.
 
+## NodeClockNotSynchronising
+
+O kernel informa, há 1 h sem interrupção, que o relógio de um nó não está sincronizado. A regra é do kube-prometheus-stack, que espera 10 min. Em 25 e 26/12/2026 ela disparou em três episódios de 26 a 36 min que passaram sozinhos, sem nenhuma amostra fora de ordem no Prometheus, e por isso o `for` subiu para 1 h. Os nós são containers na VM do Docker Desktop e usam o relógio dela.
+
+O `node_timex_offset_seconds` fica em 0 enquanto o kernel está sem sincronia, então compare as horas:
+
+```bash
+docker exec k3d-homelab-server-0 date -u; date -u
+curl -sI https://www.cloudflare.com | grep -i '^date'
+```
+
+Com um desvio de minutos, os painéis ficam vazios, e sincronizar o relógio do Windows resolveu ([Problemas encontrados](../medicoes.md#problemas-encontrados)). No dev, o PITR pode ver uma base no futuro ([ADR 0020](../adr/0020-arquivamento-de-wal-e-pitr-no-dev.md)). Se as três horas batem, não há o que corrigir no cluster.
+
 ## Terraform apply que falhou no meio
 
 Sem alerta. Dois casos em que repetir o `apply` não basta.
