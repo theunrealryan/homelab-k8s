@@ -22,7 +22,7 @@ Os add-ons ficam no Terraform, com versão de chart fixada em `var.chart_version
 ## Consequências
 
 - Mudança em add-on passa por `terraform plan`, que mostra o diff antes de aplicar.
-- Não existe reconciliação contínua: uma alteração feita direto no cluster só aparece no próximo `plan` (add-ons) ou no próximo `apply` (aplicação).
+- Não existe reconciliação contínua. O `plan` mostra o que mudou à mão nos recursos `kubernetes_*`. Nos charts, ele compara versão e values do release e não vê um objeto alterado no cluster; para isso, `helm get manifest <release> -n <namespace> | kubectl diff -f -` ([conferência de todos](../runbooks/recriar-cluster.md#pré-condições)).
 - O state do Terraform é local e fica fora do Git pelo `.gitignore`. Na decisão original ele guardava a senha do Grafana gerada pelo `random_password`; desde a [ADR 0007](0007-senhas-do-postgres-pelo-terraform-write-only.md) a senha é efêmera, gravada por `data_wo`, e não entra no state.
 - O Helm não atualiza CRDs em `upgrade`. Subir a versão do kube-prometheus-stack exige aplicar as CRDs da versão nova antes, com `helm show crds kube-prometheus-stack --repo https://prometheus-community.github.io/helm-charts --version <versão> | kubectl apply --server-side --force-conflicts --context <contexto> -f -`. Sem `--force-conflicts` o servidor recusa o apply (`Apply failed with 2 conflicts`), porque o dono de `.spec.versions` é o provider Helm que instalou o chart.
 - Trocar o `kubectl apply` da aplicação por Argo CD ou Flux é o próximo passo natural e não exige mudar os overlays. No prod isso foi feito pela [ADR 0008](0008-argo-cd-so-no-prod-com-sync-manual.md), e o Namespace saiu do overlay do prod.
